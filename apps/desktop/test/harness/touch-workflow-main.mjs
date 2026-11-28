@@ -108,15 +108,19 @@ void app.whenReady().then(async () => {
     await until('location.pathname === "/dosyalar" && !document.querySelector(".app-shell--menu-open")')
     check('mobile menu closes after navigation', true)
     await navigate(`/dosyalar/${process.env.HB_TOUCH_CASE}`)
-    await until('!!document.querySelector(".vehicle-profile")')
+    const profileEdit = '[...document.querySelectorAll(".vehicle-profile button")].find(button => button.textContent.trim() === "Profili düzenle")'
+    await until(`Boolean(${profileEdit})`)
+    check('vehicle profile starts in the compact summary', await evaluate('!document.querySelector(".vehicle-profile__technical")'))
+    await evaluate(`${profileEdit}.click()`)
+    await until('!!document.querySelector(".vehicle-profile__technical")')
     check('technical vehicle fields initially collapsed', await evaluate('!document.querySelector(".vehicle-profile__technical").open'))
     for (const [label, value] of [['Marka', 'Sentetik Marka'], ['Model', 'Örnek Model']]) {
       await evaluate(`(()=>{const label=[...document.querySelectorAll('.vehicle-profile label')].find(e=>e.firstElementChild?.textContent.trim()===${JSON.stringify(label)});const input=label.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
     }
     await evaluate(`(()=>{const select=document.querySelector('.vehicle-profile [aria-label="Vites"]');select.value='automatic';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
     await evaluate(`[...document.querySelectorAll('.vehicle-profile button')].find(e=>e.textContent.trim()==='Araç profilini kaydet').click()`)
-    await until(`document.querySelector('.vehicle-profile')?.textContent.includes('Sürüm 1')`)
-    await evaluate(`[...document.querySelectorAll('.case-detail-head__actions button')].find(e=>e.textContent.includes('Temel Bilgileri Düzenle')).click()`)
+    await until(`document.querySelector('.case-vehicle-summary__name')?.textContent.includes('Sentetik Marka Örnek Model')`)
+    await click('.case-detail-head__actions button[aria-label="Temel Bilgileri Düzenle"]')
     await until(`!!document.querySelector('.modal--case-form')`)
     check('saving profile transmission refreshes the existing case edit form without navigation', await evaluate(`[...document.querySelectorAll('.modal--case-form label')].find(e=>e.firstElementChild?.textContent==='Vites').querySelector('select').value==='automatic'`))
     await click('.modal--case-form [aria-label="Pencereyi kapat"]')
@@ -126,7 +130,7 @@ void app.whenReady().then(async () => {
     check('full case header opens the real close preview dialog', await evaluate('!![...document.querySelectorAll(".modal--case-lifecycle button")].find(button => button.textContent === "Önizleme Oluştur")'))
     await screenshot('case-close-dialog')
     await click('.modal--case-lifecycle [aria-label="Pencereyi kapat"]')
-    for (const tab of ['Özet', 'Operasyon', 'Evrak', 'Değer Kaybı', 'Raporlar ve Ücretler', 'E-postalar', 'Geçmiş']) {
+    for (const tab of ['Özet', 'Operasyon', 'Evrak', 'Değer Kaybı', 'E-postalar', 'Geçmiş']) {
       await evaluate(`[...document.querySelectorAll('.case-tabs button')].find(el => el.textContent === ${JSON.stringify(tab)}).click()`)
       await until(`document.querySelector('.module-heading h1')?.textContent === ${JSON.stringify(tab)}`)
       check(`case tab ${tab}: no viewport overflow`, await evaluate('document.documentElement.scrollWidth <= innerWidth'))

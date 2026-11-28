@@ -55,8 +55,9 @@ const revision = async (name, fromDirectory = false) => {
 }
 const detail = async id => {
   await shell.window.loadURL(`${shell.origin}/dosyalar/${id}`)
-  await until('document.body.textContent.includes("Temel Bilgileri Düzenle")')
-  await button('Temel Bilgileri Düzenle')
+  const edit = 'document.querySelector(\'button[aria-label="Temel Bilgileri Düzenle"]:not(:disabled)\')'
+  await until(`Boolean(${edit})`)
+  await evaluate(`${edit}.click()`)
   await until(`!!document.querySelector('#edit-case-title, [aria-label="Servisi revize et"]')`)
 }
 app.enableSandbox()
