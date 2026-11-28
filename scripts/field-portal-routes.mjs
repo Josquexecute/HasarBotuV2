@@ -1,6 +1,8 @@
 const uuid = '[a-fA-F0-9-]{36}'
 const googleResult = /^\/api\/v1\/google\/result\/(web|field|desktop)\/(login|mail)\/(success|pending|approval|denied|expired|failed)$/
 
+export const fieldAssetPath = /^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2|png|webp|jpg|svg)$/u
+
 export function isGoogleResultRedirect(method, pathname, status, location) {
   return method === 'GET' && status === 303 && (pathname === '/api/v1/google/callback' || googleResult.test(pathname))
     && typeof location === 'string' && googleResult.test(location)

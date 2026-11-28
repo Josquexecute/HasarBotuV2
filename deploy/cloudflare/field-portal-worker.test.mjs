@@ -1,11 +1,67 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { createFieldEdge } from './field-portal-worker.mjs'
+import { fileURLToPath } from 'node:url'
+import { createFieldEdge, privateFieldWorker } from './field-portal-worker.mjs'
 
 const origin = 'https://hasarbotu.pages.dev'
 const upstream = 'https://desktop-efn2g33.tail276cda.ts.net'
 const id = '11111111-1111-4111-8111-111111111111'
 const request = (path, init = {}) => new Request(origin + path, init)
+
+test('the standalone Worker build rejects a Pages URL or a different Worker hostname', () => {
+  const script = fileURLToPath(new URL('../../scripts/build-field-edge.mjs', import.meta.url))
+  for (const FIELD_PUBLIC_ORIGIN of [origin, 'https://other.account.workers.dev']) {
+    const result = spawnSync(process.execPath, [script, '--private'], { encoding: 'utf8', env: {
+      ...process.env, FIELD_PUBLIC_ORIGIN, FIELD_WORKER_NAME: 'field', FIELD_OFFICE_API_SERVICE_ID: id,
+    } })
+    assert.equal(result.status, 1, FIELD_PUBLIC_ORIGIN)
+    assert.match(result.stderr, /workers\.dev hostname/, FIELD_PUBLIC_ORIGIN)
+  }
+})
+
+test('private saha edge requires both bindings and uses only the declared HTTPS host', async () => {
+  const calls = []
+  const OFFICE_API = { fetch: async incoming => { calls.push(incoming.url); return new Response('{"status":"ok","service":"hasarbotu-api"}') } }
+  const ASSETS = { fetch: async incoming => { calls.push(incoming.url); return new Response('<html>field</html>', { headers: { 'content-type': 'text/html' } }) } }
+  const env = { PUBLIC_ORIGIN: origin, OFFICE_API, ASSETS }
+  assert.equal((await privateFieldWorker.fetch(request('/saha'), { ...env, OFFICE_API: null })).status, 503)
+  assert.equal((await privateFieldWorker.fetch(request('/saha'), { ...env, ASSETS: null })).status, 503)
+  assert.equal((await privateFieldWorker.fetch(request('/saha'), { ...env, PUBLIC_ORIGIN: 'http://example.test' })).status, 503)
+  assert.equal((await privateFieldWorker.fetch(new Request('https://preview.example.test/saha'), env)).status, 421)
+  assert.equal((await privateFieldWorker.fetch(request('/api/v1/agent/jobs/claim'), env)).status, 404)
+  assert.equal((await privateFieldWorker.fetch(request('/index.html'), env)).status, 404)
+  assert.equal((await privateFieldWorker.fetch(request('/assets/field.js.map'), env)).status, 404)
+  assert.deepEqual(calls, [])
+  assert.equal(await (await privateFieldWorker.fetch(request('/saha'), env)).text(), '<html>field</html>')
+  assert.equal((await privateFieldWorker.fetch(request('/field-health'), env)).status, 200)
+  assert.deepEqual(calls, [origin + '/field.html', 'http://hasarbotu-api.internal/health'])
+})
+
+test('private saha passes only genuine edge identity and keeps callback, request, and cookie semantics', async () => {
+  const calls = []
+  const env = { PUBLIC_ORIGIN: origin, ASSETS: { fetch: async () => new Response('unexpected') },
+    OFFICE_API: { fetch: async incoming => {
+      calls.push(incoming.url)
+      assert.equal(incoming.headers.get('x-forwarded-for'), '192.0.2.15')
+      assert.equal(incoming.headers.get('authorization'), null)
+      assert.equal(incoming.headers.get('cookie'), 'hb_session=synthetic')
+      assert.equal(incoming.headers.get('origin'), null)
+      assert.equal(incoming.redirect, 'manual')
+      const headers = new Headers({ location: '/api/v1/google/result/field/login/success' })
+      headers.append('set-cookie', 'hb_google_flow=synthetic; HttpOnly; SameSite=Strict; Path=/')
+      return new Response(null, { status: 303, headers })
+    } } }
+  const incoming = request('/api/v1/google/callback?state=synthetic', { headers: {
+    'cf-connecting-ip': '192.0.2.15', 'x-forwarded-for': '192.0.2.99', cookie: 'hb_session=synthetic', authorization: 'spoofed',
+  } })
+  Object.defineProperty(incoming, 'cf', { value: { colo: 'TEST' } })
+  const response = await privateFieldWorker.fetch(incoming, env)
+  assert.equal(response.status, 303)
+  assert.equal(response.headers.get('location'), '/api/v1/google/result/field/login/success')
+  assert.match(response.headers.getSetCookie()[0], /HttpOnly; SameSite=Strict; Path=\/; Secure$/)
+  assert.deepEqual(calls, ['http://hasarbotu-api.internal/api/v1/google/callback?state=synthetic'])
+})
 
 test('blocks private routes and spoofed tailnet identity before any upstream request', async () => {
   let calls = 0

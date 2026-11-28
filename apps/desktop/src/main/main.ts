@@ -12,7 +12,7 @@ import { startCaseFolders } from './case-folder.js'
 import { startOAuthReturn } from './oauth.js'
 import { hideToTrayOnClose } from './window-lifecycle.js'
 import { readOfficeConnection } from './office-connection.js'
-import { createOfficeNetwork } from './office-network.js'
+import { createOfficeNetwork, type OfficeNetworkDeps } from './office-network.js'
 import { createStartupProgress } from './startup-progress.js'
 import { describeStartupFailure } from './startup-feedback.js'
 import { configureLoginStartup } from './login-startup.js'
@@ -90,11 +90,12 @@ async function bootstrap(): Promise<void> {
       customProfile: app.commandLine.hasSwitch('user-data-dir'), userDataPath: app.getPath('userData'),
       executable: process.execPath, loginItems: app }).catch(() => { console.error('desktop login startup registration failed') })
     let connectionLog = Promise.resolve()
-    const connection = office && config.apiOrigin === office.apiOrigin ? createOfficeNetwork(office, { report: state => {
+    const reportConnection: NonNullable<OfficeNetworkDeps['report']> = state => {
       connectionLog = connectionLog.then(() => writeFile(join(app.getPath('userData'), 'connection-status.json'), JSON.stringify({
         version: app.getVersion(), ...state, checkedAt: new Date().toISOString(),
       }))).catch(() => { console.error('desktop network status could not be recorded') })
-    } }) : undefined
+    }
+    const connection = office && config.apiOrigin === office.apiOrigin ? createOfficeNetwork(office, { report: reportConnection }) : undefined
     await progress.update('loading')
     const shell = await startDesktopShell({
       ...config,
@@ -106,6 +107,11 @@ async function bootstrap(): Promise<void> {
         automaticRetryDelaysMs: [1000, 2000, 4000, 8000],
         probe: async () => {
           const result = await probeApiReadiness({ apiOrigin: config.apiOrigin, ...(connection ? { connection } : {}) })
+          if (connection && office?.schemaVersion === 3) {
+            reportConnection(result.ready ? { outcome: 'connected', route: 'remote' }
+              : { outcome: result.failure ?? (result.outcome === 'api_degraded' ? 'service' : 'wrong_server') })
+            await connectionLog
+          }
           // Record only credential-free configuration and the classified outcome.
           // This makes startup/restart failures diagnosable without reading sessions.
           await writeFile(join(app.getPath('userData'), 'startup-status.json'), JSON.stringify({

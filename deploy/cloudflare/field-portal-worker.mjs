@@ -1,4 +1,4 @@
-import { allowedFieldApi, isGoogleResultRedirect } from '../../scripts/field-portal-routes.mjs'
+import { allowedFieldApi, fieldAssetPath, isGoogleResultRedirect } from '../../scripts/field-portal-routes.mjs'
 
 const publicOrigins = new Set(['https://hasarbotu.pages.dev', 'https://hasarbotu.profaruk1.workers.dev'])
 const upstreamOrigin = 'https://desktop-efn2g33.tail276cda.ts.net'
@@ -35,14 +35,14 @@ async function readLimitedBody(request, limit) {
   return body
 }
 
-export function createFieldEdge(fetchUpstream = fetch) {
+export function createFieldEdge(fetchUpstream = fetch, privateBindings) {
   return async function handle(request) {
     const url = new URL(request.url), method = request.method
     // Preview hosts must never issue production session cookies.
-    if (!publicOrigins.has(url.origin)) return reject(421, 'unexpected_host')
+    if (privateBindings ? url.origin !== privateBindings.origin : !publicOrigins.has(url.origin)) return reject(421, 'unexpected_host')
     const publicOrigin = url.origin
     const api = url.pathname.startsWith('/api/')
-    const asset = /^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname)
+    const asset = fieldAssetPath.test(url.pathname)
     const page = ['/', '/saha', '/saha/', '/field.html', '/field-health', '/brand/logo-mark.svg'].includes(url.pathname)
     if (api ? !allowedFieldApi(method, url.pathname) : !(['GET', 'HEAD'].includes(method) && (page || asset))) return reject(404, 'not_found')
     if (!['GET', 'HEAD'].includes(method) && request.headers.get('origin') !== publicOrigin) return reject(403, 'origin_required')
@@ -56,11 +56,30 @@ export function createFieldEdge(fetchUpstream = fetch) {
       const headers = new Headers({ 'accept-encoding': 'identity' })
       for (const name of ['accept', 'content-type', 'cookie']) {
         const value = request.headers.get(name)
-        if (value !== null) headers.set(name, value)
+        if (value !== null && (!privateBindings || api || name !== 'cookie')) headers.set(name, value)
       }
-      if (!['GET', 'HEAD'].includes(method)) headers.set('origin', upstreamOrigin)
-      const target = new URL(url.pathname + url.search, upstreamOrigin)
-      const incoming = await fetchUpstream(target, { method, headers, body, redirect: 'manual', cache: 'no-store' })
+      let incoming
+      if (privateBindings) {
+        if (api || url.pathname === '/field-health') {
+          const ip = request.cf && request.headers.get('cf-connecting-ip')
+          if (ip) headers.set('x-forwarded-for', ip)
+          const path = api ? url.pathname + url.search : '/health'
+          incoming = await privateBindings.office.fetch(new Request('http://hasarbotu-api.internal' + path,
+            { method: api ? method : 'GET', headers, ...(body !== undefined ? { body } : {}), redirect: 'manual', signal: request.signal }))
+          if (!api) {
+            const health = await incoming.json()
+            if (!incoming.ok || health?.service !== 'hasarbotu-api' || health.status !== 'ok') return reject(503, 'office_unavailable')
+            return new Response(method === 'HEAD' ? null : '{"status":"ok"}', { headers: { ...securityHeaders, 'content-type': 'application/json; charset=utf-8' } })
+          }
+        } else {
+          const path = asset || url.pathname === '/brand/logo-mark.svg' ? url.pathname : '/field.html'
+          incoming = await privateBindings.assets.fetch(new Request(publicOrigin + path, { method, redirect: 'manual' }))
+        }
+      } else {
+        if (!['GET', 'HEAD'].includes(method)) headers.set('origin', upstreamOrigin)
+        const target = new URL(url.pathname + url.search, upstreamOrigin)
+        incoming = await fetchUpstream(target, { method, headers, body, redirect: 'manual', cache: 'no-store' })
+      }
       if (incoming.status >= 300 && incoming.status < 400) {
         if (!isGoogleResultRedirect(method, url.pathname, incoming.status, incoming.headers.get('location'))) {
           await incoming.body?.cancel()
@@ -68,6 +87,7 @@ export function createFieldEdge(fetchUpstream = fetch) {
         }
       }
       const outgoing = new Headers(securityHeaders)
+      if (privateBindings && asset && incoming.ok) outgoing.set('cache-control', 'public, max-age=31536000, immutable')
       for (const name of ['content-type', 'content-disposition', 'retry-after', 'content-security-policy', 'content-encoding', 'referrer-policy']) {
         const value = incoming.headers.get(name)
         if (value !== null) outgoing.set(name, value)
@@ -90,3 +110,13 @@ export function createFieldEdge(fetchUpstream = fetch) {
 }
 
 export default { fetch: createFieldEdge() }
+
+export const privateFieldWorker = {
+  fetch(request, env) {
+    const origin = URL.parse(env?.PUBLIC_ORIGIN)
+    if (!env?.OFFICE_API?.fetch || !env.ASSETS?.fetch || origin?.protocol !== 'https:' || origin.origin !== env.PUBLIC_ORIGIN) {
+      return reject(503, 'office_not_configured')
+    }
+    return createFieldEdge(undefined, { origin: origin.origin, office: env.OFFICE_API, assets: env.ASSETS })(request)
+  },
+}

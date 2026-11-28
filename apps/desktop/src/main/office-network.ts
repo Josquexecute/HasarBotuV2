@@ -6,6 +6,8 @@ import { request } from 'node:https'
 import type { ApiConnection, ApiEndpoint } from '@hasarbotu/desktop-bridge'
 import type { OfficeConnection } from './office-connection.js'
 
+type LegacyOfficeConnection = Extract<OfficeConnection, { schemaVersion: 1 | 2 }>
+
 export type NetworkFailure = 'dns' | 'tls' | 'timeout' | 'refused' | 'service' | 'wrong_server' | 'unavailable'
 export class OfficeNetworkError extends Error {
   constructor(readonly reason: NetworkFailure) { super(`Office network: ${reason}`); this.name = 'OfficeNetworkError' }
@@ -37,7 +39,7 @@ export function localNetworks(): { fingerprint: string; broadcasts: string[] } {
 }
 
 /** Untrusted hints only. No endpoint is selected until TLS and /health succeed. */
-export async function discoverOffice(profile: OfficeConnection, timeoutMs = 900): Promise<string[]> {
+export async function discoverOffice(profile: LegacyOfficeConnection, timeoutMs = 900): Promise<string[]> {
   if (!profile.discoveryPort) return []
   const broadcasts = localNetworks().broadcasts
   if (!broadcasts.length) return []
@@ -93,7 +95,7 @@ export async function officeHealth(endpoint: ApiEndpoint, apiOrigin: string, tim
 
 export interface OfficeNetworkDeps {
   readonly lookup?: (hostname: string) => Promise<string[]>
-  readonly discover?: (profile: OfficeConnection) => Promise<string[]>
+  readonly discover?: (profile: LegacyOfficeConnection) => Promise<string[]>
   readonly health?: (endpoint: ApiEndpoint, origin: string) => Promise<unknown>
   readonly networks?: typeof localNetworks
   readonly now?: () => number
@@ -101,6 +103,14 @@ export interface OfficeNetworkDeps {
 }
 
 export function createOfficeNetwork(profile: OfficeConnection, deps: OfficeNetworkDeps = {}): ApiConnection {
+  if (profile.schemaVersion === 3) {
+    const { hostname, host } = new URL(profile.remoteOrigin)
+    const endpoint: ApiEndpoint = { hostname, servername: hostname, port: 443, httpHost: host }
+    return {
+      async resolve() { return endpoint },
+      invalidate() { /* The next connection still uses the configured hostname and system DNS. */ },
+    }
+  }
   const dns = deps.lookup ?? (hostname => new Promise<string[]>((resolve, reject) => {
     const timer = setTimeout(() => reject(new OfficeNetworkError('dns')), 2000)
     lookup(hostname, { all: true, family: 4 }).then(entries => resolve(entries.map(entry => entry.address)), reject).finally(() => clearTimeout(timer))

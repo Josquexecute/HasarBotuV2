@@ -9,7 +9,7 @@ if (!profile || !path.isAbsolute(profile)) throw new Error('HASARBOTU_DISTRIBUTI
 const source = fs.readFileSync(profile)
 if (source.length > 16384) throw new Error('Distribution profile exceeds size limit.')
 const configuration = parseOfficeConnection(JSON.parse(source.toString('utf8')))
-if (configuration.schemaVersion !== 2) throw new Error('Office releases require a v2 IP-free connection profile provisioned on the office server.')
+if (configuration.schemaVersion === 1) throw new Error('Office releases require an IP-free v2 or central HTTPS v3 profile.')
 const foldersFile = process.env.HASARBOTU_DISTRIBUTION_ROOTS
 if (foldersFile && !path.isAbsolute(foldersFile)) throw new Error('HASARBOTU_DISTRIBUTION_ROOTS must identify a private absolute configuration file.')
 const folderSource = foldersFile ? fs.readFileSync(foldersFile) : Buffer.from('{}')

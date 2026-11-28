@@ -39,7 +39,7 @@ export function describeReadiness(result: ReadinessResult): GateMessage {
           : result.failure === 'wrong_server'
             ? 'Bulunan adres beklenen HasarBotu API yanıtını vermiyor. Sunucu yöneticisi API ve fotoğraf portalı yönlendirmelerini kontrol etmelidir.'
             : result.failure === 'dns'
-              ? 'Ofis sunucusu ağda bulunamadı. Ofis ağına bağlanın; misafir ağı veya cihaz yalıtımı sunucu keşfini engelleyebilir. Ağ geldiğinde yeniden deneyin.'
+              ? 'HasarBotu sunucusunun adresi çözümlenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.'
               : result.failure === 'refused'
                 ? 'Sunucu HTTPS bağlantısını kabul etmiyor. Sunucudaki HTTPS hizmeti ve port çakışmaları kontrol edilmelidir.'
                 : result.failure === 'service'

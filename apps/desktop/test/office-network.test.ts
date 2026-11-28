@@ -7,6 +7,15 @@ const good = { service: 'hasarbotu-api', status: 'ok' }
 const base = { discover: async () => [], networks: () => ({ fingerprint: 'network-a', broadcasts: [] }), health: async () => good }
 
 describe('automatic office routing', () => {
+  it('uses the central HTTPS host on any network without discovery, extra probes or fallback', async () => {
+    const lookup = vi.fn(), discover = vi.fn(), health = vi.fn(), networks = vi.fn()
+    const connection = createOfficeNetwork({ schemaVersion: 3, apiOrigin: profile.apiOrigin, remoteOrigin: 'https://api.example.test' },
+      { lookup, discover, health, networks })
+    const endpoint = await connection.resolve()
+    connection.invalidate(endpoint)
+    expect(await connection.resolve()).toEqual({ hostname: 'api.example.test', servername: 'api.example.test', port: 443, httpHost: 'api.example.test' })
+    for (const probe of [lookup, discover, health, networks]) expect(probe).not.toHaveBeenCalled()
+  })
   it('rediscovers DHCP changes without changing the logical origin or retaining an old IP', async () => {
     let now = 0, address = '192.168.1.100'
     const connection = createOfficeNetwork(profile, { ...base, lookup: async () => [address], now: () => now })

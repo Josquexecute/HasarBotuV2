@@ -1,5 +1,48 @@
 # HasarBotu V2 — Windows servis ve depolama geçiş araçları (D5–D9)
 
+## Merkezi HTTPS dağıtımı
+
+Masaüstü v3 profili `remoteOrigin` adresine genel CA doğrulamasıyla HTTPS üzerinden
+bağlanır. `apiOrigin`, önceki sürümün Electron oturum bölümü, taslakları ve
+yerel klasör ayarları için kullanılan kimliktir. Profili oluştururken önceki
+paketin `apiOrigin` değerini aynen koru. V3'te bu ad için ağ çözümlemesi
+yapılmaz. CI, `HASARBOTU_OFFICE_REMOTE_ORIGIN` ve mevcut profil kimliği için
+`HASARBOTU_OFFICE_API_ORIGIN` değişkenlerini kullanır. Önceki v2 paketi ve
+ayarları geri dönüş için saklanır. `HASARBOTU_DISTRIBUTION_NETWORK=office`
+ile v2 biçiminde aday üretilebilir.
+
+Saha adayını `npm run build:ui` sonrasında
+`node scripts/build-field-edge.mjs --private` ile oluştur. `FIELD_WORKER_NAME`,
+`FIELD_PUBLIC_ORIGIN` ve `FIELD_OFFICE_API_SERVICE_ID` değerlerini hedef
+Cloudflare hesabından al. Bu paket `https://<worker>.<hesap>.workers.dev`
+adresi içindir. Betik, `.local/field-edge` altında ayrı bir
+`wrangler.json` ve saha başlangıç sayfasını üretir. Önce Wrangler
+`deploy --dry-run --config <dosya>` ile kontrol et. `OFFICE_API` bağlantısı
+sunucudaki loopback HTTP API'ye gitmelidir. Field Worker, fotoğraf ve oturum
+rotalarının mevcut izin listesini uygular. Özel sağlık ucu API durumunu
+doğrular. Fotoğraflar ve oturum yanıtları önbelleğe alınmaz.
+
+Üretimden önce aday profille ayrı Windows kullanıcı oturumunda v2 → v3 → v2
+geçişini, kayıtlı oturumu ve güncelleme indirmesini doğrula. Saha için aynı
+tarayıcıda giriş, fotoğrafın kesinti sonrası devamı ve indirmeyi dene.
+Saha adresi değişirse önce yeni `/api/v1/google/callback` adresini Google
+Console'a kaydet. Üretim API'sinde `GOOGLE_REDIRECT_URI` değerini aynı adresle
+güncelle ve Gmail/SBM ile saha girişini birlikte doğrula. Masaüstü native
+girişinin loopback dönüşü ayrı kalır. Kabul tamamlanana kadar eski URI kaydını
+ve mevcut callback rotasını koru.
+Ofis, ikinci ISS ve mobil bağlantı sonuçlarını ayrı kaydet. Masaüstündeki
+Evrak gezgini bugün istemcideki Windows/pCloud yolunu kullanır. Tam geçiş
+için listeleme, önizleme, indirme, ekleme ve kopyalamayı yetkili merkezi
+depolama işlemlerine taşı ve mevcut File Agent güncellik kapısıyla sınayarak
+dosya içeriği ile denetim kaydını doğrula.
+
+Saha ve yönetim için eski Tailscale servisini ancak saha OAuth dönüşü, merkezi
+evrak işlemleri ve özel yönetim erişimi doğrulandıktan sonra kaldır. Bir yayın
+kabulü başarısız olursa önceki Worker sürümünü, Google Console ve API callback
+ayarlarını ve imzalı masaüstü feed manifestini geri yükle. V3 kurulmuş bir
+istemcide önceki imzalı v2 kurulumunu, kullanıcı verisini silmeden yeniden
+uygula. Bu erişim değişikliği veritabanı migration'ı gerektirmez.
+
 ## 4 Kasım 2026 22:38 TRT — günlük istemci yükseldi, genel feed korundu
 
 Kullanıcının Google Desktop, Web/Gmail, Touch, Trafik/Kasko-belge ve sağlıklı

@@ -31,6 +31,7 @@ async function run(changes = {}) {
   await writeFile(environmentFile, 'EXISTING=preserved\n')
   const env = { ...process.env }
   for (const name of Object.keys(env)) if (name.startsWith('HASARBOTU_OFFICE_')) delete env[name]
+  delete env.HASARBOTU_DISTRIBUTION_NETWORK
   Object.assign(env, { RUNNER_TEMP: directory, GITHUB_ENV: environmentFile,
     HASARBOTU_OFFICE_API_ORIGIN: profile.apiOrigin,
     HASARBOTU_OFFICE_LAN_HOSTNAME: profile.lanHostname,
@@ -62,6 +63,18 @@ test('preserves explicitly configured ports and remote HTTPS origin', async () =
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(await readFile(result.profileFile, 'utf8')),
     { ...profile, httpsPort: 9443, discoveryPort: 43111, remoteOrigin: 'https://remote.example.test' })
+})
+
+test('can produce a central profile with only the existing identity and public HTTPS address', async () => {
+  const result = await run({ HASARBOTU_DISTRIBUTION_NETWORK: 'https', HASARBOTU_OFFICE_LAN_HOSTNAME: undefined,
+    HASARBOTU_OFFICE_CA_CERTIFICATE: undefined, HASARBOTU_OFFICE_REMOTE_ORIGIN: 'https://remote.example.test' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(await readFile(result.profileFile, 'utf8')),
+    { schemaVersion: 3, apiOrigin: profile.apiOrigin, remoteOrigin: 'https://remote.example.test' })
+})
+
+test('central mode fails closed when the public address is absent', async () => {
+  await unchanged(await run({ HASARBOTU_DISTRIBUTION_NETWORK: 'https' }))
 })
 
 test('identifies the missing CA when only the former v1 GitHub variables are configured', async () => {

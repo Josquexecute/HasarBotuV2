@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { X509Certificate } from 'node:crypto'
 import { DesktopConfigError, parseDesktopConfig } from './config.js'
 
-export interface OfficeConnection {
+interface LegacyOfficeConnection {
   readonly schemaVersion: 1 | 2
   readonly apiOrigin: string
   readonly lanIpv4?: string
@@ -15,10 +15,30 @@ export interface OfficeConnection {
   readonly remoteOrigin?: string
 }
 
+interface CentralOfficeConnection {
+  readonly schemaVersion: 3
+  /** Existing application profile identity. Never resolved as a network address. */
+  readonly apiOrigin: string
+  readonly remoteOrigin: string
+}
+
+export type OfficeConnection = LegacyOfficeConnection | CentralOfficeConnection
+
 export function parseOfficeConnection(input: unknown): OfficeConnection {
   const fail = (): never => { throw new DesktopConfigError('office-connection', 'expected a valid packaged office connection.') }
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail()
   const value = input as Record<string, unknown>
+  if (value.schemaVersion === 3) {
+    if (Object.keys(value).sort().join(',') !== 'apiOrigin,remoteOrigin,schemaVersion'
+      || typeof value.apiOrigin !== 'string' || typeof value.remoteOrigin !== 'string') return fail()
+    const apiOrigin = parseDesktopConfig({}, { assetRoot: '.', apiOrigin: value.apiOrigin }).apiOrigin
+    const remoteOrigin = parseDesktopConfig({}, { assetRoot: '.', apiOrigin: value.remoteOrigin }).apiOrigin
+    const { hostname, port } = new URL(remoteOrigin)
+    if (apiOrigin !== value.apiOrigin || !apiOrigin.startsWith('https://') || remoteOrigin !== value.remoteOrigin
+      || !remoteOrigin.startsWith('https://') || port || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(hostname)
+      || /(?:^|\.)(?:ts\.net|local|localhost|internal|home\.arpa)$/i.test(hostname)) return fail()
+    return { schemaVersion: 3, apiOrigin, remoteOrigin }
+  }
   if (value.schemaVersion === 2) {
     const allowed = ['schemaVersion', 'apiOrigin', 'lanHostname', 'httpsPort', 'discoveryPort', 'caCertificate', 'remoteOrigin']
     if (Object.keys(value).some(key => !allowed.includes(key)) || typeof value.apiOrigin !== 'string'
