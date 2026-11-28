@@ -7,6 +7,7 @@ import {
 import type pg from 'pg'
 import { startMailWorker } from './tracking/mail-worker.js'
 import { buildApp } from './app.js'
+import { readCaseFileAgentConnection } from '@hasarbotu/contracts'
 import { ConfigError, parseConfig, type ApiConfig } from './config.js'
 import {
   createGeminiPolicyProvider,
@@ -77,10 +78,17 @@ export async function startServer(): Promise<void> {
     pool = createDatabasePool({ config: parseDatabaseUrl(config.databaseUrl) })
   }
 
+  let caseFiles
+  try {
+    caseFiles = readCaseFileAgentConnection(process.env)
+  } catch {
+    console.error('Central document explorer disabled: invalid File Agent connection configuration')
+  }
   const app = buildApp({
     ...(config.trustLoopbackProxy ? { trustLoopbackProxy: true } : {}),
     ...(config.fieldPhotoDirectory ? { fieldPhotoDirectory: config.fieldPhotoDirectory } : {}),
     ...(config.desktopReleasesDirectory ? { desktopReleasesDirectory: config.desktopReleasesDirectory } : {}),
+    ...(caseFiles ? { caseFiles } : {}),
     ...(config.google ? { google: config.google } : {}),
     logLevel: config.logLevel,
     ...(pool !== undefined

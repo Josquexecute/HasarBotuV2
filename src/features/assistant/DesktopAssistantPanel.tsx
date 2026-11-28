@@ -23,7 +23,7 @@ import { AssistantValueLoss } from './AssistantValueLoss'
 import type { ValueLossCalculatorPort } from '../../data/valueLossCalculatorPort'
 import { CaseFaultModule } from '../cases/CaseFaultModule'
 
-type MenuAction = 'open' | 'notifications' | 'settings' | 'hide' | 'reset' | 'close'
+type MenuAction = 'open' | 'documents' | 'notifications' | 'settings' | 'hide' | 'reset' | 'close'
 type AssistantWindow = Window & { hasarbotuAssistantMenu?: { choose(action: MenuAction, caseId?: string): void } }
 const choose = (action: MenuAction, caseId?: string) => (window as AssistantWindow).hasarbotuAssistantMenu?.choose(action, caseId)
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' }) : '—'
@@ -221,7 +221,7 @@ export function AssistantCaseSearch({ cases: suppliedCases, operations, referenc
         target?.click()
       }}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
     </nav>
-    {selected && <OpenCaseFolderButton caseId={selected.caseId} />}
+    {selected && <OpenCaseFolderButton caseId={selected.caseId} onOpen={() => choose('documents', selected.caseId)} />}
     </div>
     <div role="tabpanel" id={`${tabId}-files-panel`} aria-labelledby={`${tabId}-files`} hidden={activeTab !== 'files'}>
     <form className="assistant-search" onSubmit={submit}>

@@ -73,6 +73,7 @@ const AI_UPSTREAM_TIMEOUT_MS = 75_000
 
 export function upstreamTimeoutFor(pathname: string, defaultTimeout: number): number {
   if (/^\/api\/v1\/desktop-updates\/artifacts\/[a-f0-9]{64}$/.test(pathname)) return Math.max(defaultTimeout, 300_000)
+  if (/^\/api\/v1\/cases\/[^/]+\/documents\/explorer(?:\/|$)/.test(pathname)) return Math.max(defaultTimeout, 120_000)
   if (pathname === '/api/v1/legislation/questions'
     || /^\/api\/v1\/cases\/[^/]+\/policy-ai-extractions\/[^/]+\/start$/.test(pathname)
     || /^\/api\/v1\/cases\/[^/]+\/email-ai-suggestions$/.test(pathname)) return Math.max(defaultTimeout, AI_UPSTREAM_TIMEOUT_MS)

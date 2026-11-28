@@ -13,6 +13,7 @@ import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/databas
 import { buildApp, hashPassword } from '../src/index.js'
 import { hashAgentSecret } from '../src/agent/auth.js'
 import { nextFieldPhotoName, runFieldPhotoOnce } from '../../file-agent/dist/field-photo-worker.js'
+import { startCaseFileServer } from '../../file-agent/dist/case-file-server.js'
 import { createFieldPhotoStore } from '../src/field-photos/store.js'
 import { hasActiveFieldPhoto } from '../src/field-photos/active.js'
 import { createGoogleProvider, validateGoogleClaims, type GoogleConfig } from '../src/tracking/google.js'
@@ -25,6 +26,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('real resumable field photos', (
   const relativePath = '2026 OFİS/Ekim 2026/34ABC123'
   let jpeg: Buffer
   let foreignCookie: string
+  let explorerPort: number, stopExplorer: (() => Promise<void>) | undefined
   const google: GoogleConfig = { clientId: 'field-synthetic-client', clientSecret: 'synthetic-only', redirectUri: 'https://field.example.test/api/v1/google/callback', encryptionKey: 'a'.repeat(64), loginDomain: 'example.test', sbmSenders: [], automaticSbmEnabled: false }
   const agent = () => ({ id: agentId, organizationId: org })
   const request = (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object, cookie = users[0]!.cookie, extra = {}) => app.inject({ method, url, headers: { cookie, ...extra }, ...(payload === undefined ? {} : { payload }) })
@@ -42,10 +44,25 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('real resumable field photos', (
     await runMigrations({ databaseUrl: config.url, quiet: true })
     work = await mkdtemp(join(tmpdir(), 'hb-field-api-')); originalDirectory = join(work, 'private-originals'); physicalRoot = join(work, 'physical-root')
     await mkdir(join(physicalRoot, relativePath, 'HASAR'), { recursive: true })
+    org = uuidv7(); caseId = uuidv7()
+    const portProbe = createServer()
+    await new Promise<void>(resolve => portProbe.listen(0, '127.0.0.1', resolve))
+    const address = portProbe.address()
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback port')
+    explorerPort = address.port
+    await new Promise<void>(resolve => portProbe.close(() => resolve()))
+    const caseFiles = { port: explorerPort, secret: 'a'.repeat(64), organizationId: org }
+    const toolPath = join(work, 'freshness-fixture.mjs')
+    await writeFile(toolPath, "console.log(JSON.stringify({ CaseStatus: 'ready' }))")
+    stopExplorer = await startCaseFileServer({
+      apiBaseUrl: 'http://127.0.0.1', agentId, agentSecret, leaseSeconds: 120, pollIntervalMs: 1000,
+      roots: { office: physicalRoot },
+      freshnessGate: { toolPath, topLevelFolderName: 'Synthetic', pcloudLocalDatabasePath: join(work, 'db'), attestationStoreDirectory: work },
+    }, caseFiles)
     app = buildApp({ loggerEnabled: false, fieldPhotoDirectory: originalDirectory, auth: { pool, cookieSecure: false, loginRateLimit: { limit: 100, windowMs: 60000 } }, google,
+      caseFiles,
       googleProvider: { ...createGoogleProvider(google), exchange: async () => ({ access_token: 'synthetic-only', id_token: 'synthetic-only' }),
         identity: async (_jwt, nonce, corporate) => validateGoogleClaims({ iss: 'https://accounts.google.com', aud: google.clientId, exp: Date.now()/1000+600, iat: Date.now()/1000, nonce, email_verified: true, email: 'field-1@example.test', sub: 'synthetic-field-google', hd: 'example.test' }, google.clientId, nonce, corporate ? google.loginDomain : undefined) } })
-    org = uuidv7(); caseId = uuidv7()
     await pool.query("INSERT INTO organizations(id,code,name) VALUES($1,'field-photos','Synthetic')", [org])
     const passwordHash = await hashPassword('Synthetic-Field-Password-42!')
     for (const [i, role] of ['expert','secretary','read_only'].entries()) {
@@ -68,7 +85,39 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('real resumable field photos', (
     const canvas = createCanvas(640, 480); canvas.getContext('2d').fillRect(0, 0, 640, 480); jpeg = await canvas.encode('jpeg', 95)
     origin = await app.listen({ host: '127.0.0.1', port: 0 })
   }, 60000)
-  afterAll(async () => { await app?.close(); await pool?.end(); if (work) await rm(work, { recursive: true, force: true }) })
+  afterAll(async () => { await app?.close(); await stopExplorer?.(); await pool?.end(); if (work) await rm(work, { recursive: true, force: true }) })
+  it('serves case documents through the authorized API and its loopback File Agent', async () => {
+    const route = `/api/v1/cases/${caseId}/documents/explorer`
+    const folder = join(physicalRoot, relativePath)
+    const name = 'Merkez örnek.txt'
+    await mkdir(join(folder, 'Merkez'))
+    await writeFile(join(folder, name), 'merkezi dosya')
+    const query = new URLSearchParams({ path: JSON.stringify([name]), version: '1' })
+    expect((await request('GET', route, undefined, '')).statusCode).toBe(401)
+    expect((await request('GET', route, undefined, foreignCookie)).statusCode).toBe(403)
+    expect((await request('GET', route, undefined, users[2]!.cookie)).json().entries).toContainEqual(expect.objectContaining({ name }))
+    expect((await request('GET', route + '/preview?' + query)).json()).toEqual({ kind: 'text', text: 'merkezi dosya' })
+    const downloaded = await request('GET', route + '/download?' + query, undefined, undefined, { range: 'bytes=0-6' })
+    expect(downloaded.statusCode).toBe(206)
+    expect(downloaded.body).toBe('merkezi')
+    expect(downloaded.headers['content-disposition']).toContain('Merkez%20%C3%B6rnek.txt')
+    expect(downloaded.headers['cache-control']).toBe('private, no-store')
+    expect((await request('GET', route + '/preview?' + new URLSearchParams({ path: '[".."]', version: '1' }))).statusCode).toBe(400)
+    const copy = { path: ['Merkez'], source: [], names: [name], version: 1 }
+    expect((await request('POST', route + '/copy', copy, users[2]!.cookie)).statusCode).toBe(403)
+    expect((await request('POST', route + '/copy', { ...copy, version: 2 })).json().code).toBe('location_changed')
+    expect((await request('POST', route + '/copy', copy)).json()).toMatchObject({ count: 1, skipped: 0 })
+    expect(await readFile(join(folder, 'Merkez', name), 'utf8')).toBe('merkezi dosya')
+    const upload = new URLSearchParams({ path: '["Merkez","yeni.txt"]', version: '1', id: randomUUID(), size: '4' })
+    const chunk = route + '/upload?' + upload + '&offset='
+    const headers = { 'content-type': 'application/octet-stream' }
+    expect((await request('PUT', chunk + '0', Buffer.from('ye'), undefined, headers)).json()).toEqual({ offset: 2 })
+    expect((await request('PUT', chunk + '2', Buffer.from('ni'), undefined, headers)).json()).toEqual({ offset: 4 })
+    expect((await request('POST', route + '/upload/finish?' + upload)).json().count).toBe(1)
+    expect(await readFile(join(folder, 'Merkez', 'yeni.txt'), 'utf8')).toBe('yeni')
+    const direct = await fetch(`http://127.0.0.1:${explorerPort}/case-files`, { method: 'POST', body: '{}' })
+    expect(direct.status).toBe(403)
+  })
   it('requires login, upload role and office scope without exposing other organizations', async () => {
     expect((await request('GET', '/api/v1/field/cases?q=34', undefined, '')).statusCode).toBe(401)
     expect((await request('GET', '/api/v1/field/cases?q=34', undefined, users[2]!.cookie)).statusCode).toBe(403)

@@ -8,7 +8,6 @@ import { probeApiReadiness } from './readiness.js'
 import { DesktopStartupAbortedError, guardWebContents, startDesktopShell } from './shell.js'
 import { startDesktopAssistant } from './assistant.js'
 import { startDesktopUpdates } from './updates.js'
-import { startCaseFolders } from './case-folder.js'
 import { startOAuthReturn } from './oauth.js'
 import { hideToTrayOnClose } from './window-lifecycle.js'
 import { readOfficeConnection } from './office-connection.js'
@@ -132,8 +131,7 @@ async function bootstrap(): Promise<void> {
     hideToTrayOnClose(app, shell.window)
     startDesktopUpdates(shell, config.apiOrigin)
     startOAuthReturn(shell)
-    const assistant = await startDesktopAssistant({ shell, assetRoot: config.assetRoot, userDataPath: app.getPath('userData'), quit: () => app.quit() })
-    startCaseFolders(shell, app.getPath('userData'), app.isPackaged ? join(process.resourcesPath, 'folder-roots.json') : join(app.getAppPath(), 'build-resources', 'office-folder-roots.json'), config.apiOrigin, assistant.menuWindow)
+    await startDesktopAssistant({ shell, assetRoot: config.assetRoot, userDataPath: app.getPath('userData'), quit: () => app.quit() })
     shell.window.once('closed', () => app.quit())
   } catch (error) {
     progress?.hide()

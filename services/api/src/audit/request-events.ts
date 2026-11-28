@@ -1,6 +1,7 @@
 import type { FastifyInstance,FastifyRequest } from 'fastify'
 import type pg from 'pg'
 import { createAuditService } from './service.js'
+import { caseFileRoute } from '@hasarbotu/contracts'
 
 const actors = new WeakMap<FastifyRequest,{ id: string;organizationId: string;startedAt: Date }>()
 export function rememberAuthenticatedRequest(request: FastifyRequest,user: { id: string;organizationId: string }) {
@@ -13,8 +14,8 @@ export function registerRequestAudit(app: FastifyInstance,pool: pg.Pool) {
     const actor = actors.get(request),route = request.routeOptions.url ?? ''
     if (!actor || /\/auth\//.test(route)) return
     // Upload start/finish are audited atomically; successful transport fragments add no business event.
-    if (route === '/api/v1/field/uploads/:uploadId/chunk' && reply.statusCode < 400) return
-    const view = request.method === 'GET' && (/^\/api\/v1\/cases\/:caseId$/.test(route) || /\/download$|\/export$/.test(route))
+    if ((route === '/api/v1/field/uploads/:uploadId/chunk' || (route === caseFileRoute + '/upload' && request.method === 'PUT')) && reply.statusCode < 400) return
+    const view = request.method === 'GET' && (/^\/api\/v1\/cases\/:caseId$/.test(route) || /\/download$|\/export$/.test(route) || route === caseFileRoute || route === caseFileRoute + '/preview')
     if (!view && ['GET','HEAD','OPTIONS'].includes(request.method) && reply.statusCode < 400) return
     try {
       const existing = await pool.query('SELECT 1 FROM audit_events WHERE actor_user_id=$1 AND request_id=$2 AND occurred_at>=$3 LIMIT 1',[actor.id,String(request.id),actor.startedAt])

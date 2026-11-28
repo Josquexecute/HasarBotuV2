@@ -20,11 +20,7 @@
   },
   "dependencies": {
     "@hasarbotu/contracts": "*",
-    "@hasarbotu/desktop-bridge": "*",
-    "@napi-rs/canvas": "1.0.12",
-    "fflate": "0.8.3",
-    "pdfjs-dist": "6.4.299",
-    "saxes": "6.0.0"
+    "@hasarbotu/desktop-bridge": "*"
   },
   "devDependencies": {
     "@hasarbotu/api": "*",
@@ -60,10 +56,6 @@
       {
         "from": "../../LICENSE",
         "to": "LICENSE-HasarBotu.txt"
-      },
-      {
-        "from": "build-resources/office-folder-roots.json",
-        "to": "folder-roots.json"
       },
       {
         "from": "build-resources/office-connection.json",

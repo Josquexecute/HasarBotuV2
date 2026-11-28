@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,7 +19,7 @@ const expectedProfile = parseOfficeConnection(JSON.parse(await readFile(process.
 const packagedProfile = parseOfficeConnection(JSON.parse(await readFile(join(directory, 'resources/office-connection.json'), 'utf8')))
 assert.deepEqual(packagedProfile, expectedProfile)
 if (central) assert.equal(packagedProfile.schemaVersion, 3)
-assert.deepEqual(JSON.parse(await readFile(join(directory, 'resources/folder-roots.json'), 'utf8')), JSON.parse(await readFile('apps/desktop/build-resources/office-folder-roots.json', 'utf8')))
+assert.equal(existsSync(join(directory, 'resources/folder-roots.json')), false, 'A central package must exclude local storage roots')
 let verifiedUiFiles = 0
 async function verifyUi(relative = '') {
   for (const entry of await readdir(join('dist', relative), { withFileTypes: true })) {

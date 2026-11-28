@@ -41,7 +41,7 @@ async function processImage(original: string, output: string, signal?: AbortSign
 }
 
 /** File.Move is an atomic, no-replace operation on Windows, including pCloud drives. */
-async function publishWithoutOverwrite(source: string, destination: string) {
+export async function publishWithoutOverwrite(source: string, destination: string) {
   if (process.platform !== 'win32') { await link(source, destination); await unlink(source); return }
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',

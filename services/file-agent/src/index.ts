@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { createAgentApiClient } from './api-client.js'
 import { loadAgentConfigFromEnv } from './config.js'
 import { runLoop } from './agent.js'
+import { readCaseFileAgentConnection } from '@hasarbotu/contracts'
+import { startCaseFileServer } from './case-file-server.js'
 
 export {
   loadAgentConfigFromEnv,
@@ -71,14 +73,32 @@ export {
  */
 async function main(): Promise<void> {
   const config = loadAgentConfigFromEnv()
+  let stopFiles
+  try {
+    const connection = readCaseFileAgentConnection(process.env)
+    if (connection) stopFiles = await startCaseFileServer(config, connection)
+  } catch {
+    console.error('Central document explorer disabled: check connection, freshness gate, staging directory and loopback port')
+  }
   const client = createAgentApiClient({ baseUrl: config.apiBaseUrl, agentId: config.agentId, secret: config.agentSecret })
-  await runLoop(client, config, {
-    onCycleError: (code) => console.error(
-      code === 'storage_unavailable'
-        ? 'File Agent: storage root unreachable, not claiming new jobs (PENDING_STORAGE)'
-        : `File Agent cycle failed: ${code}`,
-    ),
-  })
+  const shutdown = new AbortController()
+  const stop = () => shutdown.abort()
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  try {
+    await runLoop(client, config, {
+      signal: shutdown.signal,
+      onCycleError: (code) => console.error(
+        code === 'storage_unavailable'
+          ? 'File Agent: storage root unreachable, not claiming new jobs (PENDING_STORAGE)'
+          : `File Agent cycle failed: ${code}`,
+      ),
+    })
+  } finally {
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
+    await stopFiles?.()
+  }
 }
 
 const entryScript = process.argv[1]

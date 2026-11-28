@@ -30,11 +30,36 @@ Console'a kaydet. Üretim API'sinde `GOOGLE_REDIRECT_URI` değerini aynı adresl
 güncelle ve Gmail/SBM ile saha girişini birlikte doğrula. Masaüstü native
 girişinin loopback dönüşü ayrı kalır. Kabul tamamlanana kadar eski URI kaydını
 ve mevcut callback rotasını koru.
-Ofis, ikinci ISS ve mobil bağlantı sonuçlarını ayrı kaydet. Masaüstündeki
-Evrak gezgini bugün istemcideki Windows/pCloud yolunu kullanır. Tam geçiş
-için listeleme, önizleme, indirme, ekleme ve kopyalamayı yetkili merkezi
-depolama işlemlerine taşı ve mevcut File Agent güncellik kapısıyla sınayarak
-dosya içeriği ile denetim kaydını doğrula.
+Ofis, ikinci ISS ve mobil bağlantı sonuçlarını ayrı kaydet.
+
+### Evrak Gezgini
+
+API ile File Agent aynı Windows sunucusunda çalışır. İki çalışma ortamına
+aynı `HASARBOTU_CASE_FILES_PORT` (boş bir yerel TCP portu),
+`HASARBOTU_CASE_FILES_ORGANIZATION_ID` (canlı kurum UUID'si) ve
+`HASARBOTU_CASE_FILES_SECRET` (kriptografik rastgele 32 bayt, küçük harfli
+hex) değerlerini korumalı servis yapılandırmasından ver. Paylaşılan sır
+istemciye, GitHub'a, Worker'a veya makine geneli okunabilir ayara girmez.
+File Agent yalnız `127.0.0.1` adresine bağlanır. Worker ya da ters vekil
+üzerinde bu porta rota tanımlama. Üç değişken de boş bırakılırsa önceki
+servis davranışı sürer ve yeni belge uçları kullanılamaz.
+
+Önce API ve File Agent runtime/yapılandırmasını yedekle ve doğrula. İkisini
+aynı adaydan dağıt. File Agent'ın mevcut depolama köklerini, Windows servis
+hesabını ve pCloud güncellik aracını kullan. Yeni bağlayıcı yalnız aktif
+depolama kökünde doğrulanmış vaka konumlarına erişir ve mevcut ofis
+oturumuyla çalışır. Dosya baytlarının okunması ve kopyalanması güncellik
+kontrolünden geçer. Yazma için `documents_write` ve açık vaka gerekir.
+Yükleme 4 MiB parçalarla ilerler, dosya başına üst sınır 512 MiB'dir ve
+aynı adlı dosyanın üzerine yazmaz. Tarayıcıdan hiçbir yerel pCloud yolu
+istenmez. Migration gerekmez.
+
+Yayından önce gerçek kurum oturumuyla sürücü eşlemesi bulunmayan istemcide
+listeleme, PDF ve Office önizleme, SHA-256 karşılaştırmalı indirme, çok
+parçalı yükleme ve kopyalamayı dene. Salt-okunur ve başka kurum
+hesaplarıyla yetki sınırını, kapalı vaka davranışını ve merkezi denetim
+olaylarını doğrula. Kurumsal giriş, Gmail bağlantısı, bildirim ve imzalı
+güncelleme feed'i aynı HTTPS profiliyle doğrulanmalıdır.
 
 Saha ve yönetim için eski Tailscale servisini ancak saha OAuth dönüşü, merkezi
 evrak işlemleri ve özel yönetim erişimi doğrulandıktan sonra kaldır. Bir yayın
@@ -42,6 +67,13 @@ kabulü başarısız olursa önceki Worker sürümünü, Google Console ve API c
 ayarlarını ve imzalı masaüstü feed manifestini geri yükle. V3 kurulmuş bir
 istemcide önceki imzalı v2 kurulumunu, kullanıcı verisini silmeden yeniden
 uygula. Bu erişim değişikliği veritabanı migration'ı gerektirmez.
+
+Evrak Gezgini sunucu geri dönüşünde API ve File Agent'ı durdur. İki servisin de
+aynı geçişten alınan runtime yedeğini manifestine göre doğrula ve
+`deploy-service-artifacts.ps1 -Rollback -RollbackBackupPath <yol> -Apply`
+ile geri yükle. Korumalı WinSW XML yedeklerini geri yükledikten sonra dosya
+hash'lerini ve servis hesabı erişimini karşılaştır. Önce API'yi başlatıp
+sağlığını, ardından File Agent'ın mevcut iş kuyruğu bağlantısını doğrula.
 
 ## 4 Kasım 2026 22:38 TRT — günlük istemci yükseldi, genel feed korundu
 

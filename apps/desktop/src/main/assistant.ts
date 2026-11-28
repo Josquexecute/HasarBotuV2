@@ -193,11 +193,13 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   const handleMenuAction = (event: IpcMainEvent,action: unknown,caseId?: unknown) => {
     if (disposed || event.sender !== menuWindow.webContents || event.senderFrame !== menuWindow.webContents.mainFrame
       || event.senderFrame?.url !== menuUrl || !isAssistantMenuAction(action)) return
-    if ((action === 'open' || action === 'notifications') && caseId !== undefined) {
+    if (action === 'documents' || (action === 'open' || action === 'notifications') && caseId !== undefined) {
       const parsed = idSchema.safeParse(caseId)
       if (!parsed.success) return
       hideMenu()
-      showMain(action === 'open' ? `/dosyalar/${encodeURIComponent(parsed.data)}` : `/bildirimler?caseId=${encodeURIComponent(parsed.data)}`)
+      const caseKey = encodeURIComponent(parsed.data)
+      showMain(action === 'notifications' ? `/bildirimler?caseId=${caseKey}`
+        : `/dosyalar/${caseKey}${action === 'documents' ? '?tab=documents' : ''}`)
       return
     }
     hideMenu()

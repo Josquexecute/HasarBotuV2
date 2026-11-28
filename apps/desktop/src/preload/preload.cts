@@ -26,10 +26,6 @@ contextBridge.exposeInMainWorld('hasarbotuDesktop', surface)
 contextBridge.exposeInMainWorld('hasarbotuOAuth', Object.freeze({
   focus: () => ipcRenderer.invoke('hasarbotu:oauth-focus'),
 }))
-contextBridge.exposeInMainWorld('hasarbotuCaseFolders', Object.freeze({
-  open: (caseId: unknown) => ipcRenderer.invoke('hasarbotu:open-case-folder', caseId),
-  browse: (request: unknown) => ipcRenderer.invoke('hasarbotu:browse-case-folder', request),
-}))
 // Only trusted main-frame check/install commands; renderers supply no URLs or paths.
 contextBridge.exposeInMainWorld('hasarbotuUpdates', Object.freeze({
   check: () => ipcRenderer.invoke('hasarbotu:update-check'),

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ClipboardPaste, Copy, File, FileImage, FilePlus, FileText, Folder, FolderOpen, RefreshCw, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Download, File, FileImage, FilePlus, FileText, Folder, FolderOpen, RefreshCw, Search } from 'lucide-react'
 import { CASE_FOLDER_COPY_LIMIT, type CaseFolderBrowseRequest, type CaseFolderBrowseResult, type CaseFolderEntry, type CaseFolderListing } from '@hasarbotu/contracts'
-import { OpenCaseFolderButton } from '../../components/OpenCaseFolderButton'
 import { CaseFilePreview, EmptyCaseFilePreview } from './CaseFilePreview'
+import { browseCaseFiles, uploadCaseFile } from './caseFileApi'
 
 type Browse = (request: CaseFolderBrowseRequest) => Promise<CaseFolderBrowseResult>
 type ListingState = { status: 'loading' } | { status: 'ready'; listing: CaseFolderListing } | { status: 'error'; message: string; reset?: boolean }
@@ -41,12 +41,7 @@ function EntryIcon({ entry }: { entry: CaseFolderEntry }) {
 }
 
 export function CaseFileExplorer({ caseId, plate, canWrite = false }: { caseId: string; plate: string; canWrite?: boolean }) {
-  const bridge = (window as Window & { hasarbotuCaseFolders?: { browse?: Browse } }).hasarbotuCaseFolders
-  if (!bridge?.browse) return <section className="case-explorer">
-    <header className="case-explorer__bar"><h2>Genel Evrak</h2><OpenCaseFolderButton caseId={caseId} /></header>
-    <p className="case-explorer__message">Klasör ağacı ve önizleme güncel HasarBotu masaüstü uygulamasında kullanılabilir.</p>
-  </section>
-  return <FolderBrowser caseId={caseId} plate={plate} browse={bridge.browse} canWrite={canWrite} />
+  return <FolderBrowser caseId={caseId} plate={plate} browse={browseCaseFiles} canWrite={canWrite} />
 }
 
 function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; plate: string; browse: Browse; canWrite: boolean }) {
@@ -71,6 +66,7 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
   const list = useRef<HTMLDivElement>(null)
   const context = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const pendingFocus = useRef<string | null>(null)
   const currentDirectory = useRef(directory)
   const activeKey = pathKey(directory.path)
@@ -132,10 +128,10 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
     setDirectory(next)
   }
 
-  async function reveal(entry: CaseFolderEntry) {
+  async function download(entry: CaseFolderEntry) {
     if (!root) return
-    const result = await browse({ caseId, action: 'reveal', path: [...directory.path, entry.name], locationVersion: root.version })
-      .catch(() => ({ kind: 'error' as const, message: 'Windows Gezgini açılamadı.' }))
+    const result = await browse({ caseId, action: 'download', path: [...directory.path, entry.name], locationVersion: root.version })
+      .catch(() => ({ kind: 'error' as const, message: 'İndirme başlatılamadı.' }))
     if (currentDirectory.current !== directory || result.kind !== 'error') return
     if ('reset' in result && result.reset) resetAccess(result.message)
     else setFeedback({ message: result.message, error: true })
@@ -221,7 +217,7 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
   function activate(entry: CaseFolderEntry) {
     if (entry.kind === 'directory') selectFolder([...directory.path, entry.name])
     else if (inlineTypes.has(fileType(entry.name))) { choose(entry); setFull(true) }
-    else void reveal(entry)
+    else void download(entry)
   }
 
   function copy(names = selection?.names) {
@@ -236,19 +232,36 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
     setFeedback({ message: `${files.length} dosya kopyalamaya hazır. Hedef klasörde Yapıştır’ı seçin.` })
   }
 
-  async function write(action: 'add' | 'paste') {
-    if (!root || !canWrite || busy || listing.status === 'error' || (action === 'add' && !entries)) return
-    const destination = { caseId, path: directory.path, locationVersion: root.version }
-    if (action === 'paste' && !clipboard) return
+  async function write(action: 'upload' | 'paste', files: readonly File[] = []) {
+    if (!root || !canWrite || busy || !entries || (action === 'paste' && !clipboard)) return
+    if (files.length > CASE_FOLDER_COPY_LIMIT) {
+      setFeedback({ message: `Bir işlemde en fazla ${CASE_FOLDER_COPY_LIMIT} dosya ekleyebilirsiniz.`, error: true })
+      return
+    }
     setBusy(true)
     setFeedback(null)
     try {
-      const result = await browse(action === 'add' ? { ...destination, action } : { ...destination, action, source: clipboard!.source, names: clipboard!.names })
+      let result: CaseFolderBrowseResult
+      if (action === 'paste') {
+        result = await browse({ caseId, path: directory.path, locationVersion: root.version, action, source: clipboard!.source, names: clipboard!.names })
+      } else {
+        let count = 0, skipped = 0, errorMessage = ''
+        for (const file of files) {
+          const upload = await uploadCaseFile(caseId, directory.path, root.version, file)
+          if (upload.kind === 'error') {
+            errorMessage = upload.message
+            if (upload.reset) { resetAccess(upload.message); return }
+            skipped++
+          } else if (upload.kind === 'copied') count += upload.count
+        }
+        result = count || !errorMessage ? { kind: 'copied', count, skipped } : { kind: 'error', message: errorMessage }
+      }
       if (currentDirectory.current !== directory) return
       if (result.kind === 'error' && result.reset) resetAccess(result.message)
       else if (result.kind === 'error') setFeedback({ message: result.message, error: true })
       else if (result.kind === 'copied' && (result.count || result.skipped)) {
-        setFeedback({ message: `${result.count} dosya eklendi.${result.skipped ? ` ${result.skipped} dosya kopyalanamadı. Windows erişimini ve dosya konumunu kontrol edin.` : ''}`, error: result.skipped > 0 })
+        const pending = result.syncPending ? ' Kalan dosyaları eşitleme tamamlanınca yeniden deneyin.' : ''
+        setFeedback({ message: `${result.count} dosya eklendi.${result.skipped ? ` ${result.skipped} dosya eklenemedi.` : ''}${pending}`, error: result.skipped > 0 })
         if (result.count) selectFolder(directory.path, false, false)
       }
     } catch {
@@ -331,10 +344,13 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
     <header className="case-explorer__bar">
       <h2 id="case-explorer-title"><FolderOpen size={18} /> Genel Evrak</h2>
       <div className="case-explorer__actions">
-        {canWrite && <><button type="button" className="button button--secondary" disabled={!entries || busy} onClick={() => void write('add')}><FilePlus size={15} /> Dosya ekle</button>
+        {canWrite && <><input type="file" ref={picker} hidden multiple onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? [])
+          event.currentTarget.value = ''
+          if (files.length) void write('upload', files)
+        }} /><button type="button" className="button button--secondary" disabled={!entries || busy} onClick={() => picker.current?.click()}><FilePlus size={15} /> Dosya ekle</button>
           <button type="button" className="icon-button" aria-label="Dosyaları yapıştır" title="Dosyaları yapıştır (Ctrl+V)" disabled={!entries || !clipboard || busy} onClick={() => void write('paste')}><ClipboardPaste size={16} /></button></>}
         <button type="button" className="icon-button" aria-label="Klasör listesini yenile" title="Klasör listesini yenile (F5)" onClick={refresh}><RefreshCw size={16} /></button>
-        <OpenCaseFolderButton caseId={caseId} onOpened={() => selectFolder([], true)} />
       </div>
     </header>
     <div className="case-explorer__navigation">
@@ -370,7 +386,7 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
         {entries && !visible.length && <p className="case-explorer__message">{query.trim() ? 'Eşleşen öğe yok.' : 'Bu klasör boş.'}</p>}
       </div>
       {splitter('preview', 'Önizleme panelini yeniden boyutlandır')}
-      {selected && root ? <CaseFilePreview key={selected.name} name={selected.name} details={`${fileType(selected.name)} · ${displaySize(selected.size)}`} browse={browse} caseId={caseId} directoryPath={directory.path} version={root.version} onReset={resetAccess} onReveal={() => void reveal(selected)} full={full} onFull={toggleFull}
+      {selected && root ? <CaseFilePreview key={selected.name} name={selected.name} details={`${fileType(selected.name)} · ${displaySize(selected.size)}`} browse={browse} caseId={caseId} directoryPath={directory.path} version={root.version} onReset={resetAccess} onDownload={() => void download(selected)} full={full} onFull={toggleFull}
         photo={photoIndex < 0 ? null : { index: photoIndex, count: photos.length, move: offset => {
           const entry = photos[photoIndex + offset]
           if (entry) { choose(entry); setPage(Math.floor(visible.indexOf(entry) / ROW_BATCH)) }
@@ -395,11 +411,11 @@ function FolderBrowser({ caseId, plate, browse, canWrite }: { caseId: string; pl
         event.preventDefault()
         event.stopPropagation()
       }}>
-      {menu.entry && <><button type="button" role="menuitem" onClick={() => { setMenu(null); activate(menu.entry!) }}><FolderOpen size={15} /> {menu.entry.kind === 'directory' ? 'Klasörü aç' : inlineTypes.has(fileType(menu.entry.name)) ? 'Önizlemeyi aç' : 'Gezginde göster'}</button>
+      {menu.entry && <><button type="button" role="menuitem" onClick={() => { setMenu(null); activate(menu.entry!) }}><FolderOpen size={15} /> {menu.entry.kind === 'directory' ? 'Klasörü aç' : inlineTypes.has(fileType(menu.entry.name)) ? 'Önizlemeyi aç' : 'İndir'}</button>
         {menu.entry.kind === 'file' && <button type="button" role="menuitem" onClick={() => { setMenu(null); copy() }}><Copy size={15} /> Kopyala <kbd>Ctrl+C</kbd></button>}
-        {menu.entry.kind === 'file' && inlineTypes.has(fileType(menu.entry.name)) && <button type="button" role="menuitem" onClick={() => { setMenu(null); void reveal(menu.entry!) }}><Folder size={15} /> Gezginde göster</button>}</>}
+        {menu.entry.kind === 'file' && inlineTypes.has(fileType(menu.entry.name)) && <button type="button" role="menuitem" onClick={() => { setMenu(null); void download(menu.entry!) }}><Download size={15} /> İndir</button>}</>}
       {canWrite && <><button type="button" role="menuitem" disabled={!entries || busy || !clipboard} onClick={() => { setMenu(null); void write('paste') }}><ClipboardPaste size={15} /> Yapıştır <kbd>Ctrl+V</kbd></button>
-        <button type="button" role="menuitem" disabled={!entries || busy} onClick={() => { setMenu(null); void write('add') }}><FilePlus size={15} /> Dosya ekle</button></>}
+        <button type="button" role="menuitem" disabled={!entries || busy} onClick={() => { setMenu(null); picker.current?.click() }}><FilePlus size={15} /> Dosya ekle</button></>}
       <button type="button" role="menuitem" onClick={refresh}><RefreshCw size={15} /> Yenile <kbd>F5</kbd></button>
     </div>}
   </section>

@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { extractOfficePreview } from '../src/main/case-folder-office-preview.js'
+import { extractOfficePreview } from '../src/case-folder-office-preview.js'
 
 const archive = (parts: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(xml)])))
 

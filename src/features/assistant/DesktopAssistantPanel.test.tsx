@@ -186,18 +186,18 @@ describe('standalone Touch case workspace', () => {
     expect(api.cases.listCasePage).not.toHaveBeenCalled()
   })
   it('opens the currently selected case folder from Touch', async () => {
-    const open = vi.fn(async () => ({ opened: true }))
-    Object.defineProperty(window, 'hasarbotuCaseFolders', { value: { open }, configurable: true })
+    const choose = vi.fn()
+    Object.defineProperty(window, 'hasarbotuAssistantMenu', { value: { choose }, configurable: true })
     try {
       setup()
       await select()
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(open).toHaveBeenCalledExactlyOnceWith(first.caseId)
+      expect(choose).toHaveBeenCalledExactlyOnceWith('documents', first.caseId)
       await userEvent.click(screen.getByRole('tab', { name: 'Dosyalar' }))
       await userEvent.click(screen.getByRole('button', { name: /34 TEST 02/ }))
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(open).toHaveBeenLastCalledWith(second.caseId)
-    } finally { Reflect.deleteProperty(window, 'hasarbotuCaseFolders') }
+      expect(choose).toHaveBeenLastCalledWith('documents', second.caseId)
+    } finally { Reflect.deleteProperty(window, 'hasarbotuAssistantMenu') }
   })
   it('uses bounded server search covering open and closed cases, then writes only the selected case', async () => {
     const api = setup()

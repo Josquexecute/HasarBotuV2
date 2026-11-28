@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { ChevronLeft, ChevronRight, FileText, FolderOpen, Maximize, Minus, PanelRight, Plus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, FileText, Maximize, Minus, PanelRight, Plus, X } from 'lucide-react'
 import type { CaseFolderBrowseRequest, CaseFolderBrowseResult, CaseFolderPreview } from '@hasarbotu/contracts'
 
 type PreviewState = CaseFolderPreview | { kind: 'error'; message: string } | { kind: 'loading' }
@@ -12,13 +12,13 @@ interface Props {
   directoryPath: readonly string[]
   version: number
   onReset: (message: string) => void
-  onReveal: () => void
+  onDownload: () => void
   full: boolean
   onFull: (full: boolean) => void
   photo: { index: number; count: number; move: (offset: number) => void } | null
 }
 
-export function CaseFilePreview({ name, details, browse, caseId, directoryPath, version, onReset, onReveal, full, onFull, photo }: Props) {
+export function CaseFilePreview({ name, details, browse, caseId, directoryPath, version, onReset, onDownload, full, onFull, photo }: Props) {
   const [preview, setPreview] = useState<PreviewState>({ kind: 'loading' })
   const [requested, setRequested] = useState(1)
   const [pageCount, setPageCount] = useState(0)
@@ -115,7 +115,7 @@ export function CaseFilePreview({ name, details, browse, caseId, directoryPath, 
     </div>}
     {preview.kind === 'loading' && <p role="status">Önizleme yükleniyor…</p>}
     {preview.kind === 'error' && <p role="alert">{preview.message}</p>}
-    {preview.kind === 'unsupported' && <p>Bu dosya için önizleme kullanılamıyor. Gezginden açabilirsiniz.</p>}
+    {preview.kind === 'unsupported' && <p>Bu dosya için önizleme kullanılamıyor. Dosyayı indirebilirsiniz.</p>}
   </div>
 
   return <aside className="case-explorer__preview" aria-label="Önizleme" onKeyDown={handleKeys}>
@@ -126,7 +126,7 @@ export function CaseFilePreview({ name, details, browse, caseId, directoryPath, 
     </dialog> : <>{controls}{body}</>}
     <div className="case-explorer__file-details">
       <strong title={name}>{name}</strong><span>{details}</span>
-      <button className="text-button" type="button" onClick={onReveal}><FolderOpen size={15} /> Gezginde göster</button>
+      <button className="text-button" type="button" onClick={onDownload}><Download size={15} /> İndir</button>
     </div>
   </aside>
 }

@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify'
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import { registerTrackingRoutes } from './tracking/routes.js'
 import { registerAdministrationRoutes } from './administration/routes.js'
 import { registerRequestAudit } from './audit/request-events.js'
@@ -18,6 +18,8 @@ import { registerEksistRoutes } from './eksist/routes.js'
 import { registerAuditRoutes } from './audit/index.js'
 import { registerStorageRoutes } from './storage/index.js'
 import { registerDocumentRoutes } from './documents/index.js'
+import { registerDocumentExplorer } from './documents/explorer.js'
+import type { CaseFileAgentConnection } from '@hasarbotu/contracts'
 import { registerAgentRoutes } from './agent/index.js'
 import { registerDocumentRequirementsRoutes } from './document-requirements/index.js'
 import { registerKascoMandatoryCheckRoutes } from './kasco-mandatory-check/index.js'
@@ -78,6 +80,7 @@ export interface BuildAppOptions {
   readonly fieldPhotoDirectory?: string
   readonly legislationProvider?: LegalProvider
   readonly desktopReleasesDirectory?: string
+  readonly caseFiles?: CaseFileAgentConnection
   readonly google?: GoogleConfig
   readonly googleProvider?: GoogleProvider
   /** Zaman kaynagi; testler sabit clock enjekte eder. Varsayilan: sistem saati. */
@@ -116,6 +119,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : {
           level: options.logLevel ?? DEFAULT_LOG_LEVEL,
           redact: { paths: [...REDACTED_LOG_PATHS], censor: '[redacted]' },
+          serializers: {
+            req(request: FastifyRequest) {
+              const path = request.url.split('?', 1)[0] ?? ''
+              const port = request.socket?.remotePort
+              return { method: request.method, url: /\/documents\/explorer(?:\/|$)/u.test(path) ? path : request.url,
+                hostname: request.hostname, remoteAddress: request.ip, ...(port === undefined ? {} : { remotePort: port }) }
+            },
+          },
           ...(options.loggerStream !== undefined ? { stream: options.loggerStream } : {}),
         }
 
@@ -159,6 +170,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     registerAuditRoutes(app, { pool: options.auth.pool })
     registerStorageRoutes(app, { pool: options.auth.pool })
     registerDocumentRoutes(app, { pool: options.auth.pool })
+    registerDocumentExplorer(app, options.auth.pool, options.caseFiles)
     if (options.fieldPhotoDirectory) registerFieldPhotoRoutes(app, { pool: options.auth.pool, directory: options.fieldPhotoDirectory })
     registerAgentRoutes(app, { pool: options.auth.pool })
     registerDocumentRequirementsRoutes(app, { pool: options.auth.pool })

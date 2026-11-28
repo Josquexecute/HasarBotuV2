@@ -25,7 +25,7 @@ try {
   const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)))
   await page.render({
     canvas: null,
-    canvasContext: canvas.getContext('2d') as unknown as CanvasRenderingContext2D,
+    canvasContext: canvas.getContext('2d') as unknown as NonNullable<Parameters<typeof page.render>[0]['canvasContext']>,
     viewport,
   }).promise
   parentPort?.postMessage({ kind: 'pdf', src: canvas.toDataURL('image/png'), page: pageNumber, pageCount: pdf.numPages })

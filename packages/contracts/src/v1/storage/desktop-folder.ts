@@ -5,9 +5,8 @@ interface CaseFolderBrowsePath {
 }
 
 export type CaseFolderBrowseRequest = CaseFolderBrowsePath & (
-  | { readonly action: 'list' | 'reveal' }
+  | { readonly action: 'list' | 'download' }
   | { readonly action: 'preview'; readonly page?: number }
-  | { readonly action: 'add'; readonly locationVersion: number }
   | { readonly action: 'paste'; readonly locationVersion: number; readonly source: readonly string[]; readonly names: readonly string[] }
 )
 
@@ -33,6 +32,6 @@ export type CaseFolderPreview =
   | { readonly kind: 'unsupported' }
 
 export type CaseFolderBrowseResult = CaseFolderListing | CaseFolderPreview
-  | { readonly kind: 'revealed' }
-  | { readonly kind: 'copied'; readonly count: number; readonly skipped: number }
+  | { readonly kind: 'downloaded' }
+  | { readonly kind: 'copied'; readonly count: number; readonly skipped: number; readonly syncPending?: true }
   | { readonly kind: 'error'; readonly message: string; readonly reset?: boolean }
