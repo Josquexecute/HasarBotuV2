@@ -161,23 +161,31 @@ describe('CaseDetailPage gercek API dogruluk siniri', () => {
     expect(url.hash).toBe('#dosya')
   })
 
-  it('kapalı eski dosyanın kayıtlı evrak klasörünü Genel Evrak ekranından açar', async () => {
+  it('kapalı eski dosyanın kayıtlı evrak klasörünü merkezi API üzerinden salt okunur açar', async () => {
     window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => Response.json(
-      String(input).includes('case-closed-38?') ? { case: CLOSED_CASE }
-        : { items: [], pageInfo: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } },
-    ))
-    const open = vi.fn().mockResolvedValue({ opened: true })
-    vi.stubGlobal('hasarbotuCaseFolders', { open })
+    const explorer = '/api/v1/cases/case-closed-38/documents/explorer'
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'https://example.test')
+      if (url.pathname === explorer) return Response.json({
+        kind: 'listed', rootName: '34 API 380', locationVersion: 4,
+        entries: [{ kind: 'file', name: 'Tutanak.txt', size: 14, modifiedAt: null }],
+      })
+      if (url.pathname === `${explorer}/preview`) return Response.json({ kind: 'text', text: 'Tutanak metni' })
+      return Response.json(String(input).includes('case-closed-38?') ? { case: CLOSED_CASE }
+        : { items: [], pageInfo: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } })
+    })
     try {
       render(<MemoryRouter initialEntries={['/dosyalar/case-closed-38?tab=documents']}>
         <Routes><Route path="/dosyalar/:caseId" element={<CaseDetailPage />} /></Routes>
       </MemoryRouter>)
       const heading = await screen.findByRole('heading', { name: 'Genel Evrak' })
-      await userEvent.click(within(heading.closest('section')!).getByRole('button', { name: 'Klasörü Aç' }))
-      expect(open).toHaveBeenCalledExactlyOnceWith('case-closed-38')
+      const section = within(heading.closest('section')!)
+      await userEvent.click(await section.findByRole('button', { name: 'Tutanak.txt' }))
+      expect(await section.findByText('Tutanak metni')).toBeVisible()
+      expect(section.queryByRole('button', { name: 'Dosya ekle' })).not.toBeInTheDocument()
+      expect(fetchSpy).toHaveBeenCalledWith(`${explorer}/preview?path=%5B%22Tutanak.txt%22%5D&version=4`, expect.anything())
     } finally {
-      vi.unstubAllGlobals()
+      fetchSpy.mockRestore()
     }
   })
 
