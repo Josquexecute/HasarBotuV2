@@ -62,3 +62,7 @@ contextBridge.exposeInMainWorld('hasarbotuAssistantFeedback', Object.freeze({
   taskCompleted: () => ipcRenderer.send('hasarbotu:assistant-feedback', { type: 'completed' }),
   notificationReceived: () => ipcRenderer.send('hasarbotu:assistant-feedback', { type: 'notification' }),
 }))
+
+contextBridge.exposeInMainWorld('hasarbotuFolders', Object.freeze({
+  open: (key: string, path: string) => ipcRenderer.invoke('hasarbotu:open-case-folder', key, path),
+}))

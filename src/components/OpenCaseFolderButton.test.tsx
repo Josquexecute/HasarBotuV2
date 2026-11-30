@@ -1,20 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+﻿import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { OpenCaseFolderButton } from './OpenCaseFolderButton'
 
-it('opens the central case documents without triggering the containing row', () => {
+it('opens the registered folder without triggering the containing row', async () => {
+  const caseId = '01900000-0000-7000-8000-000000000001'
   const openRow = vi.fn()
-  render(<MemoryRouter><div onClick={openRow}><OpenCaseFolderButton caseId="case-a" /></div></MemoryRouter>)
-  const link = screen.getByRole('link', { name: 'Klasörü Aç' })
-  expect(link).toHaveAttribute('href', '/dosyalar/case-a?tab=documents')
-  fireEvent.click(link)
-  expect(openRow).not.toHaveBeenCalled()
-})
-
-it('uses the assistant action when opened from the Touch panel', () => {
-  const open = vi.fn()
-  render(<OpenCaseFolderButton caseId="case-a" onOpen={open} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-  expect(open).toHaveBeenCalledOnce()
+  window.hasarbotuFolders = { open: vi.fn() }
+  const date = '2026-10-01T00:00:00Z'
+  const location = { caseId, storageRootKey: 'office', relativePath: '2026/34ABC123', version: 1, verificationStatus: 'verified', source: 'system', createdAt: date, updatedAt: date }
+  const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ location }))
+  try {
+    render(<div onClick={openRow}><OpenCaseFolderButton caseId={caseId} /></div>)
+    fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
+    await waitFor(() => expect(window.hasarbotuFolders?.open).toHaveBeenCalledWith('office', '2026/34ABC123'))
+    expect(openRow).not.toHaveBeenCalled()
+  } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })

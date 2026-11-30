@@ -1,7 +1,7 @@
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, type IpcMainEvent } from 'electron'
-import { assistantAppearanceSchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema } from '@hasarbotu/contracts'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
+import { assistantAppearanceSchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, relativePathSchema, storageRootKeySchema } from '@hasarbotu/contracts'
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ASSISTANT_SIZE, assistantEdge, assistantMenuBounds, clampAssistantPosition, isAssistantCommand, isAssistantMenuAction, parseAssistantPosition, type Point } from './assistant-policy.js'
 import { createAssistantPositionStore } from './assistant-position.js'
@@ -343,6 +343,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     mainContents.removeListener('render-process-gone', clearMainFeedback)
     menuWindow.webContents.removeListener('render-process-gone', clearMenuFeedback)
     ipcMain.removeHandler('hasarbotu:assistant-appearance')
+    ipcMain.removeHandler('hasarbotu:open-case-folder')
     ipcMain.removeHandler('hasarbotu:touch-control')
     ipcMain.removeHandler('hasarbotu:touch-state')
     ipcMain.removeListener('hasarbotu:touch-state', handlePlayState)
@@ -375,6 +376,30 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   ipcMain.on('hasarbotu:assistant-feedback', handleFeedback)
   ipcMain.handle('hasarbotu:assistant-appearance', handleAppearance)
   ipcMain.handle('hasarbotu:touch-control', handlePlayControl)
+  ipcMain.handle('hasarbotu:open-case-folder', async (event, key: unknown, value: unknown) => {
+    if (!trustedPlayUi(event)) throw new Error('Untrusted caller')
+    const rootKey = storageRootKeySchema.parse(key)
+    const folder = relativePathSchema.parse(value)
+    const settings = join(app.getPath('userData'), 'folder-root-' + Buffer.from(rootKey).toString('hex') + '.txt')
+    const roots = JSON.parse(process.env.HASARBOTU_AGENT_ROOTS || '{}')
+    const root = await readFile(settings, 'utf8').catch(() => Object.hasOwn(roots, rootKey) ? roots[rootKey] as string : undefined)
+    async function directory(base: string) {
+      if (!isAbsolute(base)) throw new Error('Invalid root')
+      const canonical = await realpath(base)
+      const target = await realpath(resolve(canonical, folder))
+      const child = relative(canonical, target)
+      if (!child || child.split(/[\\/]/)[0] === '..' || isAbsolute(child) || !(await stat(target)).isDirectory()) throw new Error('Invalid directory')
+      return target
+    }
+    let target = root && await directory(root).catch(() => undefined)
+    if (!target) {
+      const selected = await dialog.showOpenDialog({ title: rootKey + ' için ana klasörü seçin', message: 'Bu ana klasör içinde aranacak konum: ' + folder, properties: ['openDirectory'] })
+      if (selected.canceled || !selected.filePaths[0]) return
+      target = await directory(selected.filePaths[0])
+      await writeFile(settings, selected.filePaths[0])
+    }
+    if (await systemShell.openPath(target)) throw new Error('Folder could not be opened')
+  })
   ipcMain.handle('hasarbotu:touch-state', event => trustedPlayUi(event) ? playState : null)
   ipcMain.on('hasarbotu:touch-state', handlePlayState)
   screen.on('display-added', onDisplayChange)

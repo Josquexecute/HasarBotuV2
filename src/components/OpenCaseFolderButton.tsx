@@ -1,11 +1,37 @@
+﻿import { useState } from 'react'
 import { FolderOpen } from 'lucide-react'
-import { Link } from 'react-router'
+import { caseLocationResponseSchema } from '@hasarbotu/contracts'
 
-export function OpenCaseFolderButton({ caseId, compact = false, onOpen }: { caseId: string; compact?: boolean; onOpen?: () => void }) {
-  const attributes = { className: compact ? 'icon-button' : 'button button--secondary', title: 'Dosyanın evrakını aç', 'aria-label': 'Klasörü Aç' }
-  const label = <><FolderOpen size={15} />{!compact && 'Klasörü Aç'}</>
+declare global {
+  interface Window {
+    hasarbotuFolders?: { open(key: string, path: string): Promise<void> }
+  }
+}
+
+export function OpenCaseFolderButton({ caseId, compact = false }: { caseId: string; compact?: boolean }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function openFolder() {
+    setError('')
+    if (!window.hasarbotuFolders) {
+      setError('Klasörü açmak için masaüstü uygulamasını kullanın.')
+      return
+    }
+    setBusy(true)
+    try {
+      const response = await fetch('/api/v1/cases/' + encodeURIComponent(caseId) + '/location', { credentials: 'include', cache: 'no-store' })
+      if (response.status === 404) { setError('Bu dosyanın kayıtlı klasör konumu yok.'); return }
+      if (!response.ok) throw new Error()
+      const { location } = caseLocationResponseSchema.parse(await response.json())
+      await window.hasarbotuFolders.open(location.storageRootKey, location.relativePath)
+    } catch {
+      setError('Klasör açılamadı. Bağlantıyı ve klasör konumunu kontrol edin.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return <span className="case-folder-action" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-    {onOpen ? <button {...attributes} type="button" onClick={onOpen}>{label}</button>
-      : <Link {...attributes} to={`/dosyalar/${encodeURIComponent(caseId)}?tab=documents`}>{label}</Link>}
+    <button className={compact ? 'icon-button' : 'button button--secondary'} type="button" disabled={busy} onClick={openFolder} title="Dosya Gezgini’nde aç" aria-label="Klasörü Aç"><FolderOpen size={15} />{!compact && 'Klasörü Aç'}</button>
+    {error && <span role="alert">{error}</span>}
   </span>
 }

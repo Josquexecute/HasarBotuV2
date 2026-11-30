@@ -186,18 +186,18 @@ describe('standalone Touch case workspace', () => {
     expect(api.cases.listCasePage).not.toHaveBeenCalled()
   })
   it('opens the currently selected case folder from Touch', async () => {
-    const choose = vi.fn()
-    Object.defineProperty(window, 'hasarbotuAssistantMenu', { value: { choose }, configurable: true })
+    const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
+    window.hasarbotuFolders = { open: vi.fn() }
     try {
       setup()
       await select()
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(choose).toHaveBeenCalledExactlyOnceWith('documents', first.caseId)
+      expect(fetchLocation).toHaveBeenCalledWith('/api/v1/cases/case-a/location', expect.anything())
       await userEvent.click(screen.getByRole('tab', { name: 'Dosyalar' }))
       await userEvent.click(screen.getByRole('button', { name: /34 TEST 02/ }))
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(choose).toHaveBeenLastCalledWith('documents', second.caseId)
-    } finally { Reflect.deleteProperty(window, 'hasarbotuAssistantMenu') }
+      expect(fetchLocation).toHaveBeenCalledWith('/api/v1/cases/case-b/location', expect.anything())
+    } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
   })
   it('uses bounded server search covering open and closed cases, then writes only the selected case', async () => {
     const api = setup()
