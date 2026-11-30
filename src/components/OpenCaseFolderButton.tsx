@@ -1,6 +1,6 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { FolderOpen } from 'lucide-react'
-import { caseLocationResponseSchema } from '@hasarbotu/contracts'
+import type { CaseLocationResponse } from '@hasarbotu/contracts'
 
 declare global {
   interface Window {
@@ -22,7 +22,7 @@ export function OpenCaseFolderButton({ caseId, compact = false }: { caseId: stri
       const response = await fetch('/api/v1/cases/' + encodeURIComponent(caseId) + '/location', { credentials: 'include', cache: 'no-store' })
       if (response.status === 404) { setError('Bu dosyanın kayıtlı klasör konumu yok.'); return }
       if (!response.ok) throw new Error()
-      const { location } = caseLocationResponseSchema.parse(await response.json())
+      const { location } = await response.json() as CaseLocationResponse
       await window.hasarbotuFolders.open(location.storageRootKey, location.relativePath)
     } catch {
       setError('Klasör açılamadı. Bağlantıyı ve klasör konumunu kontrol edin.')
