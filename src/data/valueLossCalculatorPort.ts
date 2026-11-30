@@ -10,11 +10,21 @@ export interface ValueLossCalculatorPort {
   load(caseId: string): Promise<CalculatorSavedInput | null>
   loadCalculation?(caseId: string): Promise<ValueLossCalculatorSaved | null>
   catalog(caseId: string, group: TrafficValueLossPartCatalogRecord['vehicleGroupCode']): Promise<TrafficValueLossPartCatalogRecord>
+  preview(caseId: string, input: ValueLossCalculatorRequest, signal?: AbortSignal): Promise<ValueLossCalculatorResponse>
   calculate(caseId: string, input: ValueLossCalculatorRequest): Promise<ValueLossCalculatorResponse>
 }
 
 export function createHttpValueLossCalculatorAdapter(options: { readonly fetchImpl?: typeof fetch; readonly baseUrl?: string } = {}): ValueLossCalculatorPort {
   const legacy = createHttpTrafficValueLossAdapter(options)
+  const postCalculation = async (caseId: string, input: ValueLossCalculatorRequest, suffix: string, signal?: AbortSignal) => {
+    let response: Response
+    try {
+      response = await (options.fetchImpl ?? fetch)(`${options.baseUrl ?? ''}/api/v1/cases/${encodeURIComponent(caseId)}/traffic-value-loss/calculate${suffix}`, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(input), signal })
+    } catch { throw new TrafficValueLossError('unavailable', 'Calculator unavailable') }
+    if (!response.ok) throw new TrafficValueLossError(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : response.status === 400 ? 'validation' : response.status === 404 ? 'not_found' : 'unavailable', 'Calculator request failed')
+    try { return valueLossCalculatorResponseSchema.parse(await response.json()) }
+    catch { throw new TrafficValueLossError('unavailable', 'Invalid calculator response') }
+  }
   return {
     async loadCalculation(caseId) {
       let response: Response
@@ -32,14 +42,7 @@ export function createHttpValueLossCalculatorAdapter(options: { readonly fetchIm
       return { ...version.input, historyEvidence: version.evidence, partLabels: Object.fromEntries((version.evaluation.partBreakdown ?? []).map(part => [part.stableRuleId, part.sourceLabel])) }
     },
     async catalog(caseId, group) { return legacy.partCatalog!(caseId, group) },
-    async calculate(caseId, input) {
-      let response: Response
-      try {
-        response = await (options.fetchImpl ?? fetch)(`${options.baseUrl ?? ''}/api/v1/cases/${encodeURIComponent(caseId)}/traffic-value-loss/calculate?details=1`, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(input) })
-      } catch { throw new TrafficValueLossError('unavailable', 'Calculator unavailable') }
-      if (!response.ok) throw new TrafficValueLossError(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : response.status === 400 ? 'validation' : response.status === 404 ? 'not_found' : 'unavailable', 'Calculator request failed')
-      try { return valueLossCalculatorResponseSchema.parse(await response.json()) }
-      catch { throw new TrafficValueLossError('unavailable', 'Invalid calculator response') }
-    },
+    preview: (caseId, input, signal) => postCalculation(caseId, input, '/preview', signal),
+    calculate: (caseId, input) => postCalculation(caseId, input, '?details=1'),
   }
 }

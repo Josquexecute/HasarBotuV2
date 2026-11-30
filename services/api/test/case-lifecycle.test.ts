@@ -763,8 +763,8 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     await expect(access(join(root, ...planned.destination.relativePath.split('/'), 'EVRAK/sentetik.txt'))).resolves.toBeUndefined()
   }, 60_000)
 
-  it('replans an exhausted atomic close explicitly, preserves old evidence and requires a fresh approval before moving', async () => {
-    const seeded = await seedCase('34 NEW 107', false)
+  it.each(['failed', 'stale'] as const)('replans an exhausted atomic close in %s state without discarding move evidence', async (state) => {
+    const seeded = await seedCase(state === 'failed' ? '34 NEW 107' : '34 NEW 108', false)
     const input = { expectedCaseVersion: 1,expectedLocationVersion: 1,closeMode: 'with_missing_requirements',reason: 'Eksikler takip edilecek' }
     const old = caseLifecycleOperationResponseSchema.parse((await planClose(seeded.caseId,input)).json()).operation
     await approve(seeded.caseId,old)
@@ -776,16 +776,33 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     const evidence = await readFile(evidencePath,'utf8')
     await pool.query('UPDATE jobs SET attempt_count=max_attempts WHERE id=$1',[job.id])
     expect(await agentClient.reportResult(job.id,result)).toMatchObject({ status: 'dead_letter' })
-    expect((await planClose(seeded.caseId,input)).statusCode).toBe(409)
-    expect((await planClose(seeded.caseId,{ ...input,replaceFailedOperationId: uuidv7() })).statusCode).toBe(409)
+    const replacementInput = { ...input, replaceFailedOperationId: old.id }
+    if (state === 'stale') {
+      await pool.query('UPDATE cases SET version=version+1 WHERE id=$1', [seeded.caseId])
+      const failed = { ...old, version: (await pool.query('SELECT version FROM case_lifecycle_operations WHERE id=$1', [old.id])).rows[0].version }
+      const retry = await approve(seeded.caseId, failed)
+      expect(retry.statusCode).toBe(409)
+      expect(retry.json().error.code).toBe('lifecycle_stale')
+      replacementInput.expectedCaseVersion = 2
+    }
+    const blocked = await planClose(seeded.caseId, {
+      expectedCaseVersion: replacementInput.expectedCaseVersion, expectedLocationVersion: 1,
+      closeMode: 'normal', replaceFailedOperationId: old.id,
+    })
+    expect(caseLifecycleOperationResponseSchema.parse(blocked.json()).operation.status).toBe('blocked')
+    expect((await pool.query('SELECT status FROM case_file_operations WHERE id=$1', [job.payload.operationId])).rows[0].status).toBe('failed')
+    expect((await planClose(seeded.caseId, { ...input, expectedCaseVersion: replacementInput.expectedCaseVersion })).statusCode).toBe(409)
+    expect((await planClose(seeded.caseId, { ...replacementInput, replaceFailedOperationId: uuidv7() })).statusCode).toBe(409)
     await writeFile(join(root,seeded.openPath,'EVRAK','sentetik.txt'),'güncel içerik')
-    const response = await planClose(seeded.caseId,{ ...input,replaceFailedOperationId: old.id })
+    const response = await planClose(seeded.caseId, replacementInput)
     expect(response.statusCode).toBe(201)
     const fresh = caseLifecycleOperationResponseSchema.parse(response.json()).operation
     expect(fresh).toMatchObject({ status: 'approval_required',canApprove: true,linkedFileOperation: null })
     expect(await readFile(evidencePath,'utf8')).toBe(evidence)
     expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1',[seeded.caseId])).rows[0].lifecycle_status).toBe('open')
-    expect((await pool.query('SELECT status,failure_reason_code FROM case_lifecycle_operations WHERE id=$1',[old.id])).rows[0]).toEqual({ status: 'stale',failure_reason_code: 'access_denied' })
+    expect((await pool.query('SELECT status,failure_reason_code FROM case_lifecycle_operations WHERE id=$1',[old.id])).rows[0]).toEqual({
+      status: 'stale', failure_reason_code: state === 'stale' ? 'snapshot_changed' : 'access_denied',
+    })
     await approve(seeded.caseId,fresh)
     expect((await runOnce(agentClient,agentConfig)).kind).toBe('reported')
     expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1',[seeded.caseId])).rows[0].lifecycle_status).toBe('closed')

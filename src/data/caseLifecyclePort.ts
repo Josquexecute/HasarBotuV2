@@ -91,6 +91,7 @@ export interface CaseLifecycleCommandPort {
     readonly replaceFailedOperationId?: string
   }, idempotencyKey?: string): Promise<LifecycleOperationRecord>
   approve(caseId: string, operation: LifecycleOperationRecord, idempotencyKey?: string): Promise<LifecycleOperationRecord>
+  cancel(caseId: string, operation: LifecycleOperationRecord): Promise<LifecycleOperationRecord>
   readOperation(caseId: string, operationId: string): Promise<LifecycleOperationRecord>
   readLatestOperation(caseId: string): Promise<LifecycleOperationRecord | null>
   readCase(caseId: string): Promise<CaseRecord>
@@ -148,7 +149,7 @@ export function createHttpCaseLifecycleCommandAdapter(options: AdapterOptions = 
   const headers = options.headers ?? {}
   const makeKey = options.idempotencyKeyFactory ?? secureKey
   async function request(path: string, init?: RequestInit): Promise<Response> {
-    try { return await fetchImpl(`${baseUrl}${path}`, { credentials: 'include', ...init }) }
+    try { return await fetchImpl(`${baseUrl}${path}`, { credentials: 'include', signal: AbortSignal.timeout(15_000), ...init }) }
     catch { throw new LifecycleCommandError('unavailable', 'lifecycle endpoint unreachable') }
   }
   async function command(path: string, body: unknown, key: string): Promise<LifecycleOperationRecord> {
@@ -163,6 +164,7 @@ export function createHttpCaseLifecycleCommandAdapter(options: AdapterOptions = 
     async readLocationVersion(caseId) {
       const response = await request(`/api/v1/cases/${encodeURIComponent(caseId)}/location`, { headers: { accept: 'application/json', ...headers } })
       const body = await jsonOf(response)
+      if (response.status === 404) throw new LifecycleCommandError('not_found', 'case location not found', 'location_required')
       if (!response.ok) throw errorFor(response.status, body)
       const location = (body as { location?: { version?: unknown; relativePath?: unknown } } | null)?.location
       if (!Number.isInteger(location?.version) || !safeRelativePath(location?.relativePath)) throw new LifecycleCommandError('unavailable', 'unsafe location response')
@@ -177,6 +179,10 @@ export function createHttpCaseLifecycleCommandAdapter(options: AdapterOptions = 
     approve(caseId, operation, idempotencyKey) {
       return command(`/api/v1/cases/${encodeURIComponent(caseId)}/lifecycle/${operation.operationType}/${encodeURIComponent(operation.id)}/approve`,
         { approved: true, expectedVersion: operation.version }, idempotencyKey ?? makeKey())
+    },
+    cancel(caseId, operation) {
+      return command(`/api/v1/cases/${encodeURIComponent(caseId)}/lifecycle-operations/${encodeURIComponent(operation.id)}/cancel`,
+        { cancelled: true, expectedVersion: operation.version }, makeKey())
     },
     async readOperation(caseId, operationId) {
       const response = await request(`/api/v1/cases/${encodeURIComponent(caseId)}/lifecycle-operations/${encodeURIComponent(operationId)}`,
@@ -193,7 +199,8 @@ export function createHttpCaseLifecycleCommandAdapter(options: AdapterOptions = 
       const { caseLifecycleOperationsResponseSchema } = await import('@hasarbotu/contracts')
       const parsed = caseLifecycleOperationsResponseSchema.safeParse(body)
       if (!parsed.success) throw new LifecycleCommandError('unavailable', 'invalid operation response')
-      return parsed.data.items[0] ?? null
+      return parsed.data.items.find((operation) => !['blocked', 'stale', 'cancelled'].includes(operation.status)
+        || operation.status === 'stale' && operation.linkedFileOperation?.status === 'failed') ?? null
     },
     async readCase(caseId) {
       const response = await request(`/api/v1/cases/${encodeURIComponent(caseId)}?includeLegacyReferences=true&includeEksist=true`, { headers: { accept: 'application/json', ...headers } })

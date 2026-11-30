@@ -12,6 +12,25 @@ const operation = {
 } as const
 
 describe('HttpCaseLifecycleCommandAdapter', () => {
+  it('cancels an obsolete approval plan with an explicit versioned command', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      operation: { ...operation, status: 'cancelled', version: 2, canApprove: false, canCancel: false },
+    }))
+    const adapter = createHttpCaseLifecycleCommandAdapter({ fetchImpl, idempotencyKeyFactory: () => 'cancel-key' })
+    await expect(adapter.cancel('case-1', operation)).resolves.toMatchObject({ status: 'cancelled' })
+    const [path, request] = fetchImpl.mock.calls[0]!
+    expect(path).toBe('/api/v1/cases/case-1/lifecycle-operations/operation-1/cancel')
+    expect(JSON.parse(request?.body as string)).toEqual({ cancelled: true, expectedVersion: 1 })
+    expect(request?.headers).toMatchObject({ 'idempotency-key': 'cancel-key' })
+  })
+
+  it('reports a missing workspace location separately from an unknown case', async () => {
+    const adapter = createHttpCaseLifecycleCommandAdapter({
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(Response.json({}, { status: 404 })),
+    })
+    await expect(adapter.readLocationVersion('case-1')).rejects.toMatchObject({ kind: 'not_found', code: 'location_required' })
+  })
+
   it.each(['reason', 'idempotency-key', 'expectedLocationVersion'])('retains the rejected %s field without exposing server details', async field => {
     const adapter = createHttpCaseLifecycleCommandAdapter({ fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: { code: 'validation_error', fieldErrors: [{ path: field, code: 'invalid', message: 'Private internal detail' }] } }), { status: 400 })), idempotencyKeyFactory: () => 'key' })
     await expect(adapter.planClose('case-1', { expectedCaseVersion: 1, expectedLocationVersion: 1, closeMode: 'with_missing_requirements', reason: 'Belgeler takip edilecek.' })).rejects.toMatchObject({ kind: 'validation', code: 'validation_error', fields: [field], message: 'lifecycle request validation failed' })

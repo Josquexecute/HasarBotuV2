@@ -13,11 +13,12 @@ const item: CaseRecord = {
   vehicle: '—', insured: '—', estimatedDamage: 0, notes: [], version: 1, workflowStage: 'under_repair',
   lifecycleStatus: 'open',
 }
+const portalConfirmation = 'Sigorta şirketi ekranındaki kapanış kontrolleri kullanıcı tarafından onaylandı.'
 const planned: LifecycleOperationRecord = {
   id: 'operation-1', caseId: 'case-1', operationType: 'close', status: 'approval_required', version: 1,
   source: { storageRootKey: 'test-root', relativePath: '2026/Temmuz 2026/34ABC123' },
   destination: { storageRootKey: 'test-root', relativePath: '2026/Temmuz 2026/KAPALI TEMMUZ 2026/34ABC123' },
-  closeMode: 'normal', reason: null, targetWorkflowStage: 'closed', blockers: [], warnings: [], linkedFileOperation: null,
+  closeMode: 'with_missing_requirements', reason: portalConfirmation, targetWorkflowStage: 'closed', blockers: [], warnings: [], linkedFileOperation: null,
   failureReasonCode: null, canApprove: true, canCancel: true,
   requirementSummary: { documentRuleVersion: '2026.07.14.1', closureRuleVersion: '2026.07.14.2', serviceEligibility: null, valueLossSummary: {
     status: 'present', reason: 'Onaylı sonuç ve rapor mevcut.', ruleVersion: 'traffic-value-loss-closure/1.0.0',
@@ -29,11 +30,98 @@ const planned: LifecycleOperationRecord = {
       canonicalType: 'expert_report', status: 'present', reason: 'Doğrulanmış ready metadata.', requiresHumanReview: false }] },
 }
 
+async function confirmClosure(user = userEvent.setup()) {
+  for (const check of screen.getAllByRole('checkbox')) {
+    if (!(check as HTMLInputElement).checked) await user.click(check)
+  }
+  await user.click(screen.getByRole('button', { name: 'Evet, dosyayı kapat' }))
+}
+
 describe('CaseLifecycleModal', () => {
+  it('requires explicit portal checks before a single confirmation plans and queues closure', async () => {
+    const user = userEvent.setup()
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
+      planClose: vi.fn().mockResolvedValue(planned), planReopen: vi.fn(),
+      approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      readOperation: vi.fn(), readCase: vi.fn(),
+    }
+    render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    expect(screen.getByText('Dosyayı kapatmak istiyor musunuz?')).toBeInTheDocument()
+    const confirm = await screen.findByRole('button', { name: 'Evet, dosyayı kapat' })
+    expect(confirm).toBeDisabled()
+    expect(port.planClose).not.toHaveBeenCalled()
+    const checks = screen.getAllByRole('checkbox')
+    expect(checks.length).toBeGreaterThanOrEqual(4)
+    for (const check of checks) await user.click(check)
+    await user.dblClick(confirm)
+    expect(port.planClose).toHaveBeenCalledTimes(1)
+    expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, planned)
+    expect(await screen.findByText('Sırada')).toBeInTheDocument()
+  })
+
+  it('lets the user recover when the move completed but the case refresh failed', async () => {
+    vi.useFakeTimers()
+    const closed = { ...item, lifecycleStatus: 'closed' as const, version: 2 }
+    const onUpdated = vi.fn()
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(),
+      readOperation: vi.fn().mockResolvedValue({ ...planned, status: 'closed', canApprove: false }),
+      readCase: vi.fn().mockRejectedValueOnce(new LifecycleCommandError('unavailable', 'offline')).mockResolvedValueOnce(closed),
+    }
+    const view = render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={onUpdated} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    try {
+      await act(async () => {})
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(screen.getByRole('alert')).toHaveTextContent('Sunucuya ulaşılamadı')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Durumu yenile' })) })
+      expect(onUpdated).toHaveBeenCalledExactlyOnceWith(closed)
+      expect(port.approve).not.toHaveBeenCalled()
+    } finally { view.unmount(); vi.useRealTimers() }
+  })
+
+  it('replaces an unapproved legacy plan only after portal confirmation', async () => {
+    const legacy = { ...planned, id: 'legacy', closeMode: 'normal' as const, reason: null }
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn().mockResolvedValue({ ...legacy, status: 'cancelled' }),
+      readLatestOperation: vi.fn().mockResolvedValue(legacy), readLocationVersion: vi.fn().mockResolvedValue(1),
+      planClose: vi.fn().mockResolvedValue(planned), planReopen: vi.fn(),
+      approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      readOperation: vi.fn(), readCase: vi.fn(),
+    }
+    render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    await screen.findByText('Onay bekliyor')
+    expect(port.cancel).not.toHaveBeenCalled()
+    expect(port.approve).not.toHaveBeenCalled()
+    await confirmClosure()
+    expect(port.cancel).toHaveBeenCalledExactlyOnceWith(item.caseId, legacy)
+    expect(port.planClose).toHaveBeenCalledExactlyOnceWith(item.caseId, {
+      expectedCaseVersion: 1, expectedLocationVersion: 1, closeMode: 'with_missing_requirements', reason: portalConfirmation,
+    })
+    expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, planned)
+  })
+
+  it('reconnects to a queued move when its approval response was lost', async () => {
+    const queued = { ...planned, status: 'queued' as const, version: 2, canApprove: false, canCancel: false }
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(queued),
+      readLocationVersion: vi.fn().mockResolvedValue(1), planClose: vi.fn().mockResolvedValue(planned), planReopen: vi.fn(),
+      approve: vi.fn().mockRejectedValue(new LifecycleCommandError('unavailable', 'offline')),
+      readOperation: vi.fn(), readCase: vi.fn(),
+    }
+    render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    await confirmClosure()
+    expect(screen.getByRole('button', { name: 'Evet, dosyayı kapat' })).toBeDisabled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Durumu yenile' }))
+    expect(await screen.findByText('Sırada')).toBeInTheDocument()
+    expect(port.planClose).toHaveBeenCalledOnce()
+    expect(port.approve).toHaveBeenCalledOnce()
+  })
   it('shows actual lock application names and safe save instructions without closing applications', async () => {
     const operation = { ...planned, status: 'failed' as const, failureReasonCode: 'file_locked', canApprove: true,
       linkedFileOperation: { id: 'file-1', status: 'failed', fileLock: { applications: [{ pid: 1234, name: 'WINWORD' }], truncated: false } } }
-    const port: CaseLifecycleCommandPort = { readLatestOperation: vi.fn().mockResolvedValue(operation), readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn() }
+    const port: CaseLifecycleCommandPort = { cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(operation), readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn() }
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('WINWORD (PID 1234)')
@@ -51,7 +139,7 @@ describe('CaseLifecycleModal', () => {
   ])('explains %s without guessing or retrying a manual recovery', async (failureReasonCode, message) => {
     const operation = { ...planned, status: 'manual_recovery_required' as const, failureReasonCode, canApprove: false, canCancel: false }
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(operation), readLocationVersion: vi.fn().mockResolvedValue(1),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(operation), readLocationVersion: vi.fn().mockResolvedValue(1),
       planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn(),
     }
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
@@ -59,12 +147,13 @@ describe('CaseLifecycleModal', () => {
     expect(screen.queryByRole('button', { name: 'Onayla ve Kapat' })).not.toBeInTheDocument()
     expect(port.approve).not.toHaveBeenCalled()
   })
-  it('lets an exhausted move create a fresh preview with current versions and a separate approval', async () => {
-    const failure = { ...planned,status: 'failed',failureReasonCode: 'access_denied',linkedFileOperation: { id: 'file-1',status: 'failed' },canApprove: true } as const
+  it('lets an exhausted move start a fresh closure with current versions and confirmation', async () => {
+    const failure = { ...planned, status: 'failed', failureReasonCode: 'access_denied',
+      linkedFileOperation: { id: 'file-1', status: 'failed' }, canApprove: true, canCancel: false } as const
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(failure),readLocationVersion: vi.fn().mockResolvedValue(2),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(failure),readLocationVersion: vi.fn().mockResolvedValue(2),
       readCase: vi.fn().mockResolvedValue({ ...item,version: 2 }),planClose: vi.fn().mockResolvedValue({ ...planned,id: 'fresh' }),
-      planReopen: vi.fn(),approve: vi.fn(),readOperation: vi.fn(),
+      planReopen: vi.fn(),approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),readOperation: vi.fn(),
     }
     function View() {
       const [current,setCurrent] = useState(item)
@@ -72,17 +161,16 @@ describe('CaseLifecycleModal', () => {
     }
     render(<View />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Klasöre erişim izni yok')
-    await userEvent.click(screen.getByRole('button',{ name: 'Güncel Verilerle Yeniden Önizle' }))
-    await userEvent.click(await screen.findByRole('button',{ name: 'Önizleme Oluştur' }))
-    expect(port.planClose).toHaveBeenCalledWith(item.caseId,{ expectedCaseVersion: 2,expectedLocationVersion: 2,closeMode: 'normal',replaceFailedOperationId: failure.id })
-    expect(await screen.findByRole('button',{ name: 'Onayla ve Kapat' })).toBeEnabled()
-    expect(port.approve).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Güncel Veriyi Yükle' }))
+    await confirmClosure()
+    expect(port.planClose).toHaveBeenCalledWith(item.caseId, { expectedCaseVersion: 2, expectedLocationVersion: 2, closeMode: 'with_missing_requirements', reason: portalConfirmation, replaceFailedOperationId: failure.id })
+    expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, expect.objectContaining({ id: 'fresh' }))
   })
   it('reports an expired session when the final case refresh fails', async () => {
     vi.useFakeTimers()
     const onUnauthorized = vi.fn()
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
       readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(),
       readOperation: vi.fn().mockResolvedValue({ ...planned, status: 'closed', canApprove: false }),
       readCase: vi.fn().mockRejectedValue(new LifecycleCommandError('unauthorized', 'expired request')),
@@ -103,7 +191,7 @@ describe('CaseLifecycleModal', () => {
     const pendingCase = new Promise<CaseRecord>((resolve, reject) => { resolveCase = resolve; rejectCase = reject })
     const onUpdated = vi.fn(), onUnauthorized = vi.fn()
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
       readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(),
       readOperation: vi.fn().mockResolvedValue({ ...planned, status: 'closed', canApprove: false }),
       readCase: vi.fn().mockReturnValue(pendingCase),
@@ -128,7 +216,7 @@ describe('CaseLifecycleModal', () => {
     const readOperation = vi.fn().mockResolvedValue({ ...planned, status: 'closed', canApprove: false })
     const onUpdated = vi.fn()
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),
       readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(), readOperation,
       readCase: vi.fn().mockResolvedValue({ ...item, lifecycleStatus: 'closed', stage: 'Kapanış', workflowStage: 'closed' }),
     }
@@ -143,10 +231,35 @@ describe('CaseLifecycleModal', () => {
     } finally { view.unmount(); vi.useRealTimers() }
   })
 
+  it('shows cleanup progress without repeatedly refreshing the already closed case', async () => {
+    vi.useFakeTimers()
+    const closed = { ...item, lifecycleStatus: 'closed' as const, version: 2 }
+    const cleanup = { ...planned, status: 'cleanup_pending' as const, canApprove: false, canCancel: false }
+    const readOperation = vi.fn().mockResolvedValueOnce(cleanup)
+      .mockResolvedValueOnce({ ...cleanup, status: 'closed' })
+    const onUpdated = vi.fn()
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue({ ...cleanup, status: 'moving' }),
+      readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(), approve: vi.fn(),
+      readOperation, readCase: vi.fn().mockResolvedValue(closed),
+    }
+    const view = render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={onUpdated} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    try {
+      await act(async () => {})
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(screen.getByRole('status')).toHaveTextContent('Klasör temizliği bekleniyor')
+      expect(onUpdated).toHaveBeenCalledExactlyOnceWith(closed)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(screen.getByRole('status')).toHaveTextContent('Dosya kapatıldı')
+      expect(port.readCase).toHaveBeenCalledOnce()
+      expect(onUpdated).toHaveBeenCalledOnce()
+    } finally { view.unmount(); vi.useRealTimers() }
+  })
+
   it('resumes a failed operation with its existing identity and entered reason', async () => {
     const failed = { ...planned, status: 'failed' as const, reason: 'Eksikler takip edilecek', closeMode: 'with_missing_requirements' as const, canApprove: true }
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(failed), readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(failed), readLocationVersion: vi.fn(), planClose: vi.fn(), planReopen: vi.fn(),
       approve: vi.fn().mockResolvedValue({ ...failed, status: 'queued', canApprove: false }), readOperation: vi.fn(), readCase: vi.fn(),
     }
     const view = render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
@@ -161,20 +274,18 @@ describe('CaseLifecycleModal', () => {
     ['reason', 'En az 3 karakterlik bir gerekçe yazın'],
     ['expectedCaseVersion', 'Dosya veya klasör sürümü alınamadı.'],
   ])('explains the rejected %s field and retains the entered reason', async (field, message) => {
-    const reason = 'Eksik belgeler daha sonra tamamlanacak.'
+    const reason = 'Sigorta şirketi güncelleme istedi.'
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
-      planClose: vi.fn().mockRejectedValue(new LifecycleCommandError('validation', 'Private internal detail', 'validation_error', [field])),
-      planReopen: vi.fn(), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn(),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
+      planClose: vi.fn(),
+      planReopen: vi.fn().mockRejectedValue(new LifecycleCommandError('validation', 'Private internal detail', 'validation_error', [field])), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn(),
     }
-    render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    render(<CaseLifecycleModal item={{ ...item, lifecycleStatus: 'closed' }} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
     const user = userEvent.setup()
-    await user.click(screen.getByLabelText('Eksiklerle kapat'))
     await user.type(screen.getByLabelText('Gerekçe'), reason)
     await user.click(await screen.findByRole('button', { name: 'Önizleme Oluştur' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
     expect(screen.getByLabelText('Gerekçe')).toHaveValue(reason)
-    expect(screen.getByLabelText('Eksiklerle kapat')).toBeChecked()
     expect(screen.queryByText('Private internal detail')).not.toBeInTheDocument()
     expect(port.approve).not.toHaveBeenCalled()
   })
@@ -183,14 +294,14 @@ describe('CaseLifecycleModal', () => {
     vi.useFakeTimers()
     const readOperation = vi.fn().mockResolvedValue({ ...planned, status: 'moving', canApprove: false })
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1), planClose: vi.fn().mockResolvedValue(planned), planReopen: vi.fn(),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1), planClose: vi.fn().mockResolvedValue(planned), planReopen: vi.fn(),
       approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }), readOperation, readCase: vi.fn(),
     }
     const view = render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
     try {
       await act(async () => {})
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Önizleme Oluştur' })) })
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Onayla ve Kapat' })) })
+      for (const check of screen.getAllByRole('checkbox')) fireEvent.click(check)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Evet, dosyayı kapat' })) })
       await act(async () => { await vi.advanceTimersByTimeAsync(66_000) })
       const calls = readOperation.mock.calls.length
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
@@ -205,12 +316,11 @@ describe('CaseLifecycleModal', () => {
     } finally { view.unmount(); vi.useRealTimers() }
   })
 
-  it('refreshes a stale version without losing the missing-requirements mode or reason',async () => {
-    const reason = 'Eksik evraklar takip edilerek kapanış istendi.'
+  it('asks for a new portal confirmation after reloading a stale case',async () => {
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(3),
-      planClose: vi.fn().mockRejectedValueOnce(new LifecycleCommandError('conflict','synthetic','version_conflict')).mockResolvedValueOnce({ ...planned,closeMode: 'with_missing_requirements',reason }),
-      planReopen: vi.fn(),approve: vi.fn(),readOperation: vi.fn(),readCase: vi.fn().mockResolvedValue({ ...item,version: 2 }),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(3),
+      planClose: vi.fn().mockRejectedValueOnce(new LifecycleCommandError('conflict','synthetic','version_conflict')).mockResolvedValueOnce(planned),
+      planReopen: vi.fn(),approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),readOperation: vi.fn(),readCase: vi.fn().mockResolvedValue({ ...item,version: 2 }),
     }
     const onClose = vi.fn()
     function Workspace() {
@@ -219,33 +329,29 @@ describe('CaseLifecycleModal', () => {
     }
     render(<Workspace />)
     const user = userEvent.setup()
-    await user.click(screen.getByLabelText('Eksiklerle kapat'))
-    await user.type(screen.getByLabelText('Gerekçe'),reason)
-    await user.click(await screen.findByRole('button',{ name: 'Önizleme Oluştur' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('seçiminiz ve gerekçeniz korunur')
+    await confirmClosure(user)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Güncel dosya bilgilerini yükleyin')
     await user.click(screen.getByRole('button',{ name: 'Güncel Veriyi Yükle' }))
     await waitFor(() => expect(port.readCase).toHaveBeenCalledWith(item.caseId))
-    expect(screen.getByLabelText('Eksiklerle kapat')).toBeChecked()
-    expect(screen.getByLabelText('Gerekçe')).toHaveValue(reason)
+    expect(screen.getByRole('button', { name: 'Evet, dosyayı kapat' })).toBeDisabled()
     expect(onClose).not.toHaveBeenCalled()
-    await user.click(await screen.findByRole('button',{ name: 'Önizleme Oluştur' }))
-    await screen.findByRole('button',{ name: 'Onayla ve Kapat' })
-    expect(port.planClose).toHaveBeenLastCalledWith(item.caseId,{ expectedCaseVersion: 2,expectedLocationVersion: 3,closeMode: 'with_missing_requirements',reason })
-    expect(port.approve).not.toHaveBeenCalled()
+    await confirmClosure(user)
+    expect(port.planClose).toHaveBeenLastCalledWith(item.caseId, { expectedCaseVersion: 2, expectedLocationVersion: 3, closeMode: 'with_missing_requirements', reason: portalConfirmation })
+    expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, planned)
   })
   it('reports invalid workspace and occupied targets without claiming the case version changed',async () => {
-    const port: CaseLifecycleCommandPort = { readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),planClose: vi.fn().mockRejectedValue(new LifecycleCommandError('conflict','internal detail','lifecycle_stale')),planReopen: vi.fn(),approve: vi.fn(),readOperation: vi.fn(),readCase: vi.fn() }
+    const port: CaseLifecycleCommandPort = { cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),planClose: vi.fn().mockRejectedValue(new LifecycleCommandError('conflict','internal detail','lifecycle_stale')),planReopen: vi.fn(),approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),readOperation: vi.fn(),readCase: vi.fn() }
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
-    await userEvent.click(await screen.findByRole('button',{ name: 'Önizleme Oluştur' }))
+    await confirmClosure()
     expect(await screen.findByRole('alert')).toHaveTextContent('klasör yapısıyla uyumlu değil')
     expect(screen.queryByRole('button',{ name: 'Güncel Veriyi Yükle' })).not.toBeInTheDocument()
     expect(screen.queryByText(/başka bir işlemle değişti/)).not.toBeInTheDocument()
   })
-  it('close preview ve açık onaydan sonra server sonucuyla case kaydını yeniler', async () => {
+  it('refreshes the case from the server and preserves diagnostic details', async () => {
     const user = userEvent.setup()
     const closed = { ...item, status: 'Kapalı' as const, stage: 'Kapanış' as const, lifecycleStatus: 'closed' as const, workflowStage: 'closed' as const, version: 2 }
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
       planClose: vi.fn().mockResolvedValue(planned),
       planReopen: vi.fn(),
       approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', version: 2, canApprove: false }),
@@ -254,7 +360,8 @@ describe('CaseLifecycleModal', () => {
     }
     const onUpdated = vi.fn()
     const { rerender } = render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={onUpdated} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
-    await user.click(await screen.findByRole('button', { name: 'Önizleme Oluştur' }))
+    await confirmClosure(user)
+    await user.click(await screen.findByText('Klasör ve HasarBotu kayıtları'))
     expect(await screen.findByText('2026.07.14.1 · 2026.07.14.2')).toBeInTheDocument()
     expect(screen.getAllByText('Mevcut')).toHaveLength(2)
     expect(screen.getByText('Değer Kaybı Kapanış Özeti')).toBeInTheDocument()
@@ -262,7 +369,6 @@ describe('CaseLifecycleModal', () => {
     expect(screen.getByText('Hesaplanabilir')).toBeInTheDocument()
     expect(screen.queryByText('calculable')).not.toBeInTheDocument()
     expect(screen.getByText(/2\.450,00/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Onayla ve Kapat' }))
     await waitFor(() => expect(onUpdated).toHaveBeenCalledWith(closed), { timeout: 2500 })
     expect(port.approve).toHaveBeenCalledTimes(1)
     rerender(<CaseLifecycleModal item={closed} port={port} onClose={vi.fn()} onUpdated={onUpdated} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
@@ -270,17 +376,17 @@ describe('CaseLifecycleModal', () => {
     expect(screen.queryByRole('heading', { name: 'Dosyayı Yeniden Aç' })).not.toBeInTheDocument()
   })
 
-  it('blocked normal close için approve göstermez', async () => {
+  it('queues closure despite advisory missing HasarBotu records', async () => {
     const user = userEvent.setup()
     const port: CaseLifecycleCommandPort = {
-      readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
-      planClose: vi.fn().mockResolvedValue({ ...planned, status: 'blocked', blockers: ['requirements_incomplete'], canApprove: false,
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
+      planClose: vi.fn().mockResolvedValue({ ...planned, warnings: ['closing_with_missing_requirements'],
         requirementSummary: { ...planned.requirementSummary, missingCount: 1 } }),
-      planReopen: vi.fn(), approve: vi.fn(), readOperation: vi.fn(), readCase: vi.fn(),
+      planReopen: vi.fn(), approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }), readOperation: vi.fn(), readCase: vi.fn(),
     }
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
-    await user.click(await screen.findByRole('button', { name: 'Önizleme Oluştur' }))
-    expect(await screen.findByText(/Normal kapanış eksik/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Onayla ve Kapat' })).not.toBeInTheDocument()
+    await confirmClosure(user)
+    expect(await screen.findByText('Sırada')).toBeInTheDocument()
+    expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, expect.objectContaining({ warnings: ['closing_with_missing_requirements'] }))
   })
 })

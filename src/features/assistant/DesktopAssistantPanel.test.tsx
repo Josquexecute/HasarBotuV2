@@ -30,7 +30,7 @@ function ports(canWrite = true) {
     createNote: vi.fn(async (_caseId, input) => { const saved = { ...note, ...input, id: 'new-note' }; notes = [...notes, saved]; return saved }),
     createTask: vi.fn(), completeTask: vi.fn(), cancelTask: vi.fn(),
   }
-  const calculator: ValueLossCalculatorPort = { load: vi.fn().mockResolvedValue(null), loadCalculation: vi.fn().mockResolvedValue(null), catalog: vi.fn(), calculate: vi.fn() }
+  const calculator: ValueLossCalculatorPort = { load: vi.fn().mockResolvedValue(null), loadCalculation: vi.fn().mockResolvedValue(null), catalog: vi.fn(), preview: vi.fn(), calculate: vi.fn() }
   return { cases, operations, references, calculator }
 }
 function setup(canWrite = true) {

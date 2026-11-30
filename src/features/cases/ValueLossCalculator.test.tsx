@@ -15,7 +15,7 @@ function sourceCase(fields: Record<string, string> = {}): CaseRecord {
 }
 const item = sourceCase()
 function fixture(): ValueLossCalculatorPort {
-  return { load: vi.fn().mockResolvedValue(null), catalog: vi.fn().mockResolvedValue({ vehicleGroupCode: 'A', ruleIdentity: result.ruleVersion, parts: [{ stableRuleId: 'part-1', label: 'SOL ÇAMURLUK', supportedOperations: ['replacement', 'repair', 'paint'], coefficients: { replacement: '1', repair: { light: '0.5', medium: '1', heavy: '1.5' }, paint: { full: '1', local: '0.5' } } }] }), calculate: vi.fn().mockResolvedValue(result) }
+  return { load: vi.fn().mockResolvedValue(null), catalog: vi.fn().mockResolvedValue({ vehicleGroupCode: 'A', ruleIdentity: result.ruleVersion, parts: [{ stableRuleId: 'part-1', label: 'SOL ÇAMURLUK', supportedOperations: ['replacement', 'repair', 'paint'], coefficients: { replacement: '1', repair: { light: '0.5', medium: '1', heavy: '1.5' }, paint: { full: '1', local: '0.5' } } }] }), preview: vi.fn().mockResolvedValue({ ...result, amountMinor: 1_000_000 }), calculate: vi.fn().mockResolvedValue(result) }
 }
 function view(port: ValueLossCalculatorPort, current = item, user = session) { return <SessionContext.Provider value={user}><ValueLossCalculator item={current} source="api" port={port} /></SessionContext.Provider> }
 async function addPart() {
@@ -31,6 +31,44 @@ async function fill() {
 const calculate = () => userEvent.click(screen.getByRole('button', { name: 'Hesapla' }))
 
 describe('automatic value loss calculator', () => {
+  it('updates the base and part amounts without saving the evolving draft', async () => {
+    const port = {
+      ...fixture(),
+      preview: vi.fn(async (_caseId: string, input: Parameters<ValueLossCalculatorPort['calculate']>[1]) => ({
+        ...result,
+        amountMinor: input.partSelections?.[0]?.operation === 'replacement' ? 2_000_000
+          : input.partSelections?.[0]?.operation === 'paint' ? 1_500_000 : 1_000_000,
+      })),
+    }
+    render(view(port, sourceCase({ Kilometre: '1.500' })))
+    expect(screen.getByRole('alert')).toHaveTextContent('Rayiç bedelini')
+    expect(port.preview).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Rayiç bedeli (TL)'), { target: { value: '1.000.000' } })
+    expect(await screen.findByText(/10\.000,00/)).toBeVisible()
+    await addPart()
+    expect(await screen.findByText(/20\.000,00/)).toBeVisible()
+    await userEvent.selectOptions(screen.getByLabelText('SOL ÇAMURLUK işlemi'), 'paint')
+    expect(await screen.findByText(/15\.000,00/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'SOL ÇAMURLUK işlemini kaldır' }))
+    expect(await screen.findByText(/10\.000,00/)).toBeVisible()
+    expect(port.calculate).not.toHaveBeenCalled()
+    expect(screen.queryByText('Tutar ve hesap bilgileri bu dosyaya kaydedildi.')).not.toBeInTheDocument()
+  })
+  it('ignores an obsolete preview when a missing input is restored', async () => {
+    const port = fixture()
+    let resolve!: (value: typeof result) => void
+    vi.mocked(port.preview).mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    render(view(port))
+    fireEvent.change(screen.getByLabelText('Rayiç bedeli (TL)'), { target: { value: '1.000.000' } })
+    await waitFor(() => expect(port.preview).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Kilometre'), { target: { value: '' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Kilometre')
+    fireEvent.change(screen.getByLabelText('Kilometre'), { target: { value: '1.500' } })
+    expect(await screen.findByText(/10\.000,00/)).toBeVisible()
+    await act(async () => resolve(result))
+    expect(screen.getByText(/10\.000,00/)).toBeVisible()
+    expect(screen.queryByText(/55\.000,00/)).not.toBeInTheDocument()
+  })
   it('revokes a confirmed cached amount when the case is subsequently marked heavy damage', async () => {
     const port = fixture(), mounted = render(view(port))
     await fill(); await calculate(); await screen.findByText(/55\.000,00/)

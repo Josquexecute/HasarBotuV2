@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { _electron } from '@playwright/test'
+import { _electron, expect } from '@playwright/test'
 import pg from 'pg'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
 import { buildApp, hashPassword } from '../services/api/dist/index.js'
@@ -55,11 +55,36 @@ try {
   await page.getByRole('heading', { name: 'Değer Kaybı Hesapla', exact: true }).waitFor()
   check('source extraction reaches the actual calculator without manual vehicle entry', await page.getByLabel('Model yılı').inputValue() === '2021' && await page.getByLabel('Kilometre').inputValue() === '51001' && await page.getByLabel('Önceki hasar sayısı').inputValue() === '2' && (await page.getByLabel('Dosyadan alınan araç bilgileri').textContent()).includes('FORD · FOCUS SEDAN · Sedan'))
   check('imported identity is concise and body classification is editable', await page.getByLabel('Marka', { exact: true }).count() === 0 && await page.getByLabel('Kasa / araç yapısı').inputValue() === 'sedan')
+  await page.getByRole('alert').filter({ hasText: 'Rayiç bedelini' }).waitFor()
   // This source has no repair assessment; only the missing amount is entered.
   await page.getByLabel('Hasar tutarı (TL)', { exact: true }).fill('100.000')
   await page.getByLabel('Rayiç bedeli (TL)', { exact: true }).fill('1.000.000')
   check('file inputs stay visible after completing the amount', await page.getByRole('region', { name: 'Dosya bilgileri ve eksik hesap girdileri' }).isVisible() && await page.getByLabel('Hasar tutarı (TL)').isVisible())
   const partInput = page.getByRole('combobox', { name: 'Hasarlı parça', exact: true })
+  const liveAmount = page.locator('.value-loss-calculator__footer strong')
+  const formatAmount = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' })
+  const expectAmount = value => expect(liveAmount).toHaveText(formatAmount.format(value))
+  // V2 Excel examples: car base, vehicle age 2, A mileage 50000, sedan replacement and local paint.
+  await page.getByLabel('Model yılı').fill('2024')
+  await page.getByLabel('Kilometre').fill('1500')
+  await page.getByLabel('Önceki hasar sayısı').fill('0')
+  await expectAmount(15_000)
+  await partInput.click()
+  await page.getByRole('option', { name: 'TAVAN SACI', exact: true }).click()
+  await page.getByRole('button', { name: 'Ekle', exact: true }).click()
+  await expectAmount(60_000)
+  await page.getByLabel('Kilometre').fill('50000')
+  await expectAmount(57_000)
+  await page.getByLabel('TAVAN SACI boya da uygulandı').check()
+  await page.getByLabel('TAVAN SACI boya türü').selectOption('local')
+  await expectAmount(71_000)
+  await page.getByLabel('Kilometre').fill('1500')
+  await page.getByRole('button', { name: 'TAVAN SACI işlemini kaldır' }).click()
+  await expectAmount(15_000)
+  check('Excel V2 base, replacement and local paint automatically update without saving', (await pool.query('SELECT 1 FROM case_value_loss_calculation_history WHERE case_id=$1', [caseId])).rowCount === 0)
+  await page.getByLabel('Model yılı').fill('2021')
+  await page.getByLabel('Kilometre').fill('51001')
+  await page.getByLabel('Önceki hasar sayısı').fill('2')
   await partInput.click()
   const part = await page.getByRole('listbox', { name: 'Hasarlı parça' }).getByRole('option').first().textContent()
   await page.getByRole('option', { name: part, exact: true }).click()

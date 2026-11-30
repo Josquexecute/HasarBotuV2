@@ -181,11 +181,17 @@ export function calculatorRequest(draft: CalculatorDraft, sourceParts?: Paramete
   if (!input.success || (v2 && draft.faultPercent.trim() !== '' && moneyMinor(draft.faultPercent) === null)) {
     if (input.success) throw new Error('Karşı taraf kusurunu 0 ile 100 arasında girin.')
     const field = input.error.issues[0]?.path[0]
-    const messages: Record<string, string> = { vehicleIdentity: 'Üretici eşleştirmesi için marka ve modeli birlikte girin.', accidentDate: 'Kaza tarihini girin.', modelYear: 'Geçerli bir model yılı girin; kaza yılından büyük olamaz.', usageValue: 'Geçerli kilometre / çalışma saati girin.', marketValueMinor: 'Rayiç bedelini sıfırdan büyük bir TL tutarı olarak girin.', damageAmountMinor: 'Hasar tutarını TL olarak girin.', previousDamageCount: 'Geçerli bir önceki hasar sayısı girin.', parts: 'En az bir hasarlı parça ekleyin.', postRepairMarketValueMinor: 'Onarım sonrası piyasa değerini girin.', faultRateBasisPoints: 'Karşı taraf kusurunu 0 ile 100 arasında girin.' }
+    const messages: Record<string, string> = { vehicleIdentity: 'Üretici eşleştirmesi için marka ve modeli birlikte girin.', accidentDate: 'Kaza tarihini girin.', modelYear: 'Geçerli bir model yılı girin. Model yılı kaza yılından büyük olamaz.', usageValue: VEHICLE_GROUPS[draft.vehicleType] === 'D' ? 'Çalışma saati alanına geçerli bir değer girin.' : 'Kilometre alanına geçerli bir değer girin.', marketValueMinor: 'Rayiç bedelini sıfırdan büyük bir TL tutarı olarak girin.', damageAmountMinor: 'Hasar tutarını TL olarak girin.', previousDamageCount: 'Geçerli bir önceki hasar sayısı girin.', parts: 'En az bir hasarlı parça ekleyin.', postRepairMarketValueMinor: 'Onarım sonrası piyasa değerini girin.', faultRateBasisPoints: 'Karşı taraf kusurunu 0 ile 100 arasında girin.' }
     throw new Error(messages[String(field)] ?? 'Hesap bilgilerini kontrol edin.')
   }
   if (!market) {
-    for (const part of selections) if (valueLossBaseOnlyPrinciple(part) === null && ['repair', 'repair_paint'].includes(part.operation) && part.partPriceAvailability === 'available' && (part.newPartPriceMinor === null || part.newPartPriceMinor === 0 || part.repairLaborMinor === null)) throw new Error('Onarılan parça için yeni parça bedelini ve onarım işçiliğini girin.')
+    for (const part of selections) {
+      if (valueLossBaseOnlyPrinciple(part) !== null || !['repair', 'repair_paint'].includes(part.operation) || part.partPriceAvailability !== 'available') continue
+      const missing = []
+      if (!part.newPartPriceMinor) missing.push('yeni parça bedelini')
+      if (part.repairLaborMinor === null) missing.push('onarım işçiliğini')
+      if (missing.length) throw new Error(`${part.partName} için ${missing.join(' ve ')} girin.`)
+    }
   }
   return input.data
 }

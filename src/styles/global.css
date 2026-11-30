@@ -2198,9 +2198,11 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; b
 .case-lifecycle-scroll { display: grid; gap: 12px; overflow-y: auto; }
 .case-lifecycle-form { display: grid; gap: 12px; }
 .case-lifecycle-form > p { margin: 0; color: var(--text-secondary); font-size: 12px; }
-.case-lifecycle-form fieldset { display: flex; gap: 18px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.case-lifecycle-form legend { padding: 0 5px; color: var(--text-secondary); font-size: 11px; }
-.case-lifecycle-form fieldset label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.case-closure-question { margin: 0; font-size: 16px; }
+.case-closure-checks { display: grid; gap: 2px; min-inline-size: 0; margin: 0; padding: 4px 12px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.case-closure-checks legend { padding: 0 5px; color: var(--text-secondary); font-size: 12px; }
+.case-closure-checks label { display: flex; align-items: flex-start; gap: 9px; padding-block: 7px; font-size: 13px; line-height: 1.5; cursor: pointer; }
+.case-closure-checks input { flex: none; inline-size: 16px; block-size: 16px; margin: 2px 0 0; }
 .case-lifecycle-form textarea { min-height: 76px; resize: vertical; }
 .case-lifecycle-preview { display: grid; gap: 11px; min-height: min-content; }
 .case-form-alert--success { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, var(--border)); background: var(--success-soft); }

@@ -201,7 +201,7 @@ describe('HasarBotu V2 UI prototipi', () => {
     expect(screen.getByRole('heading', { name: 'Notlar ve Görüşmeler' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Dosyayı Kapat' }))
-    expect(screen.getByRole('dialog', { name: 'Dosya Kapatma Kontrolü' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Dosyayı Kapat' })).toHaveTextContent('Dosyayı kapatmak istiyor musunuz?')
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Vazgeç' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

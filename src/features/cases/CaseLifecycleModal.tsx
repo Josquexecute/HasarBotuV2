@@ -5,6 +5,7 @@ import { LifecycleCommandError, createHttpCaseLifecycleCommandAdapter, type Case
 import type { CaseRecord, CaseStageCode } from '../../types/case'
 import { CASE_STAGE_OPTIONS } from './caseForm'
 import { DOCUMENT_LABELS } from './document-labels'
+import { CaseClosureChecks } from './CaseClosureChecks'
 
 interface Props {
   readonly item: CaseRecord
@@ -26,7 +27,17 @@ const OPERATION_LABELS: Readonly<Record<LifecycleOperationStatus, string>> = {
   failed: 'İşlem başarısız', stale: 'Önizleme güncel değil', cancelled: 'İptal edildi',
   cleanup_pending: 'Klasör temizliği bekleniyor', manual_recovery_required: 'Kontrol gerekiyor',
 }
-const TERMINAL = new Set(['closed', 'reopened', 'failed', 'stale', 'cancelled', 'manual_recovery_required', 'cleanup_pending'])
+const TERMINAL = new Set<LifecycleOperationStatus>(['blocked', 'closed', 'reopened', 'failed', 'stale', 'cancelled', 'manual_recovery_required'])
+const PORTAL_CONFIRMATION = 'Sigorta şirketi ekranındaki kapanış kontrolleri kullanıcı tarafından onaylandı.'
+const EMPTY_CONFIRMATION = { checked: [] as readonly number[], complete: false }
+
+function canTrack(operation: LifecycleOperationRecord) {
+  return !TERMINAL.has(operation.status) && !operation.canApprove
+}
+
+function hasResult(operation: LifecycleOperationRecord) {
+  return operation.status === 'closed' || operation.status === 'reopened' || operation.status === 'cleanup_pending'
+}
 
 function failureMessage(operation: LifecycleOperationRecord): string {
   const messages: Record<string, string> = {
@@ -41,6 +52,8 @@ function failureMessage(operation: LifecycleOperationRecord): string {
     ambiguous_filesystem_state: 'Birden fazla klasör veya hazırlama alanı bulundu; güvenli hedef belirlenemedi. Manuel kurtarma gerekiyor.',
     case_changed_after_move: 'Fiziksel taşıma sonrasında dosya kaydı değişti. Kapanış kesinleştirilmedi; klasör ve kayıtlar yönetici tarafından eşleştirilmeli.',
     case_not_fresh: 'Klasörün güncelliği doğrulanamadı. Senkronizasyon ve klasör erişimini kontrol edin.',
+    snapshot_changed: 'Önceki işlemden sonra dosya veya klasör kaydı değişti. Güncel dosya bilgilerini yükleyin.',
+    requirements_changed: 'Önceki işlemden sonra HasarBotu kayıtları değişti. Güncel dosya bilgilerini yükleyin.',
     access_denied: 'Klasöre erişim izni yok veya Windows erişimi engelliyor. Klasör izinlerini ve depolama bağlantısını kontrol edin.',
     file_locked: 'Windows klasörün veya içindeki bir dosyanın taşınmasını engelliyor. Açık belgelerinizi kaydedip kapatın; Explorer önizlemesini veya ilgili klasör penceresini kapatın. Kaydedilmemiş belgeler için hiçbir uygulama zorla kapatılmaz.',
     source_changed_since_plan: 'Klasör içeriği önizlemeden sonra değişti. Güncel verilerle yeniden önizleme oluşturun.',
@@ -76,9 +89,11 @@ function safeError(error: unknown, hasOperation: boolean): string {
       if (error.fields.includes('expectedCaseVersion') || error.fields.includes('expectedLocationVersion')) return 'Dosya veya klasör sürümü alınamadı. Dosyayı yeniden açıp önizlemeyi tekrar oluşturun.'
       return 'Form bilgileri kabul edilmedi. Kapatma seçimini ve gerekçenin 3 ile 500 karakter arasında olduğunu kontrol edin.'
     }
-    case 'not_found': return 'Dosya veya işlem bulunamadı.'
+    case 'not_found': return error.code === 'location_required'
+      ? 'Dosyaya klasör konumu atanmamış. Dosya bilgileri üzerinden çalışma klasörünü bağlayın.'
+      : 'Dosya veya işlem bulunamadı.'
     case 'conflict': {
-      if (error.code === 'version_conflict') return 'Dosya başka bir işlemle değişti. Güncel veriyi yükleyebilirsiniz; seçiminiz ve gerekçeniz korunur.'
+      if (error.code === 'version_conflict') return 'Dosya başka bir işlemle değişti. Güncel dosya bilgilerini yükleyin.'
       if (error.code === 'destination_conflict') return 'Hedef klasör başka bir dosya veya işlem tarafından kullanılıyor. Hedef konumu kontrol edin.'
       if (error.code === 'lifecycle_stale') return hasOperation
         ? 'Önizlemeden sonra dosya, evrak veya klasör bilgileri değişmiş. Güncel verilerle yeniden önizleme oluşturun.'
@@ -94,7 +109,7 @@ function safeError(error: unknown, hasOperation: boolean): string {
 export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, onReload, port }: Props) {
   const commands = useMemo(() => port ?? createHttpCaseLifecycleCommandAdapter(), [port])
   const [isReopen] = useState(() => item.lifecycleStatus === 'closed')
-  const [closeMode, setCloseMode] = useState<'normal' | 'with_missing_requirements'>('normal')
+  const [confirmation, setConfirmation] = useState(EMPTY_CONFIRMATION)
   const [reason, setReason] = useState('')
   const [targetStage, setTargetStage] = useState<Exclude<CaseStageCode, 'closed'>>('new_notification')
   const [operation, setOperation] = useState<LifecycleOperationRecord | null>(null)
@@ -102,54 +117,57 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [canReload, setCanReload] = useState(false)
+  const [canRefreshStatus, setCanRefreshStatus] = useState(false)
+  const submitting = useRef(false)
+  const mounted = useRef(false)
+  const syncedResult = useRef<string | null>(null)
   const polling = useRef(false)
   const pollGeneration = useRef(0)
   const [restoring, setRestoring] = useState(true)
   const stopPolling = useCallback(() => { polling.current = false; pollGeneration.current++ }, [])
 
-  const handleError = (error: unknown) => {
+  const handleError = (error: unknown, current = operation) => {
     const typed = error instanceof LifecycleCommandError ? error : null
     if (typed?.kind === 'unauthorized') onUnauthorized()
-    setCanReload(typed?.kind === 'conflict' && (typed.code === 'version_conflict' || typed.code === 'lifecycle_stale' && operation !== null))
-    setMessage(safeError(error, operation !== null))
+    setCanReload(typed?.kind === 'conflict' && (typed.code === 'version_conflict' || typed.code === 'lifecycle_stale' && current !== null))
+    setCanRefreshStatus(typed?.kind === 'unavailable' || typed?.code === 'lifecycle_conflict')
+    setMessage(safeError(error, current !== null))
   }
 
   const reloadLatest = async () => {
-    if (busy) return
+    if (submitting.current) return
+    submitting.current = true
     setBusy(true)
     try {
       const latest = await commands.readCase(item.caseId)
+      if (!mounted.current) return
       if (latest.caseId !== item.caseId || latest.version === undefined) throw new LifecycleCommandError('unavailable','invalid case response')
+      const pending = operation?.canCancel ? await commands.readOperation(item.caseId, operation.id) : null
+      if (!mounted.current) return
       onReload(latest)
-      setReplacingOperationId(operation?.status === 'failed' && operation.linkedFileOperation?.status === 'failed' ? operation.id : undefined)
-      setOperation(null);setCanReload(false)
+      if (operation?.linkedFileOperation?.status === 'failed') setReplacingOperationId(operation.id)
+      setOperation(pending && !TERMINAL.has(pending.status) ? pending : null)
+      if (pending && canTrack(pending)) void poll(pending.id)
+      setCanReload(false)
+      setCanRefreshStatus(false)
+      setConfirmation(EMPTY_CONFIRMATION)
       setMessage(latest.lifecycleStatus === (isReopen ? 'closed' : 'open') ? '' : 'Dosyanın açık/kapalı durumu değişmiş. Bu pencereyi kapatıp dosyanın güncel durumunu kontrol edin.')
-    } catch (error) { handleError(error) }
-    finally { setBusy(false) }
+    } catch (error) { if (mounted.current) handleError(error) }
+    finally { submitting.current = false; if (mounted.current) setBusy(false) }
   }
 
-  const preview = async () => {
-    if (item.version === undefined) return setMessage('Dosya sürümü bulunamadı. Güncel veriyi yükleyin.')
-    if ((isReopen || closeMode === 'with_missing_requirements') && reason.trim().length < 3) {
-      return setMessage('Gerekçe en az 3 karakter olmalıdır.')
+  const syncResult = async (current: LifecycleOperationRecord, active: () => boolean) => {
+    if (syncedResult.current === current.id) return
+    const updated = await commands.readCase(item.caseId)
+    if (!active()) return
+    if (updated.lifecycleStatus !== (isReopen ? 'open' : 'closed')) {
+      if (current.status === 'cleanup_pending') throw new LifecycleCommandError('unavailable', 'case result pending')
+      setOperation(null)
+      onReload(updated)
+      return
     }
-    setBusy(true); setMessage('');setCanReload(false)
-    try {
-      const locationVersion = await commands.readLocationVersion(item.caseId)
-      const planned = isReopen
-        ? await commands.planReopen(item.caseId, {
-            expectedCaseVersion: item.version, expectedLocationVersion: locationVersion,
-            reason: reason.trim(), targetWorkflowStage: targetStage,
-            ...(replacingOperationId ? { replaceFailedOperationId: replacingOperationId } : {}),
-          })
-        : await commands.planClose(item.caseId, {
-            expectedCaseVersion: item.version, expectedLocationVersion: locationVersion, closeMode,
-            ...(replacingOperationId ? { replaceFailedOperationId: replacingOperationId } : {}),
-            ...(closeMode === 'with_missing_requirements' ? { reason: reason.trim() } : {}),
-          })
-      setOperation(planned)
-    } catch (error) { handleError(error) }
-    finally { setBusy(false) }
+    syncedResult.current = current.id
+    onUpdated(updated)
   }
 
   const poll = async (operationId: string) => {
@@ -164,54 +182,119 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
         const current = await commands.readOperation(item.caseId, operationId)
         if (!active()) return
         setOperation(current)
-        if (TERMINAL.has(current.status)) {
-          if (current.status === 'closed' || current.status === 'reopened' || current.status === 'cleanup_pending') {
-            const updated = await commands.readCase(item.caseId)
-            if (!active()) return
-            onUpdated(updated)
-          }
+        if (hasResult(current)) await syncResult(current, active)
+        if (!active()) return
+        if (!canTrack(current)) {
           polling.current = false
           return
         }
       } catch (error) {
         if (!active()) return
         polling.current = false
-        handleError(error)
+        handleError(error, null)
+        setCanRefreshStatus(true)
         return
       }
     }
   }
 
-  const approve = async () => {
-    if (operation === null || !operation.canApprove) return
-    setBusy(true); setMessage('')
+  const submit = async (confirmClose = false) => {
+    if (submitting.current || restoring) return
+    if (confirmClose && !confirmation.complete) return
+    let current = operation
+    submitting.current = true
+    setBusy(true)
+    setMessage('')
+    setCanReload(false)
+    setCanRefreshStatus(false)
     try {
-      const queued = await commands.approve(item.caseId, operation)
+      if (confirmClose && current?.canCancel && current.reason !== PORTAL_CONFIRMATION) {
+        await commands.cancel(item.caseId, current)
+        if (!mounted.current) return
+        current = null
+        setOperation(null)
+      }
+      if (current === null) {
+        if (item.version === undefined) {
+          setCanReload(true)
+          setMessage('Dosya sürümü bulunamadı. Güncel veriyi yükleyin.')
+          return
+        }
+        if (isReopen && reason.trim().length < 3) return setMessage('Gerekçe en az 3 karakter olmalıdır.')
+        const expectedLocationVersion = await commands.readLocationVersion(item.caseId)
+        if (!mounted.current) return
+        const versions = {
+          expectedCaseVersion: item.version, expectedLocationVersion,
+          ...(replacingOperationId ? { replaceFailedOperationId: replacingOperationId } : {}),
+        }
+        current = isReopen
+          ? await commands.planReopen(item.caseId, { ...versions, reason: reason.trim(), targetWorkflowStage: targetStage })
+          : await commands.planClose(item.caseId, { ...versions, closeMode: 'with_missing_requirements', reason: PORTAL_CONFIRMATION })
+        if (!mounted.current) return
+        setOperation(current)
+        if (isReopen) {
+          setReplacingOperationId(undefined)
+          return
+        }
+      }
+      if (!current.canApprove || current.blockers.length > 0) return
+      const queued = await commands.approve(item.caseId, current)
+      if (!mounted.current) return
+      setReplacingOperationId(undefined)
       setOperation(queued)
-      void poll(queued.id)
-    } catch (error) { handleError(error) }
-    finally { setBusy(false) }
+      if (canTrack(queued)) void poll(queued.id)
+      if (hasResult(queued)) await syncResult(queued, () => mounted.current)
+    } catch (error) { if (mounted.current) handleError(error, current) }
+    finally { submitting.current = false; if (mounted.current) setBusy(false) }
+  }
+
+  const restore = async (latest: LifecycleOperationRecord | null, active: () => boolean) => {
+    if (!active()) return
+    if (latest === null || latest.operationType !== (isReopen ? 'reopen' : 'close')) {
+      setOperation(null)
+      return
+    }
+    setOperation(latest)
+    if (isReopen && latest.reason !== null) setReason(latest.reason)
+    if (hasResult(latest)) await syncResult(latest, active)
+    if (active() && canTrack(latest)) void poll(latest.id)
+  }
+
+  const refreshStatus = async () => {
+    if (submitting.current) return
+    submitting.current = true
+    setBusy(true)
+    setMessage('')
+    setCanReload(false)
+    setCanRefreshStatus(false)
+    try {
+      if (operation && hasResult(operation)) {
+        await syncResult(operation, () => mounted.current)
+        if (mounted.current && canTrack(operation)) void poll(operation.id)
+      } else {
+        const latest = await commands.readLatestOperation(item.caseId)
+        await restore(latest, () => mounted.current)
+      }
+    } catch (error) {
+      if (mounted.current) handleError(error)
+    } finally { submitting.current = false; if (mounted.current) setBusy(false) }
   }
 
   useEffect(() => {
     let active = true
-    void commands.readLatestOperation(item.caseId).then((latest) => {
-      if (!active || latest === null || latest.operationType !== (isReopen ? 'reopen' : 'close')) return
-      if (latest.status === 'failed' || latest.status === 'manual_recovery_required' || !TERMINAL.has(latest.status)) {
-        setOperation(latest)
-        if (latest.reason !== null) setReason(latest.reason)
-        if (latest.closeMode !== null) setCloseMode(latest.closeMode)
-        if (!TERMINAL.has(latest.status) && !latest.canApprove) void poll(latest.id)
-      }
-    }).catch((error: unknown) => { if (active) handleError(error) })
+    mounted.current = true
+    void commands.readLatestOperation(item.caseId).then((latest) => restore(latest, () => active))
+      .catch((error: unknown) => { if (active) handleError(error) })
       .finally(() => { if (active) setRestoring(false) })
-    return () => { active = false; stopPolling() }
+    return () => { active = false; mounted.current = false; stopPolling() }
     // This subscription belongs to the case, not to each polled operation snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commands, item.caseId, isReopen, stopPolling])
 
   const completed = operation?.status === 'closed' || operation?.status === 'reopened'
   const recovery = operation?.status === 'manual_recovery_required'
+  const confirmClose = !isReopen && (operation === null || operation.status === 'approval_required')
+  const canSubmit = !busy && !restoring && !canReload && !canRefreshStatus && item.lifecycleStatus === (isReopen ? 'closed' : 'open')
   return (
       <ModalFrame className={`modal--case-lifecycle${operation === null ? ' modal--case-lifecycle-form' : ''}`} labelledBy="case-lifecycle-title" onClose={() => { stopPolling(); onClose() }} busy={busy}>
         <header className="modal__header">
@@ -219,25 +302,28 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
           <button className="icon-button" type="button" onClick={() => { stopPolling(); onClose() }} disabled={busy} aria-label="Pencereyi kapat"><X size={18} /></button>
         </header>
         <div className="modal__body case-lifecycle-scroll">
-          {operation === null ? (
+          {confirmClose && <div className="case-lifecycle-form">
+            <h3 className="case-closure-question">Dosyayı kapatmak istiyor musunuz?</h3>
+            <CaseClosureChecks value={confirmation} onChange={setConfirmation} disabled={busy} />
+          </div>}
+          {operation === null && isReopen && (
             <div className="case-lifecycle-form">
-              <p className="form-hint">Önizlemeyi inceleyip onayladıktan sonra {isReopen ? 'dosya yeniden açılır.' : 'dosya ve çalışma klasörü kapatılır.'}</p>
-              {!isReopen && <fieldset><legend>Kapanış yolu</legend>
-                <label><input type="radio" checked={closeMode === 'normal'} onChange={() => setCloseMode('normal')} /> Normal kapanış</label>
-                <label><input type="radio" checked={closeMode === 'with_missing_requirements'} onChange={() => setCloseMode('with_missing_requirements')} /> Eksiklerle kapat</label>
-              </fieldset>}
-              {isReopen && <label className="form-field"><span>Açılış aşaması</span><select value={targetStage} onChange={(event) => setTargetStage(event.target.value as Exclude<CaseStageCode, 'closed'>)}>
+              <p className="form-hint">Önizlemeyi inceleyip onayladıktan sonra dosya yeniden açılır.</p>
+              <label className="form-field"><span>Açılış aşaması</span><select value={targetStage} onChange={(event) => setTargetStage(event.target.value as Exclude<CaseStageCode, 'closed'>)}>
                 {CASE_STAGE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select></label>}
-              {(isReopen || closeMode === 'with_missing_requirements') && <label className="form-field"><span>Gerekçe</span><textarea autoFocus value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} required /></label>}
+              </select></label>
+              <label className="form-field"><span>Gerekçe</span><textarea autoFocus value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} required /></label>
             </div>
-          ) : (
+          )}
+          {operation && (
             <div className="case-lifecycle-preview">
               <div className={`case-form-alert ${completed ? 'case-form-alert--success' : recovery ? 'case-form-alert--error' : ''}`} role="status">
                 {completed ? <CheckCircle2 size={17} /> : recovery ? <AlertTriangle size={17} /> : <LoaderCircle className={operation.status === 'queued' || operation.status === 'moving' ? 'spin' : ''} size={17} />}
                 <span><strong>{OPERATION_LABELS[operation.status]}</strong>{operation.status === 'cleanup_pending' ? ' · hedef doğrulandı, kaynak temizliği bekliyor' : ''}</span>
               </div>
               {operation.failureReasonCode && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{failureMessage(operation)}</span></div>}
+              <details className="operation-details" open={isReopen || recovery || undefined}>
+              <summary>Klasör ve HasarBotu kayıtları</summary>
               <dl className="case-lifecycle-paths">
                 <div><dt>Kaynak</dt><dd>{operation.source.storageRootKey} · {operation.source.relativePath}</dd></div>
                 <div><dt>Hedef</dt><dd>{operation.destination.storageRootKey} · {operation.destination.relativePath}</dd></div>
@@ -266,19 +352,22 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
                 </li>)}
               </ul>
               <details className="operation-details"><summary>Kontrol bilgileri</summary><dl className="case-lifecycle-paths"><div><dt>Kural sürümleri</dt><dd>{operation.requirementSummary.documentRuleVersion} · {operation.requirementSummary.closureRuleVersion}</dd></div><div><dt>Servis kuralı</dt><dd>{operation.requirementSummary.serviceEligibility?.ruleVersion ?? '—'}</dd></div></dl></details>
-              {operation.blockers.length > 0 && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>Normal kapanış eksik veya kontrol gerektiren evraklar nedeniyle engellendi.</span></div>}
-              {operation.warnings.length > 0 && <div className="case-form-alert" role="status"><AlertTriangle size={17} /><span>Eksikler ve kapatma gerekçesi işlem geçmişine kaydedilir.</span></div>}
+              {operation.warnings.length > 0 && <p className="form-hint">HasarBotu kayıtlarının durumu işlem geçmişinde saklanır.</p>}
+              </details>
+              {operation.blockers.length > 0 && !confirmClose && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>Dosyanın kapanışına ilişkin engel var. Güncel dosya bilgilerini yükleyin.</span></div>}
             </div>
           )}
-          {message && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{message}</span>{canReload && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void reloadLatest()}><RefreshCw size={15} /> Güncel Veriyi Yükle</button>}{operation && !TERMINAL.has(operation.status) && <button className="button button--secondary" type="button" disabled={busy} onClick={() => { setMessage(''); void poll(operation.id) }}><RefreshCw size={15} /> Durumu yenile</button>}</div>}
+          {message && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{message}</span>{canReload && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void reloadLatest()}><RefreshCw size={15} /> Güncel Veriyi Yükle</button>}{canRefreshStatus && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void refreshStatus()}><RefreshCw size={15} /> Durumu yenile</button>}</div>}
         </div>
         <footer className="modal__footer">
-          <button className="button button--secondary" type="button" onClick={() => { stopPolling(); onClose() }} disabled={busy}>{completed ? 'Kapat' : 'Vazgeç'}</button>
-          {operation && ['stale', 'blocked', 'cancelled', 'failed'].includes(operation.status) && <button className="button button--primary" type="button" disabled={busy} onClick={() => void reloadLatest()}>Güncel Verilerle Yeniden Önizle</button>}
-          {operation === null
-            ? <button className="button button--primary" type="button" onClick={preview} disabled={busy || restoring || item.lifecycleStatus !== (isReopen ? 'closed' : 'open')}>{restoring ? 'İşlem kontrol ediliyor…' : busy ? 'Planlanıyor…' : 'Önizleme Oluştur'}</button>
+          <button className="button button--secondary" type="button" onClick={() => { stopPolling(); onClose() }} disabled={busy}>{operation && (hasResult(operation) || canTrack(operation)) ? 'Pencereyi kapat' : 'Vazgeç'}</button>
+          {operation && !canReload && ['stale', 'blocked', 'cancelled', 'failed'].includes(operation.status) && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void reloadLatest()}>Güncel Veriyi Yükle</button>}
+          {confirmClose
+            ? <button className="button button--danger" type="button" onClick={() => void submit(true)} disabled={!canSubmit || !confirmation.complete}>{busy ? 'Kapanış başlatılıyor…' : 'Evet, dosyayı kapat'}</button>
+            : operation === null
+            ? <button className="button button--primary" type="button" onClick={() => void submit()} disabled={!canSubmit}>{restoring ? 'İşlem kontrol ediliyor…' : busy ? 'Planlanıyor…' : 'Önizleme Oluştur'}</button>
             : operation.canApprove
-              ? <button className="button button--danger" type="button" onClick={approve} disabled={busy || operation.blockers.length > 0}>{busy ? 'Kuyruğa alınıyor…' : operation.status === 'failed' ? 'Taşımayı Yeniden Dene' : isReopen ? 'Onayla ve Yeniden Aç' : 'Onayla ve Kapat'}</button>
+              ? <button className="button button--danger" type="button" onClick={() => void submit()} disabled={!canSubmit || operation.blockers.length > 0}>{busy ? 'Kuyruğa alınıyor…' : operation.status === 'failed' ? 'Taşımayı Yeniden Dene' : 'Onayla ve Yeniden Aç'}</button>
               : null}
         </footer>
       </ModalFrame>

@@ -3,6 +3,7 @@ import type pg from 'pg'
 import {
   IDEMPOTENCY_KEY_HEADER,
   VALUE_LOSS_CALCULATOR_ROUTE,
+  VALUE_LOSS_CALCULATOR_PREVIEW_ROUTE,
   valueLossCalculatorRequestSchema,
   valueLossCalculatorResponseSchema,
   valueLossCalculatorSavedResponseSchema,
@@ -113,7 +114,7 @@ export function registerTrafficValueLossRoutes(app: FastifyInstance, options: Tr
     requestId: String(request.id),
   })
 
-  app.post(VALUE_LOSS_CALCULATOR_ROUTE, async (request, reply) => {
+  const calculate = (save: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
     const session = await requireAnyRole(auth, request, reply, WRITE_ROLES)
     if (session === undefined) return
     const requestId = String(request.id)
@@ -154,10 +155,13 @@ export function registerTrafficValueLossRoutes(app: FastifyInstance, options: Tr
       }
     }
     const calculation = valueLossCalculatorResponseSchema.parse(calculateValueLoss(input))
+    if (!save) return calculation
     if (calculation.amountMinor !== null && calculation.issues.length === 0) await calculator.save(actor(session, request), caseId, input, calculation)
     // Opt-in query keeps previous desktop clients' strict response schema compatible.
     return (request.query as { details?: string }).details === '1' ? calculation : { amountMinor: calculation.amountMinor, ruleVersion: calculation.ruleVersion, calculationMethod: calculation.calculationMethod, issues: calculation.issues }
-  })
+  }
+  app.post(VALUE_LOSS_CALCULATOR_PREVIEW_ROUTE, calculate(false))
+  app.post(VALUE_LOSS_CALCULATOR_ROUTE, calculate(true))
 
   app.get(VALUE_LOSS_CALCULATOR_ROUTE, async (request, reply) => {
     const session = await requireSession(auth, request, reply)

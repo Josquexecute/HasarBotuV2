@@ -40,6 +40,21 @@ describe.skipIf(!testUrl)('case estimate PostgreSQL persistence', () => {
     }
   }, 90000)
   afterAll(async () => { await app?.close(); await pool?.end() })
+  it('previews Excel V2 base and part examples without persisting an estimate', async () => {
+    const roof = realMarketValueLossRuleSnapshot.partRules.find(rule => rule.vehicleGroupCode === 'A' && rule.sourceRow === 34)!
+    const body = { ...input, workbookVersion: 2, usageValue: 1500, faultRateBasisPoints: null }
+    const preview = (selections: typeof input.partSelections) => app.inject({
+      method: 'POST', url: url(otherCaseId) + '/preview', headers: { cookie }, payload: { ...body, partSelections: selections },
+    })
+    const base = await preview([])
+    expect(base.statusCode).toBe(200)
+    expect(base.json()).toMatchObject({ amountMinor: 1_500_000, issues: [] })
+    const withPart = await preview([{ ...input.partSelections![0]!, stableRuleId: roof.stableId, partName: roof.sourceLabel }])
+    expect(withPart.statusCode).toBe(200)
+    expect(withPart.json()).toMatchObject({ amountMinor: 6_000_000, issues: [] })
+    expect((await app.inject({ url: url(otherCaseId) + '?details=1', headers: { cookie } })).json()).toEqual({ calculation: null })
+    expect((await pool.query("SELECT 1 FROM audit_events WHERE resource_id=$1 AND action='case.value_loss_calculated'", [otherCaseId])).rowCount).toBe(0)
+  })
   it('keeps legacy strict response shapes and returns details only to clients opting in', async () => {
     const compatibilityCaseId = uuidv7()
     await pool.query("INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,case_type,lifecycle_status,workflow_stage,plate,plate_normalized) VALUES($1,$2,2026,99,'2026/99','traffic','open','new_notification','34 TEST 99','34TEST99')", [compatibilityCaseId, organizationId])

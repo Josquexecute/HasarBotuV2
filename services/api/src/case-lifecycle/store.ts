@@ -284,7 +284,7 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
     const previous = await client.query(`SELECT lo.id,fo.id AS file_id,fo.failure_reason_code
       FROM case_lifecycle_operations lo JOIN case_file_operations fo ON fo.id=lo.linked_file_operation_id
       JOIN jobs j ON j.id=fo.active_job_id
-      WHERE lo.organization_id=$1 AND lo.case_id=$2 AND lo.id=$3 AND lo.status='failed'
+      WHERE lo.organization_id=$1 AND lo.case_id=$2 AND lo.id=$3 AND lo.status IN ('failed','stale')
       AND fo.organization_id=$1 AND fo.case_id=$2 AND fo.status='failed' AND fo.strategy='atomic_rename'
       AND fo.manifest_hash IS NULL AND fo.finalized_at IS NULL AND j.status='dead_letter'
       AND j.organization_id=$1 AND j.target_type='file_operation' AND j.target_id=fo.id AND j.target_version=fo.version
@@ -355,10 +355,12 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
         if (location.verification_status !== 'verified') return { kind: 'location_not_verified' }
         if (location.version !== input.expectedLocationVersion) return { kind: 'version_conflict' }
         if (await hasActiveFieldPhoto(client, actor.organizationId, caseId)) return { kind: 'active_file_operation' }
-        if (input.replaceFailedOperationId && !await replaceFailedPlan(client,actor,caseId,input.replaceFailedOperationId)) return { kind: 'active_file_operation' }
         const activeFile = await client.query(
           `SELECT status FROM case_file_operations WHERE organization_id=$1 AND case_id=$2
-           AND status NOT IN ('ready','stale','cancelled')`, [actor.organizationId, caseId],
+           AND status NOT IN ('ready','stale','cancelled')
+           AND NOT EXISTS (SELECT 1 FROM case_lifecycle_operations old
+             WHERE old.organization_id=$1 AND old.case_id=$2 AND old.id=$3 AND old.linked_file_operation_id=case_file_operations.id)`,
+          [actor.organizationId, caseId, input.replaceFailedOperationId ?? null],
         )
         if (activeFile.rowCount !== 0) {
           const status = (activeFile.rows[0] as { status: string }).status
@@ -395,6 +397,8 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
         const blockers = input.closeMode === 'normal' && incomplete ? ['requirements_incomplete'] : []
         const warnings = input.closeMode === 'with_missing_requirements' && incomplete ? ['closing_with_missing_requirements'] : []
         const status = blockers.length > 0 ? 'blocked' : 'approval_required'
+        if (status === 'approval_required' && input.replaceFailedOperationId
+          && !await replaceFailedPlan(client, actor, caseId, input.replaceFailedOperationId)) return { kind: 'active_file_operation' }
         const operationId = uuidv7()
         await client.query(
           `INSERT INTO case_lifecycle_operations

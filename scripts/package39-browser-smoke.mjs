@@ -335,7 +335,7 @@ async function seed() {
   }
 }
 
-try {
+smoke: try {
   const seeded = await seed()
   app = buildApp({
     clock: fixedClock('2026-07-16T12:00:00.000Z'),
@@ -395,23 +395,36 @@ try {
   await evaluate(`location.href=${JSON.stringify(`http://127.0.0.1:4179/dosyalar/${seeded.openCaseId}`)}; true`)
   await waitFor("document.body.textContent.includes('34 P 4001')")
   await clickExact('Dosyayı Kapat')
-  await clickExact('Önizleme Oluştur')
+  await waitFor("document.body.textContent.includes('Dosyayı kapatmak istiyor musunuz?')")
+  await waitFor("document.querySelectorAll('.case-closure-checks input[type=checkbox]').length === 5")
+  await waitFor("[...document.querySelectorAll('.modal--case-lifecycle button')].some(button => button.textContent === 'Evet, dosyayı kapat' && button.disabled)")
+  await assertNoHorizontalOverflow('CLOSE_CONFIRMATION_1366_LIGHT')
+  for (const question of ['Nihai ekspertiz', 'ödeme alıcısını', 'evrakları ve fotoğrafları', 'parça ve işçilik', 'özel koşulları']) {
+    await checkLabel(question)
+  }
+  await waitFor("[...document.querySelectorAll('.modal--case-lifecycle button')].some(button => button.textContent === 'Evet, dosyayı kapat' && !button.disabled)")
+  await clickExact('Evet, dosyayı kapat')
+  await waitFor("document.querySelector('.modal--case-lifecycle [role=status]')?.textContent.includes('Sırada')")
+  await evaluate("document.querySelector('.modal--case-lifecycle .operation-details > summary').click()")
   await waitFor("document.body.textContent.includes('Değer Kaybı Kapanış Özeti')")
   await waitFor("document.body.textContent.includes('₺2.450,00')")
   await waitFor("document.body.textContent.includes('Doğrulanmış rapor bağlı')")
-  await waitFor("document.body.textContent.includes('0 kontrol gerekli')")
-  await assertNoHorizontalOverflow('CLOSE_PREVIEW_1366_LIGHT')
-  await clickExact('Vazgeç')
+  await assertNoHorizontalOverflow('CLOSE_QUEUED_1366_LIGHT')
+  const closure = await pool.query(
+    "SELECT status, user_reason FROM case_lifecycle_operations WHERE case_id=$1 AND operation_type='close'",
+    [seeded.openCaseId],
+  )
+  if (closure.rowCount !== 1 || closure.rows[0].status !== 'queued' || !closure.rows[0].user_reason?.includes('kapanış kontrolleri')) {
+    throw new Error('CLOSURE_CONFIRMATION_NOT_RECORDED')
+  }
+  await clickExact('Pencereyi kapat')
+  if (process.argv.includes('--closure-only')) {
+    console.log(JSON.stringify({ ok: true, insurancePortalClosureConfirmation: true, closePreviewValueLossSummary: true }))
+    break smoke
+  }
 
-  await evaluate(`location.href=${JSON.stringify(`http://127.0.0.1:4179/dosyalar/${seeded.caseId}`)}; true`)
+  await evaluate(`location.href=${JSON.stringify(`http://127.0.0.1:4179/dosyalar/${seeded.caseId}?tab=fees`)}; true`)
   await waitFor("document.body.textContent.includes('34 P 3901')")
-  await waitFor(`(() => {
-    const node=[...document.querySelectorAll('.case-tabs button')]
-      .find((item)=>item.textContent?.trim()==='Raporlar ve Ücretler');
-    if(!node) return false;
-    node.click();
-    return true;
-  })()`)
   await waitFor("document.body.textContent.includes('Kapanma Ücreti')")
   await waitFor("[...document.querySelectorAll('label')].some((node)=>node.textContent.includes('Aday Tutar (TL)'))")
   await fillLabel('Aday Tutar (TL)', '4850,00')
@@ -439,6 +452,7 @@ try {
   await assertNoHorizontalOverflow('CASE_FEE_1366_LIGHT')
 
   await evaluate("location.href='http://127.0.0.1:4179/raporlar-ve-ucretler'; true")
+  await fillLabel('Dönem', '2026-07')
   await waitFor("location.pathname==='/raporlar-ve-ucretler' && document.body.textContent.includes('Onaylı Eksper Ücreti')")
   await waitFor("document.body.textContent.includes('₺4.850')")
   await waitFor("document.body.textContent.includes('₺2.450')")
@@ -537,6 +551,7 @@ try {
       explicitApproval: true,
       approvedMonthlyTotal: true,
       approvedClosedCaseFee: true,
+      insurancePortalClosureConfirmation: true,
       closePreviewValueLossSummary: true,
       approvedMonthlyValueLossTotal: true,
       approvedClosedCaseValueLoss: true,

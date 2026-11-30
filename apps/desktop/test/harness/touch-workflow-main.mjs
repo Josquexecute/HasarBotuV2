@@ -126,8 +126,8 @@ void app.whenReady().then(async () => {
     await click('.modal--case-form [aria-label="Pencereyi kapat"]')
     await evaluate('[...document.querySelectorAll(".case-detail-head__actions button")].find(button => button.textContent === "Dosyayı Kapat").click()')
     await until('!!document.querySelector(".modal--case-lifecycle")')
-      await until('!![...document.querySelectorAll(".modal--case-lifecycle button")].find(button => button.textContent === "Önizleme Oluştur" && !button.disabled)')
-    check('full case header opens the real close preview dialog', await evaluate('!![...document.querySelectorAll(".modal--case-lifecycle button")].find(button => button.textContent === "Önizleme Oluştur")'))
+    check('full case header opens the portal confirmation dialog', await evaluate('document.querySelector(".modal--case-lifecycle").textContent.includes("Dosyayı kapatmak istiyor musunuz?")'))
+    check('closure requires confirmation of the insurance portal checks', await evaluate('!![...document.querySelectorAll(".modal--case-lifecycle button")].find(button => button.textContent === "Evet, dosyayı kapat" && button.disabled)'))
     await screenshot('case-close-dialog')
     await click('.modal--case-lifecycle [aria-label="Pencereyi kapat"]')
     for (const tab of ['Özet', 'Operasyon', 'Evrak', 'Değer Kaybı', 'E-postalar', 'Geçmiş']) {

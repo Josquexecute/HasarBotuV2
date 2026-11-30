@@ -50,7 +50,8 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [changed, setChanged] = useState(false)
+  const [historyReady, setHistoryReady] = useState(false)
+  const [preview, setPreview] = useState<{ input: ValueLossCalculatorRequest; result: ValueLossCalculatorResponse | null; error?: string } | null>(null)
   const [storageAvailable, setStorageAvailable] = useState(true)
   const storageWritable = useRef(true)
   const revision = useRef(0)
@@ -73,7 +74,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
     catch { storageWritable.current = false; setStorageAvailable(false) }
   }, [storageKey])
 
-  const reportError = (error: unknown) => {
+  const reportError = useCallback((error: unknown) => {
     if (error instanceof TrafficValueLossError) {
       if (error.kind === 'unauthorized') { reportUnauthorized(); return 'Yeniden giriş yapın.' }
       if (error.kind === 'forbidden') return 'Hesaplama yapmak için yetkiniz bulunmuyor.'
@@ -82,24 +83,25 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
       return 'Hesaplama servisine ulaşılamadı. Yeniden deneyin.'
     }
     return error instanceof Error ? error.message : 'Hesaplama tamamlanamadı.'
-  }
+  }, [reportUnauthorized])
 
   useEffect(() => {
     active.current = true
+    let current = true
     {
       const initialRevision = revision.current
       void (async () => {
         const calculation = await (port.loadCalculation?.(initialItem.caseId) ?? Promise.resolve(null))
         return { calculation, input: calculation ? null : await port.load(initialItem.caseId) }
       })().then(({ input, calculation }) => {
-        if (active.current && revision.current === initialRevision && calculation !== null && (remembered === null || remembered.result !== null)) {
+        if (current && revision.current === initialRevision && calculation !== null && (remembered === null || remembered.result !== null)) {
           const saved = calculatorDraftFromRequest(initialItem, calculation.input)
           const savedResult = calculatorVehicleBlockReason(saved.vehicleCondition) === null ? calculation.result : null
           resultInput.current = calculation.input
           setDraft(saved); setResult(savedResult); remember(saved, savedResult)
           return
         }
-        if (active.current && revision.current === initialRevision && input !== null) {
+        if (current && revision.current === initialRevision && input !== null) {
           const saved = { ...initialCalculatorDraft(initialItem, input), calculationBasis: 'reference' as const }
           const hydrated = remembered === null ? saved : mergeCalculatorHistory(remembered.draft, saved)
           if (remembered === null || JSON.stringify(hydrated) !== JSON.stringify(remembered.draft)) {
@@ -107,12 +109,12 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
           }
         }
       }).catch(error => {
-        if (!active.current) return
+        if (!current || revision.current !== initialRevision) return
         if (error instanceof TrafficValueLossError && error.kind === 'unauthorized') reportUnauthorized()
         else setMessage('Önceki hesap bilgileri yüklenemedi. Bilgileri girip hesaplayabilirsiniz.')
-      })
+      }).finally(() => { if (current) setHistoryReady(true) })
     }
-    return () => { active.current = false }
+    return () => { current = false; active.current = false }
   }, [port, initialItem, remembered, reportUnauthorized, remember, setDraft])
 
   useEffect(() => {
@@ -128,12 +130,40 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
     return () => { current = false }
   }, [port, item.caseId, group, catalogKey, reportUnauthorized])
 
+  const sourceParts = draft.parts.length ? catalog?.parts : undefined
+  const { input, validationMessage } = useMemo(() => {
+    if (blocked || !canCalculate) return { input: null, validationMessage: '' }
+    if (!modern) return { input: null, validationMessage: 'Referans tahmin, 1 Temmuz 2026 ve sonrasındaki kazalar için kullanılabilir.' }
+    try { return { input: calculatorRequest(draft, sourceParts, 2), validationMessage: '' } }
+    catch (error) { return { input: null, validationMessage: error instanceof Error ? error.message : 'Hesap bilgilerini kontrol edin.' } }
+  }, [blocked, canCalculate, modern, draft, sourceParts])
+  const canPreview = historyReady && input !== null && (!draft.parts.length || !catalogLoading) && !busy && !result
+  const currentPreview = input && preview?.input === input ? preview : null
+  const visibleResult = result ?? currentPreview?.result
+
+  useEffect(() => {
+    if (!canPreview) return
+    const controller = new AbortController()
+    const started = revision.current
+    const isCurrent = () => !controller.signal.aborted && revision.current === started
+    const timer = window.setTimeout(() => {
+      void port.preview(item.caseId, input, controller.signal).then(response => {
+        if (!isCurrent()) return
+        if (response.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION) throw new Error('Hesaplama servisi güncel değil. Revize edilmiş hesap için API sürümü de güncellenmelidir.')
+        setPreview({ input, result: response })
+      }).catch(error => {
+        if (isCurrent()) setPreview({ input, result: null, error: reportError(error) })
+      })
+    }, 200)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [canPreview, input, item.caseId, port, reportError])
+
   const update = useCallback((patch: Partial<CalculatorDraft> | ((current: CalculatorDraft) => Partial<CalculatorDraft>)) => {
     revision.current++
     const condition = caseDefaults.vehicleCondition
     const next = { ...draftRef.current, ...(typeof patch === 'function' ? patch(draftRef.current) : patch), calculationBasis: 'reference' as const, ...(condition && !['unknown', 'normal'].includes(condition) ? { vehicleCondition: condition } : {}) }
     setDraft(next); remember(next, null)
-    setChanged(true); setResult(null); setMessage('')
+    setHistoryReady(true); setResult(null); setMessage('')
   }, [caseDefaults, remember, setDraft])
   const updatePart = useCallback((id: string, patch: Partial<CalculatorPartDraft>) => {
     update(current => ({ parts: current.parts.map(part => part.id === id ? { ...part, ...patch } : part) }))
@@ -154,26 +184,23 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   }
   const calculate = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy || !canCalculate) return
+    if (busy || !input) return
     setMessage(''); setResult(null)
-    if (!modern) { setMessage('Referans tahmin, 1 Temmuz 2026 ve sonrasındaki kazalar için kullanılabilir.'); return }
     remember(draft, null)
-    let input
-    try { input = calculatorRequest(draft, catalog?.parts, 2) } catch (error) { setMessage(reportError(error)); return }
     const started = revision.current
     setBusy(true)
     try {
       const response = await port.calculate(item.caseId, input)
       if (response.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION) throw new Error('Hesaplama servisi güncel değil. Revize edilmiş hesap için API sürümü de güncellenmelidir.')
       if (response.amountMinor !== null && response.issues.length === 0) notifyValueLossSaved(item.caseId)
-      if (active.current && revision.current === started) { resultInput.current = input; setResult(response); setChanged(false); remember(draft, response) }
+      if (active.current && revision.current === started) { resultInput.current = input; setResult(response); remember(draft, response) }
     } catch (error) { if (active.current && revision.current === started) setMessage(reportError(error)) }
     finally { if (active.current) setBusy(false) }
   }
   const downloadReport = () => {
     if (!result) return
     try {
-      const html = calculatorReportHtml(`Dosya ${item.caseId}`, resultInput.current ?? calculatorRequest(draft, catalog?.parts, 2), result)
+      const html = calculatorReportHtml(`Dosya ${item.caseId}`, resultInput.current ?? calculatorRequest(draft, sourceParts, 2), result)
       const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
       const link = document.createElement('a')
       link.href = url; link.download = `deger-kaybi-${item.caseId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80)}.html`
@@ -217,12 +244,21 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
         {draft.parts.map(part => <ValueLossCalculatorPart key={part.id} part={part} operations={supported.get(part.stableRuleId)} onUpdate={updatePart} onRemove={removePart} />)}
       </section>
       {blocked && <p className="value-loss-calculator__error" role="alert">{blocked}</p>}
-      <footer className="value-loss-calculator__footer"><button className="button button--primary" disabled={!canCalculate || busy || blocked !== null} type="submit">{busy ? <LoaderCircle className="spin" size={17} /> : <Calculator size={17} />}{busy ? 'Hesaplanıyor…' : 'Hesapla'}</button><div aria-live="polite">{!blocked && result?.amountMinor != null ? <><span>{result.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION ? 'Kayıtlı önceki hesap' : result.breakdown?.faultRateBasisPoints === null ? 'Brüt değer kaybı' : 'Tahmini değer kaybı'}</span><strong>{formatMoney(result.amountMinor)}</strong></> : <span>{changed && !blocked ? 'Bilgiler değişti. Yeniden hesaplayın.' : ''}</span>}</div></footer>
+      <footer className="value-loss-calculator__footer">
+        <button className="button button--primary" disabled={!input || busy} type="submit">{busy ? <LoaderCircle className="spin" size={17} /> : <Calculator size={17} />}{busy ? 'Hesaplanıyor…' : 'Hesapla'}</button>
+        <div aria-live="polite">
+          {!blocked && visibleResult?.amountMinor != null ? <>
+            <span>{visibleResult.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION ? 'Kayıtlı önceki hesap' : draft.parts.length === 0 ? 'Baz değer kaybı' : visibleResult.breakdown?.faultRateBasisPoints === null ? 'Brüt değer kaybı' : 'Tahmini değer kaybı'}</span>
+            <strong>{formatMoney(visibleResult.amountMinor)}</strong>
+          </> : canPreview && !currentPreview && <span>Hesaplanıyor…</span>}
+        </div>
+      </footer>
+      {validationMessage && <p className="value-loss-calculator__error" role="alert">{validationMessage}</p>}
       {result?.amountMinor != null && <p className="value-loss-calculator__saved" role="status">Tutar ve hesap bilgileri bu dosyaya kaydedildi.</p>}
       {result && <ValueLossCalculationDetails result={result} onDownload={downloadReport} />}
       {!canCalculate && <p role="status">Hesaplama yapmak için yetkiniz bulunmuyor.</p>}
-      {result?.issues.map((issue, index) => <p className="value-loss-calculator__error" role="alert" key={`${issue.field}-${index}`}>{issue.message}</p>)}
-      {message && <p className="value-loss-calculator__error" role="alert">{message}</p>}
+      {visibleResult?.issues.map((issue, index) => <p className="value-loss-calculator__error" role="alert" key={`${issue.field}-${index}`}>{issue.message}</p>)}
+      {(message || (!result && currentPreview?.error)) && <p className="value-loss-calculator__error" role="alert">{message || currentPreview?.error}</p>}
       {!storageAvailable && <p role="status">Bu pencere kapandığında girdiğiniz bilgiler hatırlanamayabilir.</p>}
     </form>
   </section>

@@ -37,6 +37,7 @@ import { WorkspaceProvisioningPanel } from './WorkspaceProvisioningPanel'
 import { WorkspaceMonthMovePanel } from './WorkspaceMonthMovePanel'
 import { EksistSources } from './EksistSources'
 import { CaseLifecycleModal } from './CaseLifecycleModal'
+import { CaseClosureChecks } from './CaseClosureChecks'
 import { CaseLegacyReferenceFields } from './CaseLegacyReferenceFields'
 import { useCaseReferences } from '../../data/useCaseReferences'
 import { resolveCaseReferenceNames } from '../../data/caseReferenceNames'
@@ -111,26 +112,24 @@ function caseDate(value: string | null | undefined) {
 }
 
 function CloseCaseModal({ onClose }: { onClose: () => void }) {
+  const [confirmation, setConfirmation] = useState({ checked: [] as readonly number[], complete: false })
   return (
     <ModalFrame className="modal--small" labelledBy="close-case-title" onClose={onClose}>
         <header className="modal__header">
-          <div><span className="eyebrow eyebrow--danger">Kritik işlem önizlemesi</span><h2 id="close-case-title">Dosya Kapatma Kontrolü</h2></div>
+          <h2 id="close-case-title">Dosyayı Kapat</h2>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Pencereyi kapat"><X size={18} /></button>
         </header>
         <div className="modal__body">
           <div className="alert-panel alert-panel--warning">
             <AlertTriangle size={18} />
-            <div><strong>Bu işlem prototipte uygulanmaz</strong><span>Gerçek kapatma, klasör taşıma veya veri yazma kodu eklenmemiştir.</span></div>
+            <div><strong>Demo ortamı</strong><span>Dosya kapatmak için sunucu oturumu gerekir.</span></div>
           </div>
-          <ul className="check-list">
-            <li><CheckCircle2 size={15} />Evrak kontrolü tamamlandı</li>
-            <li><CheckCircle2 size={15} />Rapor kontrolü tamamlandı</li>
-            <li className="check-list__warning"><AlertTriangle size={15} />Kapanma ücreti kullanıcı onayı bekliyor</li>
-          </ul>
+          <h3 className="case-closure-question">Dosyayı kapatmak istiyor musunuz?</h3>
+          <CaseClosureChecks value={confirmation} onChange={setConfirmation} />
         </div>
         <footer className="modal__footer">
           <button className="button button--secondary" type="button" onClick={onClose}>Vazgeç</button>
-          <button className="button button--danger" type="button" disabled>Onayla ve Kapat</button>
+          <button className="button button--danger" type="button" disabled>Evet, dosyayı kapat</button>
         </footer>
     </ModalFrame>
   )
@@ -453,7 +452,7 @@ function CaseDetail() {
             onUnauthorized={session.reportUnauthorized}
             onReload={(updated) => {
               setCaseOverride(updated)
-              setPrototypeNotice('Güncel dosya bilgileri yüklendi. Kapanış seçimi ve gerekçeniz korundu.')
+              setPrototypeNotice('Güncel dosya bilgileri yüklendi.')
             }}
             onUpdated={(updated) => {
               setCaseOverride(updated)
