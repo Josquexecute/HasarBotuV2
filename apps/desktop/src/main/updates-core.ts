@@ -13,7 +13,7 @@ export function isNewerVersion(candidate: string, current: string): boolean {
 }
 
 export async function downloadVerifiedInstaller(options: {
-  release: DesktopRelease; origin: string; directory: string; fetch: typeof fetch
+  release: DesktopRelease; url: string; directory: string; fetch: typeof fetch
   progress(bytes: number): void
   diagnostic?(status: { stage: string; bytes: number; httpStatus?: number }): void
   idleTimeoutMs?: number
@@ -37,8 +37,8 @@ export async function downloadVerifiedInstaller(options: {
   try {
     armIdleTimer()
     options.diagnostic?.({ stage: 'request', bytes })
-    const response = await options.fetch(`${options.origin}/api/v1/desktop-updates/artifacts/${release.sha256}`, {
-      redirect: 'error', credentials: 'include', signal: controller.signal, cache: 'no-store',
+    const response = await options.fetch(options.url, {
+      redirect: 'follow', credentials: 'omit', signal: controller.signal, cache: 'no-store',
     })
     options.diagnostic?.({ stage: 'response', bytes, httpStatus: response.status })
     reader = response.body?.getReader()
@@ -92,9 +92,11 @@ export async function downloadVerifiedInstaller(options: {
 
 function psLiteral(value: string): string { return "'" + value.replaceAll("'", "''") + "'" }
 
+const publisherCheck = "$sig = Get-AuthenticodeSignature -LiteralPath $installerPath; if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -cne '3A7E1AD05603F5870DB74ED835A05D38D3112B31') { throw 'Kurulum yayıncı imzası doğrulanamadı.' }"
+
 export async function verifyInstallerVersion(installer: string, expectedVersion: string): Promise<void> {
   const actual = await new Promise<string>((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-Item -LiteralPath $env:HB_UPDATE_INSTALLER_PATH).VersionInfo.ProductVersion'],
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $installerPath = $env:HB_UPDATE_INSTALLER_PATH; ${publisherCheck}; (Get-Item -LiteralPath $installerPath).VersionInfo.ProductVersion`],
       { windowsHide: true, timeout: 15_000, env: { ...process.env, HB_UPDATE_INSTALLER_PATH: installer } },
       (error, stdout) => error ? reject(new Error('Kurulum paketinin sürümü okunamadı.')) : resolve(stdout.trim()))
   })
@@ -102,7 +104,7 @@ export async function verifyInstallerVersion(installer: string, expectedVersion:
 }
 
 /** The helper outlives Electron, waits for its normal shutdown, then restarts only after successful installation. */
-export async function writeUpdateHelper(options: { directory: string; installer: string; executable: string; installDirectory: string; pid: number; taskName: string; apiOrigin: string; userDataPath: string }): Promise<string> {
+export async function writeUpdateHelper(options: { expectedHash?: string; directory: string; installer: string; executable: string; installDirectory: string; pid: number; taskName: string; apiOrigin: string; userDataPath: string }): Promise<string> {
   const path = join(options.directory, 'install-and-restart.ps1')
   const script = [
     '$ErrorActionPreference = \'Stop\'',
@@ -110,6 +112,7 @@ export async function writeUpdateHelper(options: { directory: string; installer:
     'try {',
     `try { Wait-Process -Id ${options.pid} -Timeout 60 -ErrorAction Stop } catch { if (Get-Process -Id ${options.pid} -ErrorAction SilentlyContinue) { throw 'Application did not close normally' } }`,
     `$installerPath = ${psLiteral(options.installer)}`,
+    ...(options.expectedHash ? [publisherCheck, `if ((Get-FileHash -LiteralPath $installerPath).Hash -ine ${psLiteral(options.expectedHash)}) { throw 'Kurulum paketi değişti.' }`] : []),
     `$installTarget = ${psLiteral(options.installDirectory)}`,
     `$installedExecutable = ${psLiteral(options.executable)}`,
     // Wait only for NSIS, not its descendant processes or a restarted application.

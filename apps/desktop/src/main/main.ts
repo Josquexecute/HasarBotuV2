@@ -7,7 +7,7 @@ import { runStartupGate, type GateChoice, type GateMessage } from './gate.js'
 import { probeApiReadiness } from './readiness.js'
 import { DesktopStartupAbortedError, guardWebContents, startDesktopShell } from './shell.js'
 import { startDesktopAssistant } from './assistant.js'
-import { startDesktopUpdates } from './updates.js'
+import { createUpdateController, startDesktopUpdates } from './updates.js'
 import { startOAuthReturn } from './oauth.js'
 import { hideToTrayOnClose } from './window-lifecycle.js'
 import { readOfficeConnection } from './office-connection.js'
@@ -61,7 +61,7 @@ let mainWindow: Electron.BrowserWindow | undefined
  * Kapının kullanıcıya sorusu. Modal pencere henüz YOKTUR (pencere kapıdan
  * sonra açılır), bu yüzden penceresiz `showMessageBox` kullanılır.
  */
-async function promptGate(message: GateMessage): Promise<GateChoice> {
+async function promptGate(message: GateMessage, apiOrigin: string): Promise<GateChoice> {
   const response = await dialog.showMessageBox({
     type: 'warning',
     // Ana pencere başlığından AYRI tutulur: kullanıcı (ve otomatik doğrulama)
@@ -69,11 +69,27 @@ async function promptGate(message: GateMessage): Promise<GateChoice> {
     title: 'HasarBotu V2 — Sunucu denetimi',
     message: message.title,
     detail: message.detail,
-    buttons: ['Yeniden dene', 'Kapat'],
+    buttons: ['Yeniden dene', 'Kapat', 'GitHub güncellemelerini kontrol et'],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
   })
+  if (response.response === 2) {
+    const controller = createUpdateController(apiOrigin, () => {})
+    const state = await controller.check()
+    if (state.phase === 'available' && state.release) {
+      const decision = await dialog.showMessageBox({ title: 'HasarBotu güncellemesi', message: state.release.version + ' sürümü hazır.',
+        detail: state.release.notes, buttons: ['Güncelle ve yeniden başlat', 'Vazgeç'], cancelId: 1 })
+      if (decision.response === 0) {
+        const result = await controller.install()
+        if (result.phase === 'installing') return 'close'
+        await dialog.showMessageBox({ message: result.message ?? 'Kurulum başlatılamadı.' })
+      }
+    } else {
+      await dialog.showMessageBox({ message: state.message ?? 'Yeni bir güncelleme bulunamadı.' })
+    }
+    return 'retry'
+  }
   return response.response === 0 ? 'retry' : 'close'
 }
 
@@ -120,7 +136,7 @@ async function bootstrap(): Promise<void> {
         },
         prompt: (message) => {
           progress?.hide()
-          return promptGate(message)
+          return promptGate(message, config.apiOrigin)
         },
       }),
       openExternal: (url) => electronShell.openExternal(url),

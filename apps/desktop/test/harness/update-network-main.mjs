@@ -34,7 +34,7 @@ app.whenReady().then(async () => {
     const origin = `http://127.0.0.1:${server.address().port}`
     // This case measures a stalled response body, after Chromium's network service is ready.
     await (await fetch(origin + '/ready')).text()
-    const options = { release, origin, directory, fetch, progress() {}, diagnostic: status => diagnostics.push(status), idleTimeoutMs: 150 }
+    const options = { release, url: origin, directory, fetch, progress() {}, diagnostic: status => diagnostics.push(status), idleTimeoutMs: 150 }
     const started = Date.now()
     await assert.rejects(downloadVerifiedInstaller(options), /veri gelmiyor/)
     assert.equal(requests, 1)

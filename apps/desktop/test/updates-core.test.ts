@@ -24,12 +24,12 @@ describe('verified desktop update', () => {
   })
   it('downloads actual streamed bytes and publishes only after hash verification', async () => {
     const path = await directory(), progress: number[] = [], requests: string[] = []
-    const result = await downloadVerifiedInstaller({ release, origin: 'http://127.0.0.1:1234', directory: path,
-      fetch: async (url, init) => { requests.push(String(url)); expect(init?.redirect).toBe('error'); expect(init?.credentials).toBe('include'); return fetchResponse(bytes)(url, init) }, progress: value => progress.push(value) })
+    const result = await downloadVerifiedInstaller({ release, url: 'http://127.0.0.1:1234', directory: path,
+      fetch: async (url, init) => { requests.push(String(url)); expect(init?.redirect).toBe('follow'); expect(init?.credentials).toBe('omit'); return fetchResponse(bytes)(url, init) }, progress: value => progress.push(value) })
     expect(await readFile(result)).toEqual(bytes)
     expect(await readdir(path)).toEqual([release.sha256 + '.exe'])
     expect(progress.at(-1)).toBe(bytes.length)
-    expect(requests).toEqual(['http://127.0.0.1:1234/api/v1/desktop-updates/artifacts/' + release.sha256])
+    expect(requests).toEqual(['http://127.0.0.1:1234'])
   })
   it.each(['hash', 'short', 'oversize', 'header', 'signature', 'auth'] as const)('rejects %s failures and leaves no executable or partial file', async kind => {
     const path = await directory()
@@ -37,7 +37,7 @@ describe('verified desktop update', () => {
     altered[2] = 0
     const body = kind === 'hash' ? altered : kind === 'short' ? bytes.subarray(0, 3) : kind === 'oversize' ? Buffer.concat([bytes, bytes]) : kind === 'signature' ? Buffer.from('XXsynthetic-installer-fixture') : bytes
     const metadata = kind === 'signature' ? { ...release, sha256: createHash('sha256').update(body).digest('hex') } : release
-    await expect(downloadVerifiedInstaller({ release: metadata, origin: 'http://127.0.0.1:1234', directory: path,
+    await expect(downloadVerifiedInstaller({ release: metadata, url: 'http://127.0.0.1:1234', directory: path,
       fetch: fetchResponse(body, kind === 'auth' ? 401 : 200, kind === 'header' ? '12345' : String(release.size)), progress: () => {} })).rejects.toThrow()
     expect(await readdir(path)).toEqual([])
   })
@@ -48,7 +48,7 @@ describe('verified desktop update', () => {
       start(controller) { controller.enqueue(bytes) },
       cancel() { cancelled = true },
     })
-    await expect(downloadVerifiedInstaller({ release, origin: 'http://127.0.0.1:1234', directory: path,
+    await expect(downloadVerifiedInstaller({ release, url: 'http://127.0.0.1:1234', directory: path,
       fetch: async () => new Response(body, { status: kind === 'auth' ? 401 : 200, headers: { 'content-length': '1' } }),
       progress: () => {},
     })).rejects.toThrow()

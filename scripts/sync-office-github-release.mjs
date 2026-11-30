@@ -29,7 +29,7 @@ function gh(args, binary = false) {
 const api = route => JSON.parse(gh(['api', `repos/${repository}${route ? '/' + route : ''}`]))
 try {
   const access = api('')
-  if (access.full_name !== repository || !access.private) throw new Error('PRIVATE_SOURCE_REPOSITORY_REQUIRED')
+  if (access.full_name !== repository) throw new Error('SOURCE_REPOSITORY_MISMATCH')
   let release
   try { release = api('releases/latest') }
   catch (error) {

@@ -15,20 +15,26 @@ vi.mock('electron', () => ({ app: mocks.app, ipcMain: { handle: (name: string, h
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile }))
 const bytes = Buffer.from('MZverified-installer-fixture')
 const release = { version: '0.1.8', platform: 'win32', arch: 'x64', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, publishedAt: '2026-10-14T00:00:00Z', notes: 'Synthetic' }
+function metadata(value = release) {
+  return Response.json({ tag_name: 'v' + value.version, draft: false, prerelease: false, published_at: value.publishedAt,
+    body: value.notes + '\n<!-- hasarbotu-channel:win32-x64-api-v1 -->', assets: [{ name: 'HasarBotu-Kurulum.exe', state: 'uploaded',
+      browser_download_url: 'https://github.com/Josquexecute/HasarBotuV2/releases/download/v' + value.version + '/HasarBotu-Kurulum.exe', digest: 'sha256:' + value.sha256, size: value.size }] })
+}
 let directory: string, dispose: () => void, shell: DesktopShell, event: unknown, fetchMock: ReturnType<typeof vi.fn>
 beforeEach(async () => {
   vi.clearAllMocks()
   directory = await mkdtemp(join(tmpdir(), 'hb-updater-controller-'))
   mocks.app.getPath.mockReturnValue(directory)
   mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(null, '0.1.8', ''))
-  fetchMock = vi.fn(async (url: string) => url.endsWith('/latest') ? Response.json({ release }) : new Response(bytes))
+  fetchMock = vi.fn(async (url: string) => url.endsWith('/latest') ? metadata() : new Response(bytes))
+  vi.stubGlobal('fetch', fetchMock)
   const mainFrame = { url: 'http://127.0.0.1:1234/ayarlar' }
   const contents = { mainFrame, session: { fetch: fetchMock }, send: vi.fn() }
   shell = { origin: 'http://127.0.0.1:1234', window: { webContents: contents, once: vi.fn(), isDestroyed: () => false } } as unknown as DesktopShell
   event = { sender: contents, senderFrame: mainFrame }
   dispose = startDesktopUpdates(shell, shell.origin)
 })
-afterEach(async () => { dispose?.(); await rm(directory, { recursive: true, force: true }) })
+afterEach(async () => { vi.unstubAllGlobals(); dispose?.(); await rm(directory, { recursive: true, force: true }) })
 function scheduledCommands() { return mocks.execFile.mock.calls.filter(call => String(call[1]).includes('Register-ScheduledTask')) }
 async function invoke(name: 'check' | 'install', sender = event) { return await mocks.handlers.get('hasarbotu:update-' + name)!(sender) as { phase: string; currentVersion: string } }
 it('checks a shared release, verifies the streamed installer and hands off normal restart', async () => {
@@ -48,7 +54,7 @@ it('immediately reports installation revalidation and rejects repeat clicks whil
   expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ phase: 'checking', release })
   expect((await invoke('install')).phase).toBe('checking')
   expect(fetchMock).toHaveBeenCalledTimes(2)
-  complete(Response.json({ release }))
+  complete(metadata())
   expect((await pending).phase).toBe('installing')
   expect(scheduledCommands()).toHaveLength(1)
 })
@@ -60,18 +66,18 @@ it('rejects untrusted senders and subframes before any network or installer acti
 })
 it('does not install a corrupt download or close the running application', async () => {
   await invoke('check')
-  fetchMock.mockImplementation(async (url: string) => url.endsWith('/latest') ? Response.json({ release }) : new Response(Buffer.from('MZcorrupt')))
+  fetchMock.mockImplementation(async (url: string) => url.endsWith('/latest') ? metadata() : new Response(Buffer.from('MZcorrupt')))
   expect((await invoke('install')).phase).toBe('error')
   expect(scheduledCommands()).toHaveLength(0)
   expect(mocks.app.quit).not.toHaveBeenCalled()
   expect(JSON.parse(await readFile(join(directory, 'update-status.json'), 'utf8'))).toMatchObject({ phase: 'error', failureStage: 'response', httpStatus: 200 })
-  fetchMock.mockImplementation(async (url: string) => url.endsWith('/latest') ? Response.json({ release }) : new Response(bytes))
+  fetchMock.mockImplementation(async (url: string) => url.endsWith('/latest') ? metadata() : new Response(bytes))
   expect((await invoke('check')).phase).toBe('available')
   expect((await invoke('install')).phase).toBe('installing')
 })
 it('rejects a release that changed after the user checked it', async () => {
   await invoke('check')
-  fetchMock.mockResolvedValue(Response.json({ release: { ...release, sha256: 'a'.repeat(64) } }))
+  fetchMock.mockResolvedValue(metadata({ ...release, sha256: 'a'.repeat(64) }))
   expect((await invoke('install')).phase).toBe('error')
   expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(scheduledCommands()).toHaveLength(0)
@@ -84,7 +90,7 @@ it('rejects an executable whose internal version differs from the published vers
   expect(mocks.app.quit).not.toHaveBeenCalled()
 })
 it('shows equal and older versions as current and refuses installation', async () => {
-  fetchMock.mockImplementation(async () => Response.json({ release: { ...release, version: '0.1.6' } }))
+  fetchMock.mockImplementation(async () => metadata({ ...release, version: '0.1.6' }))
   expect((await invoke('check')).phase).toBe('current')
   expect((await invoke('install')).phase).toBe('current')
   expect(scheduledCommands()).toHaveLength(0)
@@ -95,11 +101,25 @@ it('serializes checks instead of starting overlapping downloads', async () => {
   const pending = invoke('check')
   expect((await invoke('check')).phase).toBe('checking')
   expect(fetchMock).toHaveBeenCalledOnce()
-  resolve(Response.json({ release })); await pending
+  resolve(metadata()); await pending
 })
 it('keeps the application open if Windows refuses the per-user update task', async () => {
   await invoke('check')
   mocks.execFile.mockImplementation((_file, args, _options, callback) => String(args).includes('Register-ScheduledTask') ? callback(new Error('Task registration denied'), '', '') : callback(null, '0.1.8', ''))
+  expect((await invoke('install')).phase).toBe('error')
+  expect(mocks.app.quit).not.toHaveBeenCalled()
+})
+
+it.each([{ draft: true }, { prerelease: true }, { tag_name: 'v0.1.8-rc.1' }, { body: 'unknown channel' }, { assets: [] }])('rejects incompatible release metadata %j', async patch => {
+  const baseline = await metadata().json()
+  fetchMock.mockResolvedValueOnce(Response.json({ ...baseline, ...patch }))
+  expect((await invoke('check')).phase).toBe('error')
+  expect(scheduledCommands()).toHaveLength(0)
+})
+it('leaves the application running after a rejected publisher signature', async () => {
+  await invoke('check')
+  mocks.execFile.mockImplementation((_file, args, _opts, callback) =>
+    callback(String(args).includes('Get-AuthenticodeSignature') ? new Error('untrusted signer') : null, '0.1.8', ''))
   expect((await invoke('install')).phase).toBe('error')
   expect(mocks.app.quit).not.toHaveBeenCalled()
 })
