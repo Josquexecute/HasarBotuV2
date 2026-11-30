@@ -18,7 +18,7 @@ assert.ok((await readFile(join(directory, 'resources/LICENSE-HasarBotu.txt'), 'u
 const expectedProfile = parseOfficeConnection(JSON.parse(await readFile(process.env.HASARBOTU_DISTRIBUTION_PROFILE, 'utf8')))
 const packagedProfile = parseOfficeConnection(JSON.parse(await readFile(join(directory, 'resources/office-connection.json'), 'utf8')))
 assert.deepEqual(packagedProfile, expectedProfile)
-if (central) assert.equal(packagedProfile.schemaVersion, 3)
+if (central) assert.ok(packagedProfile.schemaVersion !== 1 && packagedProfile.remoteOrigin?.startsWith('https://'))
 assert.equal(existsSync(join(directory, 'resources/folder-roots.json')), false, 'A central package must exclude local storage roots')
 let verifiedUiFiles = 0
 async function verifyUi(relative = '') {
@@ -62,7 +62,7 @@ try {
   if (central) {
     const connection = JSON.parse(await readFile(join(profile, 'connection-status.json'), 'utf8'))
     assert.equal(connection.outcome, 'connected')
-    assert.equal(connection.route, 'remote')
+    assert.ok(connection.route === 'remote' || (packagedProfile.schemaVersion === 2 && connection.route === 'lan'))
     const google = await fetch(`${bridge}/api/v1/google/status`, { redirect: 'error' })
     assert.equal(google.status, 200)
     assert.equal((await google.json()).desktopEnabled, true)

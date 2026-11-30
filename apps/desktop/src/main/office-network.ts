@@ -157,7 +157,9 @@ export function createOfficeNetwork(profile: OfficeConnection, deps: OfficeNetwo
       if (now() < failedUntil) throw new OfficeNetworkError(lastFailure)
       pending = resolveFresh().then(endpoint => {
         if (networks().fingerprint !== current) throw new OfficeNetworkError('unavailable')
-        active = endpoint; expires = now() + 15_000; failedUntil = 0; return endpoint
+        // The public host follows DNS. Avoid repeating LAN discovery on the
+        // request path while a laptop remains on the same external network.
+        active = endpoint; expires = now() + (endpoint.httpHost ? 300_000 : 15_000); failedUntil = 0; return endpoint
       }).catch((error: unknown) => {
         lastFailure = classifyNetworkFailure(error); failedUntil = networks().fingerprint === current ? now() + 2000 : 0; deps.report?.({ outcome: lastFailure }); throw error
       }).finally(() => { pending = undefined })

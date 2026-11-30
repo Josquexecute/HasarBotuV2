@@ -7,6 +7,20 @@ const good = { service: 'hasarbotu-api', status: 'ok' }
 const base = { discover: async () => [], networks: () => ({ fingerprint: 'network-a', broadcasts: [] }), health: async () => good }
 
 describe('automatic office routing', () => {
+  it('reuses the verified public route between requests and checks LAN again after a network change', async () => {
+    let now = 0, fingerprint = 'remote'
+    const lookup = vi.fn(async () => fingerprint === 'office' ? ['192.168.1.10'] : [])
+    const connection = createOfficeNetwork({ ...profile, remoteOrigin: 'https://remote.example.test' }, {
+      ...base, lookup, now: () => now, networks: () => ({ fingerprint, broadcasts: [] }),
+    })
+    expect((await connection.resolve()).hostname).toBe('remote.example.test')
+    now = 30_000
+    expect((await connection.resolve()).hostname).toBe('remote.example.test')
+    expect(lookup).toHaveBeenCalledOnce()
+    fingerprint = 'office'
+    expect((await connection.resolve()).hostname).toBe('192.168.1.10')
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
   it('uses the central HTTPS host on any network without discovery, extra probes or fallback', async () => {
     const lookup = vi.fn(), discover = vi.fn(), health = vi.fn(), networks = vi.fn()
     const connection = createOfficeNetwork({ schemaVersion: 3, apiOrigin: profile.apiOrigin, remoteOrigin: 'https://api.example.test' },
