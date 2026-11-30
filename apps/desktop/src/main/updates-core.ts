@@ -98,7 +98,7 @@ export async function verifyInstallerVersion(installer: string, expectedVersion:
   const actual = await new Promise<string>((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $installerPath = $env:HB_UPDATE_INSTALLER_PATH; ${publisherCheck}; (Get-Item -LiteralPath $installerPath).VersionInfo.ProductVersion`],
       { windowsHide: true, timeout: 15_000, env: { ...process.env, HB_UPDATE_INSTALLER_PATH: installer } },
-      (error, stdout) => error ? reject(new Error('Kurulum paketinin sürümü okunamadı.')) : resolve(stdout.trim()))
+      (error, stdout) => error ? reject(new Error('Kurulum paketinin yayıncı imzası veya sürümü doğrulanamadı.')) : resolve(stdout.trim()))
   })
   if (actual !== expectedVersion && actual !== expectedVersion + '.0') throw new Error('Kurulum paketinin sürümü yayımlanan sürümle uyuşmuyor.')
 }

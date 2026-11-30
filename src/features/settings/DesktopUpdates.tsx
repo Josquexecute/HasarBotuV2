@@ -16,12 +16,12 @@ export function DesktopUpdates({ suppliedSurface }: { suppliedSurface?: DesktopU
   const busy = state && ['checking', 'downloading', 'verifying', 'preparing', 'installing'].includes(state.phase)
   const phase = state?.phase ?? 'idle'
   const messages = {
-    idle: 'Yeni sürüm olup olmadığını kontrol edin.',
+    idle: 'GitHub Releases üzerinden yeni sürüm olup olmadığını kontrol edin.',
     checking: 'Güncellemeler kontrol ediliyor…',
     current: 'Bu bilgisayarda güncel sürüm kurulu.',
     available: `${state?.release?.version ?? ''} sürümü hazır.`,
     downloading: 'Güncelleme indiriliyor ve doğrulanıyor…',
-    verifying: 'İndirme tamamlandı. Kurulum paketinin sürümü doğrulanıyor…',
+    verifying: 'İndirme tamamlandı. Kurulum paketinin sürümü ve yayıncı imzası doğrulanıyor…',
     preparing: 'Windows güncelleme görevi hazırlanıyor…',
     installing: 'Güncelleme kuruluyor. Uygulama yeniden açılacak.',
     disabled: state?.supported ? 'Henüz paylaşılan bir güncelleme yok.' : 'Güncelleme kurulu Windows uygulamasında kullanılabilir.',
@@ -31,7 +31,10 @@ export function DesktopUpdates({ suppliedSurface }: { suppliedSurface?: DesktopU
     <div className="desktop-updates-status">
     <p role="status">{messages[phase]}</p>
     {state?.release && phase === 'available' && <p style={{ whiteSpace: 'pre-line' }}>{state.release.notes}</p>}
-    {phase === 'downloading' && state?.release && <progress aria-label="Güncelleme indirme" value={state.downloadedBytes} max={state.release.size} />}
+    {phase === 'downloading' && state?.release && <div>
+      <progress aria-label="Güncelleme indirme" value={state.downloadedBytes} max={state.release.size} />
+      <span> %{Math.floor(100 * state.downloadedBytes / state.release.size)}</span>
+    </div>}
     {error && <p role="alert">{error}</p>}
     </div>
     <div className="tracking-actions"><button type="button" className="button button--secondary" disabled={!!busy} onClick={() => { void run('check') }}>{phase === 'error' ? 'Yeniden dene' : 'Güncellemeleri kontrol et'}</button>

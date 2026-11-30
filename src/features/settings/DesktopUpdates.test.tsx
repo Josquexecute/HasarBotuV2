@@ -21,7 +21,7 @@ describe('desktop update controls', () => {
     expect(screen.getByRole('progressbar')).toHaveAttribute('value', '50')
     expect(screen.getByText('Güncellemeleri kontrol et')).toBeDisabled()
     act(() => listener?.({ ...available, phase: 'verifying' }))
-    expect(screen.getByRole('status')).toHaveTextContent('Kurulum paketinin sürümü doğrulanıyor')
+    expect(screen.getByRole('status')).toHaveTextContent('yayıncı imzası doğrulanıyor')
     expect(screen.getByText('Güncellemeleri kontrol et')).toBeDisabled()
     act(() => listener?.({ ...available, phase: 'preparing' }))
     expect(screen.getByRole('status')).toHaveTextContent('Windows güncelleme görevi hazırlanıyor')

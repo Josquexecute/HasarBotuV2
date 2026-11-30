@@ -45,7 +45,7 @@ if (notes.length > 4000) throw new Error('Release notes must fit the desktop upd
 // A fixed tested commit prevents publishing a package against a later, untested main.
 const pending = mergeReleaseNotes(existing?.body ?? '', 'Paket yükleniyor; bu taslağı henüz yayınlamayın.')
 existing = existing
-  ? await request(`repos/${repository}/releases/${existing.id}`, { body: pending, target_commitish: sha }, 'PATCH')
+  ? await request(`repos/${repository}/releases/${existing.id}`, { tag_name: tag, body: pending, target_commitish: sha }, 'PATCH')
   : await request(`repos/${repository}/releases`, { tag_name: tag, target_commitish: sha, name: `HasarBotu ${version}`, body: pending, draft: true, prerelease: false })
 if (!existing.draft) throw new Error('Release was published before artifact verification.')
 for (const asset of existing.assets ?? []) {
@@ -56,6 +56,6 @@ const verified = api(`repos/${repository}/releases/${existing.id}`)
 const exe = verified.assets.find(a => a.name === 'HasarBotu-Kurulum.exe'), sums = verified.assets.find(a => a.name === 'SHA256SUMS.txt')
 if (!verified.draft || exe?.digest !== 'sha256:' + artifact.sha256 || exe?.size !== artifact.size
   || sums?.digest !== 'sha256:' + createHash('sha256').update(artifact.sha256 + '  HasarBotu-Kurulum.exe\n').digest('hex')) throw new Error('Uploaded draft assets were not verified.')
-await request(`repos/${repository}/releases/${existing.id}`, { body: notes, target_commitish: sha }, 'PATCH')
+await request(`repos/${repository}/releases/${existing.id}`, { tag_name: tag, body: notes, target_commitish: sha }, 'PATCH')
 if (process.env.GITHUB_STEP_SUMMARY) await writeFile(process.env.GITHUB_STEP_SUMMARY, `Sürüm taslağı hazır: [${tag}](${verified.html_url}).\n\nPaket ve açıklama doğrulandı. Son yayın düğmesi kullanıcıya aittir.\n`, { flag: 'a' })
 console.log(JSON.stringify({ status: 'PASS', draft: true, tag, sha256: artifact.sha256, size: artifact.size, url: verified.html_url }))

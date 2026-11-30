@@ -19,6 +19,7 @@ if (!draft?.draft || draft.prerelease || draft.target_commitish !== sha) throw n
 const runId = /https:\/\/github\.com\/Josquexecute\/HasarBotuV2\/actions\/runs\/(\d+)/.exec(draft.body)?.[1]
 if (!runId) throw new Error('CI run reference missing.')
 const workflow = api('actions/runs/' + runId)
+if (!draft.body.includes('<!-- hasarbotu-source:' + sha + ' -->')) throw new Error('Draft source mismatch.')
 if (workflow.conclusion !== 'success' || workflow.head_sha !== sha || workflow.head_branch !== 'main'
   || workflow.path !== '.github/workflows/desktop-release.yml') throw new Error('Successful main release checks required.')
 
@@ -44,10 +45,10 @@ const body = [notes, workflow.html_url, '<!-- hasarbotu-channel:win32-x64-api-v1
   '<!-- hasarbotu-source:' + sha + ' -->', '<!-- hasarbotu-artifact:' + asset.sha256 + ':' + asset.size + ' -->'].join('\n')
 run('gh', ['release', 'upload', tag, asset.artifact, asset.checksum, '--repo', repository, '--clobber'])
 const candidate = api('releases/' + draft.id)
-if (!candidate.draft || candidate.target_commitish !== sha || api('commits/main').sha !== sha) throw new Error('Draft changed.')
+if (run('git', ['status', '--porcelain']) || run('git', ['rev-parse', 'HEAD']) !== sha || !candidate.draft || candidate.target_commitish !== sha || api('commits/main').sha !== sha) throw new Error('Draft changed.')
 validatePublishedRelease({ ...candidate, draft: false, body }, sha)
 const request = join(stage, 'publication.json')
-await writeFile(request, JSON.stringify({ draft: false, prerelease: false, body, target_commitish: sha }))
+await writeFile(request, JSON.stringify({ tag_name: tag, draft: false, prerelease: false, body, target_commitish: sha }))
 run('gh', ['api', '--method', 'PATCH', 'repos/' + repository + '/releases/' + draft.id, '--input', request])
 const published = api('releases/latest')
 if (published.tag_name !== tag) throw new Error('Published release is not latest.')
