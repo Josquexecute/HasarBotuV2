@@ -70,11 +70,11 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       if (row.management_disposition === 'removed'
         || row.is_archived && !row.previous_inventory?.managedArchive && row.management_disposition !== 'recovery_requested') continue
       const observed = row.relative_path ? byPath.get(key(row.relative_path)) : undefined
-      if ((!observed && row.ready_workspace && !row.source_folder_id) || (observed && (!row.source_folder_id
-        || row.source_folder_id !== observed.sourceFolderId || registeredOwners.get(observed.sourceFolderId) !== row.id))) {
+      if (observed && (!row.source_folder_id || row.source_folder_id !== observed.sourceFolderId
+        || registeredOwners.get(observed.sourceFolderId) !== row.id)) {
         result.inventoryDeferred++
         const reason = row.source_folder_id ? 'folder_identity_mismatch' : 'folder_identity_unproven'
-        const evidenceDigest = createHash('sha256').update(JSON.stringify([reason, row.source_folder_id, observed?.sourceFolderId])).digest('hex')
+        const evidenceDigest = createHash('sha256').update(JSON.stringify([reason, row.source_folder_id, observed.sourceFolderId])).digest('hex')
         if (row.previous_deferred?.evidenceDigest !== evidenceDigest || row.previous_deferred?.caseVersion !== row.version) {
           await audit.record(client, { organizationId: policy.organizationId, actorUserId: policy.actorUserId,
             requestId: 'office-inventory-' + scanStartedAt, action: 'case.office_inventory_deferred', entityType: 'case', entityId: row.id,
@@ -100,6 +100,12 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
             details: { reason: 'relocation_identity_unresolved', candidateCount: relocationCandidates.length,
               evidenceDigest, caseVersion: row.version, previousArchived: row.is_archived, visibilityPreserved: true } })
         }
+        continue
+      }
+      // An unregistered active workspace may be absent from a partial pCloud inventory.
+      // An already archived workspace with no replacement observed requires no transition.
+      if (!present && !row.is_archived && row.ready_workspace && !row.source_folder_id) {
+        result.inventoryDeferred++
         continue
       }
       const archived = !present

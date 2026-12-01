@@ -8,6 +8,8 @@ const output = join(process.env.RUNNER_TEMP ?? '.local', powerShellOnly ? 'hasar
 await mkdir(output, { recursive: true })
 await rm(join(output, 'summary.json'), { force: true })
 const commands = [
+  // Run discovery before the long workspace suite; both share an isolated database and run serially.
+  ['folder-discovery-tests', process.execPath, ['--test', '--test-concurrency=1', 'deploy/windows-service/automatic-folder-discovery.test.mjs', 'deploy/windows-service/automatic-folder-outage.test.mjs']],
   ['workspace-tests', process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'npm test']],
   ['live-api-tests', process.execPath, ['scripts/run-live-api-tests.mjs']],
   ['public-https-tests', process.execPath, ['--test', 'deploy/cloudflare/desktop-api-worker.test.mjs', 'deploy/cloudflare/field-portal-worker.test.mjs', 'scripts/field-portal-server.test.mjs']],
@@ -16,8 +18,7 @@ const commands = [
   ['office-startup-tests', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows-service/start-office-server.tests.ps1']],
   ['office-certificate-tests', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows-service/renew-office-network.tests.ps1']],
   ['office-rollback-tests', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'deploy/windows-service/office-network-state.tests.ps1']],
-  // Discovery files reset the same disposable database schema and must not run concurrently.
-  ['release-and-discovery-tests', process.execPath, ['--test', '--test-concurrency=1', 'scripts/text-encoding.test.mjs', 'scripts/release-notes.test.mjs', 'scripts/release-artifacts.test.mjs', 'scripts/published-release.test.mjs', 'scripts/office-release-sync.test.mjs', 'scripts/electron-download-proxy.test.mjs', 'scripts/frontend-license-notices.test.mjs', 'scripts/file-agent-codec-notices.test.mjs', 'scripts/plan-folder-identity-repair.test.mjs', 'scripts/soak-metrics.test.mjs', 'scripts/soak-memory-budget.test.mjs', 'scripts/worker-memory-preload.test.mjs', 'scripts/ocr-pdf-soak.test.mjs', 'scripts/desktop-signing.test.mjs', 'scripts/review-codec-evidence.test.mjs', 'scripts/complete-native-license-evidence.test.mjs', 'deploy/windows-service/automatic-folder-discovery.test.mjs', 'deploy/windows-service/automatic-folder-outage.test.mjs']],
+  ['release-tests', process.execPath, ['--test', '--test-concurrency=1', 'scripts/text-encoding.test.mjs', 'scripts/release-notes.test.mjs', 'scripts/release-artifacts.test.mjs', 'scripts/published-release.test.mjs', 'scripts/office-release-sync.test.mjs', 'scripts/electron-download-proxy.test.mjs', 'scripts/frontend-license-notices.test.mjs', 'scripts/file-agent-codec-notices.test.mjs', 'scripts/plan-folder-identity-repair.test.mjs', 'scripts/soak-metrics.test.mjs', 'scripts/soak-memory-budget.test.mjs', 'scripts/worker-memory-preload.test.mjs', 'scripts/ocr-pdf-soak.test.mjs', 'scripts/desktop-signing.test.mjs', 'scripts/review-codec-evidence.test.mjs', 'scripts/complete-native-license-evidence.test.mjs']],
 ]
 let passed = 0, skipped = 0, resolvedSkips = 0
 for (const [name, executable, args] of commands.filter(([, executable]) => !powerShellOnly || executable === 'powershell.exe')) {
