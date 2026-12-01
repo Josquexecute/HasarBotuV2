@@ -27,7 +27,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   const reconcileOfficeFolderInventory = config.officeInventoryOnly
     ? (await load('services/api/dist/cases/office-folder-inventory.js')).reconcileOfficeFolderInventory : undefined
   const { planSourceFolderRelocation, applySourceFolderRelocation, readTrackedFolderIdentity, readWorkspaceFolderIdentity } = await load('services/api/dist/cases/source-folder-relocation.js')
-  const { completeFolderChecks } = await load('services/api/dist/cases/folder-recovery-store.js')
+  const { completeFolderChecks, hasFolderCheckRequestedDuringScan } = await load('services/api/dist/cases/folder-recovery-store.js')
   const { readV1Sidecar } = await load('services/api/dist/v1-import/store.js')
   const { buildV1SourceIdentityMaterial, parseSourcePlateFolderName, plateSearchKey } = await load('services/api/node_modules/@hasarbotu/domain/dist/index.js')
   const { withConsistentPcloudDatabase } = await load('tools/pcloud-maintenance-window-gate.mjs')
@@ -43,6 +43,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   let previousInventoryHash
   let lastIntegrityCheck = 0, visibilityIntegrity
   const SETTLE_MS = 1000
+  const OPERATOR_CHECK_POLL_MS = 3000
   const pathKey = path => path.normalize('NFC').toUpperCase().normalize('NFC')
   let watcher, watchErrorCode, changed = false, confirming = false, wake
   const discoveryOptions = { ...(config.officeInventoryOnly ? { officeOnly: true } : {}), yearFolder: config.yearFolder }
@@ -289,8 +290,8 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       if (signal?.aborted) break
       changed = false
       let settlingPending = false
+      const scanStartedAt = new Date().toISOString()
       try {
-        const scanStartedAt = new Date().toISOString()
         await safeDirectory('')
         // The scope limits new cases; a registered folder can move into another year/work group.
         if (config.trackRegisteredMoves && config.yearFolder !== undefined) await safeDirectory(config.yearFolder)
@@ -391,13 +392,27 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       }
       if (once || signal?.aborted) break
       await new Promise(resolveWait => {
-        let eventTimer
-        const finish = () => { clearTimeout(timer); clearTimeout(eventTimer); wake = undefined; signal?.removeEventListener('abort', finish); resolveWait() }
+        let eventTimer, requestTimer, finished = false
+        const finish = () => {
+          if (finished) return
+          finished = true
+          clearTimeout(timer); clearTimeout(eventTimer); clearTimeout(requestTimer)
+          wake = undefined; signal?.removeEventListener('abort', finish); resolveWait()
+        }
+        const checkForRequest = async () => {
+          try {
+            if (await hasFolderCheckRequestedDuringScan(pool, policy.organizationId, scanStartedAt)) finish()
+          } catch {
+            // The regular scan still runs and reports the database error if it persists.
+          }
+          if (!finished) requestTimer = setTimeout(checkForRequest, OPERATOR_CHECK_POLL_MS)
+        }
         // One prompt confirmation per observation; a persistently incomplete cloud
         // inventory returns to the normal cadence instead of rescanning every second.
         const prompt = changed || (settlingPending && !confirming)
         confirming = prompt
         const timer = setTimeout(finish, prompt ? Math.min(SETTLE_MS, config.intervalMs) : config.intervalMs)
+        if (!prompt) requestTimer = setTimeout(checkForRequest, OPERATOR_CHECK_POLL_MS)
         wake = () => { if (!eventTimer) eventTimer = setTimeout(finish, SETTLE_MS) }
         signal?.addEventListener('abort', finish, { once: true })
         if (signal?.aborted) finish()

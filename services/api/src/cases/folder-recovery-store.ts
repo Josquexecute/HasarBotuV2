@@ -53,6 +53,15 @@ export async function requestFolderCheck(pool: pg.Pool, actor: { organizationId:
   })
 }
 
+export async function hasFolderCheckRequestedDuringScan(pool: pg.Pool, organizationId: string, scanStartedAt: string) {
+  const { rows } = await pool.query<{ pending: boolean }>(`SELECT EXISTS(
+    SELECT 1 FROM audit_events r WHERE organization_id=$1 AND action=$2 AND occurred_at>$4::timestamptz
+      AND NOT EXISTS(SELECT 1 FROM audit_events c WHERE c.organization_id=r.organization_id AND c.action=$3
+        AND c.details->>'checkId'=r.details->>'checkId')) AS pending`,
+  [organizationId, requestedAction, completedAction, scanStartedAt])
+  return rows[0]?.pending === true
+}
+
 /** A request completes only after a later, successful scan; a stopped worker never reports success. */
 export async function completeFolderChecks(pool: pg.Pool, actor: { organizationId: string; actorUserId: string }, scanStartedAt: string,
   result: { repaired: number; remaining: number }) {

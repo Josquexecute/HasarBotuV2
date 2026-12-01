@@ -2,17 +2,34 @@
 import { expect, it, vi } from 'vitest'
 import { OpenCaseFolderButton } from './OpenCaseFolderButton'
 
+const caseId = '01900000-0000-7000-8000-000000000001'
+const date = '2026-10-01T00:00:00Z'
+const location = { caseId, storageRootKey: 'office', relativePath: '2026/34ABC123', version: 1, verificationStatus: 'verified', source: 'system', createdAt: date, updatedAt: date }
+
 it('opens the registered folder without triggering the containing row', async () => {
-  const caseId = '01900000-0000-7000-8000-000000000001'
   const openRow = vi.fn()
   window.hasarbotuFolders = { open: vi.fn() }
-  const date = '2026-10-01T00:00:00Z'
-  const location = { caseId, storageRootKey: 'office', relativePath: '2026/34ABC123', version: 1, verificationStatus: 'verified', source: 'system', createdAt: date, updatedAt: date }
   const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ location }))
   try {
     render(<div onClick={openRow}><OpenCaseFolderButton caseId={caseId} /></div>)
     fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
     await waitFor(() => expect(window.hasarbotuFolders?.open).toHaveBeenCalledWith('office', '2026/34ABC123'))
     expect(openRow).not.toHaveBeenCalled()
+  } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
+})
+
+it('opens the updated registered path when the folder moved during the first open', async () => {
+  const movedPath = '2026 OFİS/Ekim 2026/34ABC123'
+  const open = vi.fn<NonNullable<Window['hasarbotuFolders']>['open']>()
+    .mockResolvedValueOnce('folder_unavailable').mockResolvedValueOnce('opened')
+  window.hasarbotuFolders = { open }
+  const fetchLocation = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ location }))
+    .mockResolvedValueOnce(Response.json({ location: { ...location, relativePath: movedPath, version: 2 } }))
+  try {
+    render(<OpenCaseFolderButton caseId={caseId} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
+    await waitFor(() => expect(open).toHaveBeenNthCalledWith(2, 'office', movedPath))
+    expect(screen.queryByRole('alert')).toBeNull()
   } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })

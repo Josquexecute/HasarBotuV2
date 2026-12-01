@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import pg from 'pg'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
 import { startAutomaticFolderDiscovery } from './automatic-folder-discovery.mjs'
+import { latestCheck, requestFolderCheck } from '../../services/api/dist/cases/folder-recovery-store.js'
 import { attestationFileNameFor, writeAttestationRecord } from './pcloud-source-attestation.mjs'
 import { writeFile } from 'node:fs/promises'
 
@@ -90,6 +91,22 @@ test('real background scans discover folders, follow stable identity moves and r
     const preserved = (await pool.query('SELECT to_jsonb(c) snapshot FROM cases c')).rows
     await startAutomaticFolderDiscovery(configFile, { once: true })
     assert.deepEqual((await pool.query('SELECT to_jsonb(c) snapshot FROM cases c')).rows, preserved)
+    const manualScan = new AbortController()
+    const manualTimeout = setTimeout(() => manualScan.abort(), 10_000)
+    let manualObservation
+    try {
+      await startAutomaticFolderDiscovery(configFile, { signal: manualScan.signal, onStatus: () => {
+        manualObservation ??= (async () => {
+          await requestFolderCheck(pool, { organizationId: org, actorUserId: admin, requestId: 'manual-check' })
+          while (!manualScan.signal.aborted) {
+            if ((await latestCheck(pool, org))?.completedAt) { manualScan.abort(); return true }
+            await new Promise(done => setTimeout(done, 250))
+          }
+          return false
+        })().catch(() => { manualScan.abort(); return false })
+      } })
+      assert.equal(await manualObservation, true, 'A manual request must finish before the regular 15-second interval without a filesystem event')
+    } finally { clearTimeout(manualTimeout) }
     assert.equal(sqlite.prepare('SELECT count(*) n FROM folder').get().n, 4)
     const enabled = JSON.parse(await readFile(configFile, 'utf8'))
     enabled.trackRegisteredMoves = true
@@ -300,7 +317,6 @@ test('real background scans discover folders, follow stable identity moves and r
     await pool.query(`INSERT INTO case_folder_registrations(id,organization_id,case_id,storage_root_key,source_folder_id,source_relative_path,evidence,plan_hash,created_by_user_id)
       VALUES($1,$2,$3,'test-root','999210',$4,'{}',$5,$6)`, [uuidv7(), org, marked.caseId, marked.previousPath, 'a'.repeat(64), admin])
     await writeFile(join(source, marked.currentPath, '.hasarbotu-workspace.json'), JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId: markedWorkspaceId }))
-    const { requestFolderCheck } = await import('../../services/api/dist/cases/folder-recovery-store.js')
     const requestedCheck = await requestFolderCheck(pool, { organizationId: org, actorUserId: admin, requestId: 'operator-check-regression' })
     const markedStatus = await officeCycle()
     assert.equal(markedStatus.relocated, 1)

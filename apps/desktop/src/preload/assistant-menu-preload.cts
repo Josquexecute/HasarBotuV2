@@ -25,5 +25,5 @@ contextBridge.exposeInMainWorld('hasarbotuAssistantFeedback', Object.freeze({
 }))
 
 contextBridge.exposeInMainWorld('hasarbotuFolders', Object.freeze({
-  open: (key: string, path: string) => ipcRenderer.invoke('hasarbotu:open-case-folder', key, path),
+  open: (key: string, path: string, chooseRoot?: boolean) => ipcRenderer.invoke('hasarbotu:open-case-folder', key, path, chooseRoot),
 }))

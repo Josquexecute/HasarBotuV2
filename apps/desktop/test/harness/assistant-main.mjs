@@ -1,6 +1,6 @@
 import { getTestDisplay, seedTestAssistantPosition } from './test-display.mjs'
-import { app, dialog, ipcMain, nativeTheme, screen } from 'electron'
-import { writeFile, readFile } from 'node:fs/promises'
+import { app, dialog, ipcMain, nativeTheme, screen, shell as systemShell } from 'electron'
+import { mkdir, realpath, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDesktopShell } from '../../dist/main/shell.js'
 import { startDesktopAssistant } from '../../dist/main/assistant.js'
@@ -145,6 +145,37 @@ void app.whenReady().then(async () => {
     const options = { shell, assetRoot: process.env.HB_ASSISTANT_ASSETS, userDataPath: app.getPath('userData'), quit: () => {} }
     seedTestAssistantPosition()
     assistant = await startDesktopAssistant(options)
+    const rootKey = 'test-office'
+    const relativePath = '2026 OFİS/_EKSİK DOSYALAR/34TST501'
+    const root = join(options.userDataPath, 'synced-drive')
+    const settings = join(options.userDataPath, 'folder-root-' + Buffer.from(rootKey).toString('hex') + '.txt')
+    const openFolder = (chooseRoot = false) => shell.window.webContents.executeJavaScript(
+      `window.hasarbotuFolders.open(${JSON.stringify(rootKey)}, ${JSON.stringify(relativePath)}, ${chooseRoot})`)
+    const originalPicker = dialog.showOpenDialog
+    const originalOpen = systemShell.openPath
+    let prompts = 0
+    const opened = []
+    let pickedRoot = root
+    dialog.showOpenDialog = async () => { prompts++; return { canceled: false, filePaths: [pickedRoot] } }
+    systemShell.openPath = async path => { opened.push(path); return '' }
+    try {
+      await mkdir(root)
+      await writeFile(settings, root)
+      check('an unsynced case folder does not prompt for the saved root', await openFolder() === 'folder_unavailable' && prompts === 0 && opened.length === 0)
+      check('the saved root survives an unsynced case folder', await readFile(settings, 'utf8') === root)
+      await mkdir(join(root, relativePath), { recursive: true })
+      check('the same case opens once the folder arrives on disk', await openFolder() === 'opened' && opened[0] === await realpath(join(root, relativePath)) && prompts === 0)
+      pickedRoot = join(options.userDataPath, 'other-drive')
+      await mkdir(pickedRoot)
+      check('an explicitly picked root without the case preserves the saved mapping',
+        await openFolder(true) === 'folder_unavailable' && prompts === 1 && opened.length === 1 && await readFile(settings, 'utf8') === root)
+      await mkdir(join(pickedRoot, relativePath), { recursive: true })
+      check('an explicitly picked root with the case opens and replaces the saved mapping',
+        await openFolder(true) === 'opened' && prompts === 2 && opened[1] === await realpath(join(pickedRoot, relativePath)) && await readFile(settings, 'utf8') === pickedRoot)
+    } finally {
+      dialog.showOpenDialog = originalPicker
+      systemShell.openPath = originalOpen
+    }
     check('shortcut React workspace is not loaded before the first menu request', assistant.menuWindow.webContents.getURL() === '')
     const win = assistant.window
     if (app.commandLine.hasSwitch('force-prefers-reduced-motion')) check('system reduced-motion fixture reaches the real renderer', await win.webContents.executeJavaScript('matchMedia("(prefers-reduced-motion: reduce)").matches'))

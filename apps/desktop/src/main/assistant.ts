@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
 import { assistantAppearanceSchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, relativePathSchema, storageRootKeySchema } from '@hasarbotu/contracts'
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ASSISTANT_SIZE, assistantEdge, assistantMenuBounds, clampAssistantPosition, isAssistantCommand, isAssistantMenuAction, parseAssistantPosition, type Point } from './assistant-policy.js'
@@ -376,13 +377,11 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   ipcMain.on('hasarbotu:assistant-feedback', handleFeedback)
   ipcMain.handle('hasarbotu:assistant-appearance', handleAppearance)
   ipcMain.handle('hasarbotu:touch-control', handlePlayControl)
-  ipcMain.handle('hasarbotu:open-case-folder', async (event, key: unknown, value: unknown) => {
+  ipcMain.handle('hasarbotu:open-case-folder', async (event, key: unknown, value: unknown, chooseRoot: unknown) => {
     if (!trustedPlayUi(event)) throw new Error('Untrusted caller')
     const rootKey = storageRootKeySchema.parse(key)
     const folder = relativePathSchema.parse(value)
     const settings = join(app.getPath('userData'), 'folder-root-' + Buffer.from(rootKey).toString('hex') + '.txt')
-    const roots = JSON.parse(process.env.HASARBOTU_AGENT_ROOTS || '{}')
-    const root = await readFile(settings, 'utf8').catch(() => Object.hasOwn(roots, rootKey) ? roots[rootKey] as string : undefined)
     async function directory(base: string) {
       if (!isAbsolute(base)) throw new Error('Invalid root')
       const canonical = await realpath(base)
@@ -391,14 +390,38 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       if (!child || child.split(/[\\/]/)[0] === '..' || isAbsolute(child) || !(await stat(target)).isDirectory()) throw new Error('Invalid directory')
       return target
     }
-    let target = root && await directory(root).catch(() => undefined)
-    if (!target) {
-      const selected = await dialog.showOpenDialog({ title: rootKey + ' için ana klasörü seçin', message: 'Bu ana klasör içinde aranacak konum: ' + folder, properties: ['openDirectory'] })
-      if (selected.canceled || !selected.filePaths[0]) return
-      target = await directory(selected.filePaths[0])
-      await writeFile(settings, selected.filePaths[0])
+    if (chooseRoot !== true) {
+      const saved = await readFile(settings, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return undefined
+      })
+      const roots = JSON.parse(process.env.HASARBOTU_AGENT_ROOTS || '{}')
+      const configured = roots && Object.hasOwn(roots, rootKey) ? roots[rootKey] : undefined
+      const candidates = new Set([saved, typeof configured === 'string' ? configured : undefined])
+      for (const root of candidates) {
+        if (!root) continue
+        const target = await directory(root).catch(() => undefined)
+        if (!target) continue
+        if (await systemShell.openPath(target)) throw new Error('Folder could not be opened')
+        return 'opened'
+      }
+      if (saved !== undefined || typeof configured === 'string') return 'folder_unavailable'
     }
+
+    const selected = await dialog.showOpenDialog({ title: rootKey + ' için ana klasörü seçin', message: 'Bu ana klasör içinde aranacak konum: ' + folder, properties: ['openDirectory'] })
+    const root = selected.filePaths[0]
+    if (selected.canceled || !root) return 'cancelled'
+    const target = await directory(root).catch(() => undefined)
+    if (!target) return 'folder_unavailable'
     if (await systemShell.openPath(target)) throw new Error('Folder could not be opened')
+    const temporary = settings + '.' + randomUUID() + '.tmp'
+    try {
+      await writeFile(temporary, root, { flag: 'wx' })
+      await rename(temporary, settings)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+    return 'opened'
   })
   ipcMain.handle('hasarbotu:touch-state', event => trustedPlayUi(event) ? playState : null)
   ipcMain.on('hasarbotu:touch-state', handlePlayState)

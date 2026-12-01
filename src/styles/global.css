@@ -2002,6 +2002,28 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; b
 .workspace-tabs button.is-active::after { position: absolute; right: 8px; bottom: 0; left: 8px; height: 2px; content: ''; background: var(--accent); }
 .management-content { padding: 10px 12px; }
 .management-content > .office-table-panel { height: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.management-content > .folder-recovery { height: auto; min-height: 100%; }
+.folder-recovery__filters, .folder-recovery__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.folder-recovery__filters { align-items: end; padding: 12px; }
+.folder-recovery__filters label { display: flex; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.folder-recovery__filters label:first-child { flex-direction: column; }
+.folder-recovery__filters label:last-child { align-self: center; margin-top: 14px; }
+.folder-recovery__filters input:not([type='checkbox']) { width: min(220px, 100%); padding: 6px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-primary); background: var(--surface); }
+.folder-recovery__scan { padding: 10px 12px; border-block: 1px solid var(--border); background: var(--surface-hover); }
+.folder-recovery__scan p, .folder-recovery__message { margin: 7px 0 0; color: var(--text-secondary); font-size: 12px; }
+.folder-recovery__scan [role='status'] { color: var(--text-primary); font-weight: 600; }
+.folder-recovery__scan [role='alert'] { color: var(--danger); }
+.folder-recovery__message { padding: 0 12px 12px; }
+.folder-recovery > .table-scroll { flex: 0 1 auto; }
+.folder-recovery .data-table { min-width: 0; }
+.folder-recovery td { vertical-align: top; }
+.folder-recovery td:first-child, .folder-recovery td:nth-child(2) { white-space: nowrap; }
+.folder-recovery__path { min-width: 110px; overflow-wrap: anywhere; }
+.folder-recovery__status { display: inline-block; padding: 3px 6px; border-radius: var(--radius-sm); color: var(--text-secondary); background: var(--surface-hover); }
+.folder-recovery__status[data-status='verified'] { color: var(--accent); background: var(--accent-soft); }
+.folder-recovery__status[data-status='needs_check'] { color: var(--danger); }
+.folder-recovery details { margin-top: 6px; }
+.folder-recovery summary { width: fit-content; cursor: pointer; color: var(--accent); }
 .management-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .management-grid__wide { grid-column: 1 / -1; }
 .rule-list { display: grid; gap: 7px; margin: 10px 0 0; padding-left: 17px; color: var(--text-secondary); font-size: 11px; line-height: 16px; }

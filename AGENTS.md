@@ -18,7 +18,9 @@ Deliver the requested outcome with the least total work and context consistent w
 
 ## Desktop releases
 - For each HasarBotu desktop update intended for release, bump the desktop version before pushing to `main`. Use `npm version patch --workspace @hasarbotu/desktop --no-git-tag-version` for routine updates and include both the desktop package manifest and root lockfile in the same commit. Use the next unused version above the latest published or reserved version.
-- Push the versioned change to `main` when authorized and use the existing GitHub Actions and signed publishing workflow to build, verify, and publish it.
+- Push the versioned change to `main` when authorized. Wait for `.github/workflows/desktop-release.yml` to pass for that exact commit. It stores verified release notes as an Actions artifact.
+- For an authorized stable release, open the same clean `main` commit on the Windows signing machine and run `node scripts/finalize-signed-release.mjs` from the repository root with Node.js 24, the existing signing configuration, and the verified office distribution profile. Use this command for publication. The GitHub **Publish release** button bypasses the signing step and can block in-app updates. See [Ofis güncellemesi yayınlama](apps/desktop/README.md#ofis-güncellemesi-yayınlama) for setup.
+- After publication, wait for `.github/workflows/verify-release.yml` to pass. Check that the unauthenticated GitHub `releases/latest` endpoint serves the new stable tag with the `hasarbotu-channel:win32-x64-api-v1` marker. Verify the public installer download against its SHA-256 digest, expected Windows publisher signature, and timestamp before reporting the update as available.
 
 ## Validation and stopping
 - Validate proportionally to risk: run targeted checks first, then broaden for shared contracts, migrations, security, integration, releases or required project gates. Add meaningful regression tests where behavior changes. Test actual UI/runtime flows when needed; do not substitute static checks for them.

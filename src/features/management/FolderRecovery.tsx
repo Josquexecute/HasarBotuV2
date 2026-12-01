@@ -2,11 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { folderCheckSchema, folderManagementResponseSchema, type FolderManagementResponse, type FolderManagementDecision } from '@hasarbotu/contracts'
 import { trackingRequest } from '../tracking/trackingApi'
 import { ModalFrame } from '../../components/ModalFrame'
+import { OpenCaseFolderButton } from '../../components/OpenCaseFolderButton'
 
 const statusLabels = {
   verified: 'Bağlantı doğrulanmış',
   needs_check: 'Kontrol gerekiyor',
   manually_archived: 'Elle arşivlenmiş',
+}
+
+function scanResult(data: FolderManagementResponse, latest = false) {
+  const check = data.latestCheck
+  if (!check) return ''
+  if (!check.completedAt) return 'Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.'
+  const heading = latest ? 'Son ofis taraması ' + new Date(check.completedAt).toLocaleString('tr-TR') + ' tarihinde tamamlandı.' : 'Ofis taraması tamamlandı.'
+  const unresolved = data.items.filter(item => item.disposition !== 'removed' && item.status === 'needs_check').length
+  return [heading, unresolved ? `Bu plakada hâlâ kontrol gereken ${unresolved} kayıt var.` : 'Arama sonucunda kayıtlı bağlantı durumlarını görebilirsiniz.'].join(' ')
 }
 const pause = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   const abort = () => { clearTimeout(timer); reject(new DOMException('İşlem iptal edildi.', 'AbortError')) }
@@ -39,11 +49,11 @@ export function FolderRecovery() {
     if (!plate || controller.current) return
     const current = new AbortController()
     controller.current = current
-    setBusy(true); setChecking(check); setError(''); setNotice(''); setData(null)
+    setBusy(true); setChecking(check); setError(''); setNotice('')
     try {
       if (!check) {
         const response = await load(plate, current.signal)
-        if (!current.signal.aborted) setData(response)
+        if (!current.signal.aborted) { setData(response); setNotice(scanResult(response, true)) }
       }
       else {
         const requested = folderCheckSchema.parse(await trackingRequest('administration/folder-recovery/check', {}, current.signal))
@@ -55,13 +65,13 @@ export function FolderRecovery() {
           if (current.signal.aborted) return
           setData(response)
           if (response.latestCheck?.id === requested.id && response.latestCheck.completedAt) {
-            setNotice(`Kontrol tamamlandı. ${response.latestCheck.repaired ?? 0} düzeltme yapıldı. Aradığınız kaydın durumunu aşağıdan kontrol edin.`)
+            setNotice(scanResult(response))
             completed = true
             break
           }
           await pause(current.signal)
         }
-        if (!completed) setNotice('Kontrol henüz tamamlanmadı. Biraz sonra Bul ile sonucu sorgulayın; bu durum onarımın tamamlandığı anlamına gelmez.')
+        if (!completed) setNotice('Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.')
       }
     } catch (cause) {
       if (!current.signal.aborted) { setNotice(''); setError(cause instanceof Error ? cause.message : 'Klasör kontrolü yapılamadı.') }
@@ -113,45 +123,53 @@ export function FolderRecovery() {
     }
   }
 
-  return <section className="office-table-panel">
-    <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Eksik klasör, yanlış bağlantı veya mükerrer kayıt için plakayı arayın.</span></div></header>
-    <p>Klasör taşınmışsa sabit klasör kimliği ve kayıtlı belgeler doğrulanarak mevcut kayıt onarılır. Kayıtlar ve belgeler korunur.</p>
-    <form className="filter-bar" onSubmit={event => { event.preventDefault(); void run(false) }}>
-      <label>Plaka<input value={search} maxLength={120} required disabled={busy} onChange={event => { setSearch(event.target.value); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
-      <button className="button button--secondary" type="submit" disabled={busy || !search.trim()}>Bul</button>
-      <button className="button button--primary" type="button" disabled={busy || !search.trim()} onClick={() => { void run(true) }}>{busy ? 'Kontrol sürüyor…' : 'Kontrol et ve düzelt'}</button>
+  return <section className="office-table-panel folder-recovery">
+    <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Plakayla arayın, kayıtlı yolu görün ve gerekirse ofis taraması başlatın.</span></div></header>
+    <form className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false) }}>
+      <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
+      <button className="button button--primary" type="submit" disabled={busy || !search.trim()}>{busy && !checking && !decision ? 'Aranıyor…' : 'Bul'}</button>
       <label><input type="checkbox" checked={includeRemoved} disabled={busy} onChange={event => { setIncludeRemoved(event.target.checked); setData(null); setNotice(''); setError('') }} />Kaldırılanları da göster</label>
     </form>
-    {checking && <button type="button" className="button button--secondary" onClick={() => {
-      controller.current?.abort(); controller.current = null; setBusy(false); setChecking(false)
-      setNotice('Bekleme durduruldu. Sunucudaki tarama devam edebilir; sonucu Bul ile yenileyin.')
-    }}>Kontrol sonucunu beklemeyi bırak</button>}
-    <p>Kontrol tüm ofis klasörlerini tarar. “Bağlantı doğrulanmış” son kayıtlı doğrulamadır; anlık disk kontrolü değildir. Aynı plaka farklı hasarlara ait olabilir; işlemden önce dosya numarasını ve ayrıntıları karşılaştırın.</p>
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {data?.truncated && <p role="status">İlk 50 kayıt gösteriliyor. Plakayı tam yazarak aramayı daraltın.</p>}
+    <div className="folder-recovery__scan">
+      <div className="folder-recovery__actions">
+        <button className="button button--secondary" type="button" disabled={busy || !search.trim()} onClick={() => { void run(true) }}>Kontrol et ve düzelt</button>
+        {checking && <button type="button" className="button button--secondary" onClick={() => {
+          controller.current?.abort(); controller.current = null; setBusy(false); setChecking(false)
+          setNotice('Bekleme durduruldu. Sunucudaki tarama devam edebilir; sonucu Bul ile yenileyin.')
+        }}>Kontrol sonucunu beklemeyi bırak</button>}
+      </div>
+      <p>Tarama tüm ofis klasörlerini kapsar. Bir bağlantı, klasör kimliği doğrulanabildiğinde onarılır.</p>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </div>
+    {data?.truncated && <p className="folder-recovery__message">İlk 50 kayıt gösteriliyor. Plakayı tam yazarak aramayı daraltın.</p>}
     {data && (data.items.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Plaka</th><th>Dosya No</th><th>Kayıtlı Klasör</th><th>Durum</th><th>İşlemler</th></tr></thead>
       <tbody>{data.items.map(item => <tr key={item.caseId}>
-        <td>{item.plate}</td><td>{item.officeNumber}</td><td>{item.relativePath ?? 'Klasör bağlantısı yok'}</td>
-        <td>{item.disposition === 'removed' ? 'Bottan kaldırılmış' : statusLabels[item.status]}{item.disposition === 'recovery_requested' && item.archived && <p>Geri getirme doğrulaması bekleniyor</p>}</td>
-        <td><details><summary>Ayrıntılar ve işlemler · {item.officeNumber}</summary>
+        <td>{item.plate}</td><td>{item.officeNumber}</td><td className="folder-recovery__path">{item.relativePath ?? 'Klasör bağlantısı yok'}</td>
+        <td><span className="folder-recovery__status" data-status={item.disposition === 'removed' ? 'removed' : item.status}>{item.disposition === 'removed' ? 'Bottan kaldırılmış' : statusLabels[item.status]}</span>{item.disposition === 'recovery_requested' && item.archived && <p>Geri getirme doğrulaması bekleniyor</p>}</td>
+        <td><div className="folder-recovery__actions">
+          {!item.archived && <a className="button button--secondary" href={`/dosyalar/${encodeURIComponent(item.caseId)}`}>Dosyayı aç</a>}
+          {!item.archived && item.relativePath && window.hasarbotuFolders && <OpenCaseFolderButton caseId={item.caseId} compact />}
+          {item.relativePath && <button type="button" className="button button--secondary" disabled={busy} onClick={() => { void copyPath(item.relativePath!) }}>Yolu kopyala</button>}
+        </div>
+        <details><summary>Ayrıntılar ve işlemler · {item.officeNumber}</summary>
           <p>Kayıt: {item.caseId}<br />Depolama alanı: {item.storageRootKey ?? 'Yok'}<br />Klasör kimliği: {item.sourceFolderId ?? 'Yok'}<br />Klasör konumunun son güncellemesi: {item.locationUpdatedAt ? new Date(item.locationUpdatedAt).toLocaleString('tr-TR') : 'Yok'}<br />
             Hasar dosya no: {item.insurerClaimNumber ?? 'Kayıtlı değil'} · Hasar tarihi: {item.lossDate ?? 'Kayıtlı değil'} · {item.caseType === 'casco' ? 'Kasko' : item.caseType === 'traffic' ? 'Trafik' : 'Tür belirtilmemiş'}<br />
             {item.documentCount} belge · {item.noteCount} not · {item.lifecycleStatus === 'closed' ? 'Kapalı dosya' : 'Açık dosya'}{item.archived ? ' · Arşivde' : ''}</p>
           {item.explanation && <p>Son yönetici açıklaması: {item.explanation}</p>}
-          {!item.archived && <a className="button button--secondary" href={`/dosyalar/${encodeURIComponent(item.caseId)}`}>Dosyayı aç</a>}
           {item.archived && <p>Arşivdeki dosya, klasörü doğrulanarak geri getirildikten sonra açılabilir.</p>}
-          {item.relativePath && <button type="button" className="button button--secondary" disabled={busy} onClick={() => { void copyPath(item.relativePath!) }}>Kayıtlı yolu kopyala</button>}
           {item.hasActiveOperations && <p>Devam eden klasör veya fotoğraf işlemi var; kayıt değişiklikleri tamamlanmasını bekler.</p>}
+          <div className="folder-recovery__actions">
           {item.disposition !== 'removed' && <>
             <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations || !item.relativePath} onClick={() => choose(item, 'dispute')}>Kayıtlı klasörü yeniden doğrula</button>
             <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'remove')}>Bottan kaldır</button>
           </>}
           {item.archived && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'recover')}>{item.disposition === 'removed' ? 'Kaldırmayı geri al' : 'Doğrulayarak geri getir'}</button>}
+          </div>
         </details></td>
       </tr>)}</tbody>
-    </table></div> : <p>Bu plakayla kayıt bulunamadı. Plakayı ve ofis klasörünün adını kontrol edin.</p>)}
-    <p>Klasör taşındıysa kontrolü çalıştırın. Bulunamayan veya mükerrer kaydı “Bottan kaldır” ile listelerden kaldırabilirsiniz; diskten dosya silinmez, belgeler ve geçmiş geri alma için korunur. Yanlış bağlantıda klasör yolunu tahminen değiştirmeyin; kayıtlı klasörü yeniden doğrulatın. Bu işlem aynı plakalı kayıtları birleştirmez. Elle arşivlenen kayıtta geri getirme izni ayrıca verilir.</p>
+    </table></div> : <p className="folder-recovery__message">“{search.trim()}” için kayıt bulunamadı. Plakayı kontrol edin veya kaldırılan kayıtları aramaya dahil edin.</p>)}
+    {data && data.items.length > 0 && <p className="folder-recovery__message">Durum son kayıtlı doğrulamayı gösterir. Aynı plakalı kayıtları dosya numarasıyla ayırt edin.</p>}
     {decision && <ModalFrame labelledBy="folder-decision-title" onClose={() => setDecision(null)} busy={busy} role="alertdialog">
       <form onSubmit={event => { event.preventDefault(); void saveDecision() }}>
         <header className="modal-header"><h2 id="folder-decision-title">{decision.action === 'remove' ? 'Kaydı bottan kaldır' : decision.action === 'recover' ? 'Doğrulayarak geri getirme izni ver' : 'Kayıtlı klasörü yeniden doğrula'}</h2></header>
