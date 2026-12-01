@@ -1258,6 +1258,17 @@ GitHub Actions için `Settings → Secrets and variables → Actions → Variabl
 `HASARBOTU_OFFICE_HTTPS_PORT` ve `HASARBOTU_OFFICE_DISCOVERY_PORT` varsayılanları 8443 ve 43110'dur;
 özel portları ve varsa `HASARBOTU_OFFICE_REMOTE_ORIGIN` değerini aynı profille eşleştir.
 Eski `HASARBOTU_OFFICE_LAN_IPV4` değişkeni v2 profilinin yerini tutmaz.
+GitHub Actions, doğrulanan sürüm notlarını çalışma çıktısı olarak saklar. Kararlı GitHub
+sürümünü yayımlamak için başarılı `main` kontrolünden sonra imzalama bilgisayarında aynı
+commit'i temiz çalışma ağacıyla aç ve Node.js 24 ile şu komutu çalıştır:
+
+```powershell
+node scripts/finalize-signed-release.mjs
+```
+
+Komut imzalı paketi üretir, yayıncı sertifikasını ve zaman damgasını doğrular, paketi
+GitHub'a yükler ve güncelleme kanalı işaretiyle yayımlar.
+
 Uzun otomatik sürüm notları sınır içinde tutulur; listelenemeyen değişikliklerin sayısı
 ve tam commit karşılaştırmasına bağlantı korunur. Elle yazılan özet sessizce kısaltılmaz.
 Masaüstü E2E süiti sistemde azaltılmış hareket açıkken, geciken referans yanıtlarında ve

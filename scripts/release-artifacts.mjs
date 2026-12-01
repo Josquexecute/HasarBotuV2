@@ -27,6 +27,6 @@ export function validateDraftUpdate(existing, { version, sourceSha }) {
   const tag = 'v' + parseReleaseVersion(version)
   if (existing && existing.tag_name !== tag) throw new Error('Release tag mismatch.')
   if (existing && !existing.draft) throw new Error('Published releases are immutable; increase the desktop version.')
-  if (existing?.prerelease) throw new Error('Prerelease drafts are not stable desktop releases.')
+  if (existing && (!existing.prerelease || existing.target_commitish !== sourceSha)) throw new Error('Only a matching prerelease draft can be resumed.')
   return tag
 }

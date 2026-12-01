@@ -5,7 +5,7 @@ import { inspectOfficeRelease, verifyOfficeReleaseDownload } from './office-rele
 const sha = 'a'.repeat(40), bytes = Buffer.from('MZ\0test-installer'), digest = createHash('sha256').update(bytes).digest('hex')
 const checksum = digest + '  HasarBotu-Kurulum.exe\n'
 const release = { tag_name: 'v0.1.16', draft: false, prerelease: false,
-  body: `<!-- hasarbotu-source:${sha} -->\n<!-- hasarbotu-artifact:${digest}:${bytes.length} -->`,
+  body: `<!-- hasarbotu-channel:win32-x64-api-v1 -->\n<!-- hasarbotu-source:${sha} -->\n<!-- hasarbotu-artifact:${digest}:${bytes.length} -->`,
   assets: [{ id: 1, name: 'HasarBotu-Kurulum.exe', size: bytes.length, digest: 'sha256:' + digest },
     { id: 2, name: 'SHA256SUMS.txt', size: Buffer.byteLength(checksum), digest: 'sha256:' + createHash('sha256').update(checksum).digest('hex') }] }
 const run = { head_sha: sha, head_branch: 'main', conclusion: 'success', path: '.github/workflows/desktop-release.yml' }

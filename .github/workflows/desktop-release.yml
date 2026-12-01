@@ -1,4 +1,4 @@
-name: HasarBotu sürümünü doğrula ve taslak hazırla
+name: HasarBotu sürümünü doğrula ve imzalamaya hazırla
 
 on:
   push:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate-and-draft:
+  validate-release:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 45
@@ -21,8 +21,6 @@ jobs:
       run:
         # Node's powershell.exe children must inherit Windows PowerShell module paths.
         shell: powershell
-    permissions:
-      contents: write
     env:
       NODE_NO_WARNINGS: '1'
       HASARBOTU_DISTRIBUTION_NETWORK: ${{ vars.HASARBOTU_DISTRIBUTION_NETWORK || 'office' }}
@@ -44,7 +42,7 @@ jobs:
       - name: Kilitli bağımlılıkları kur
         run: npm ci
       - name: Sürümün ve main kaydının uygunluğunu kontrol et
-        run: node scripts/create-release-draft.mjs --preflight
+        run: node scripts/prepare-release-notes.mjs --preflight
         env:
           GH_TOKEN: ${{ github.token }}
       - name: CI ofis profilinin regresyonlarını doğrula
@@ -78,10 +76,16 @@ jobs:
         run: node scripts/smoke-desktop-package.mjs
       - name: Ofis aktarımını gerçek Windows yayınlayıcısıyla doğrula
         run: node --test scripts/office-release-sync.integration.test.mjs
-      - name: Doğrulanmış paketi ve açıklamayı taslak sürüme ekle
-        run: node scripts/create-release-draft.mjs
+      - name: Doğrulanmış sürüm notlarını hazırla
+        run: node scripts/prepare-release-notes.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: İmzalı yayın için CI sürüm notlarını sakla
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: signed-release-notes-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hasarbotu-release-notes.md
+          if-no-files-found: error
       - name: Yalnız test PostgreSQL sürecini kapat
         if: always()
         run: node scripts/ci-postgres.mjs stop

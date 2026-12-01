@@ -19,7 +19,7 @@ test('real Windows publisher receives only verified downloads and preserves the 
   try {
     const state = join(root, 'state'); await mkdir(state)
     const release = { id: 1, tag_name: 'v' + version, draft: false, prerelease: false,
-      body: `Dosya aşamaları, kapanış ve gerçek taşıma: ÇĞİÖŞÜ çğıöşü.\nhttps://github.com/Josquexecute/HasarBotuV2/actions/runs/123\n<!-- hasarbotu-source:${sourceSha} -->\n<!-- hasarbotu-artifact:${sha256}:${bytes.length} -->`,
+      body: `Dosya aşamaları, kapanış ve gerçek taşıma: ÇĞİÖŞÜ çğıöşü.\nhttps://github.com/Josquexecute/HasarBotuV2/actions/runs/123\n<!-- hasarbotu-channel:win32-x64-api-v1 -->\n<!-- hasarbotu-source:${sourceSha} -->\n<!-- hasarbotu-artifact:${sha256}:${bytes.length} -->`,
       assets: [{ id: 11, name: 'HasarBotu-Kurulum.exe', size: bytes.length, digest: 'sha256:' + sha256 },
         { id: 12, name: 'SHA256SUMS.txt', size: Buffer.byteLength(checksum), digest: 'sha256:' + createHash('sha256').update(checksum).digest('hex') }] }
     const fixture = { release, installer, sourceSha, checksum }
@@ -72,6 +72,13 @@ else process.exit(1);
     const second = invoke(); assert.equal(second.status, 0, second.stdout + second.stderr)
     assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).action, 'CURRENT')
     assert.equal((await readFile(join(root, 'requests.log'), 'utf8')).split('\n').filter(line => line.endsWith('/releases/assets/11')).length, 1)
+    const approvedBody = release.body
+    fixture.release.body = approvedBody.replace('<!-- hasarbotu-channel:win32-x64-api-v1 -->\n', '')
+    await writeFile(join(root, 'fixture.json'), JSON.stringify(fixture))
+    assert.equal(invoke().status, 1)
+    assert.equal(await readFile(join(store, 'latest.json'), 'utf8'), before)
+    assert.equal((await readFile(join(root, 'requests.log'), 'utf8')).split('\n').filter(line => line.endsWith('/releases/assets/11')).length, 1)
+    fixture.release.body = approvedBody
     fixture.release.assets[1].digest = 'sha256:' + 'f'.repeat(64)
     await writeFile(join(root, 'fixture.json'), JSON.stringify(fixture))
     assert.equal(invoke().status, 1)
