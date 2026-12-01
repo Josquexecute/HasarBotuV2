@@ -111,6 +111,134 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "folderIdentity": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "workspace"
+                                },
+                                "workspaceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "workspaceId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "pcloud"
+                                },
+                                "sourceFolderId": {
+                                  "type": "string",
+                                  "maxLength": 24,
+                                  "pattern": "^[0-9]+$"
+                                },
+                                "registrationId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sourceFolderId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "caseFolderGuard": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "folder": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 400,
+                              "x-hasarbotu-runtime-validation": "safe-relative-path"
+                            },
+                            "identity": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "workspace"
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "workspaceId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "pcloud"
+                                    },
+                                    "sourceFolderId": {
+                                      "type": "string",
+                                      "maxLength": 24,
+                                      "pattern": "^[0-9]+$"
+                                    },
+                                    "registrationId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "sourceFolderId"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "folder",
+                            "identity"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -231,6 +359,62 @@
                       ],
                       "additionalProperties": false
                     },
+                    "folderIdentity": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "workspace"
+                                },
+                                "workspaceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "workspaceId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "pcloud"
+                                },
+                                "sourceFolderId": {
+                                  "type": "string",
+                                  "maxLength": 24,
+                                  "pattern": "^[0-9]+$"
+                                },
+                                "registrationId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sourceFolderId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "destination": {
                       "type": "object",
                       "properties": {
@@ -332,6 +516,62 @@
                       ],
                       "additionalProperties": false
                     },
+                    "folderIdentity": {
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "workspace"
+                                },
+                                "workspaceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "workspaceId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "pcloud"
+                                },
+                                "sourceFolderId": {
+                                  "type": "string",
+                                  "maxLength": 24,
+                                  "pattern": "^[0-9]+$"
+                                },
+                                "registrationId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128,
+                                  "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "sourceFolderId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "destination": {
                       "type": "object",
                       "properties": {
@@ -416,6 +656,78 @@
                       "minLength": 1,
                       "maxLength": 400,
                       "x-hasarbotu-runtime-validation": "safe-relative-path"
+                    },
+                    "caseFolderGuard": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "folder": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 400,
+                              "x-hasarbotu-runtime-validation": "safe-relative-path"
+                            },
+                            "identity": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "workspace"
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "workspaceId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "pcloud"
+                                    },
+                                    "sourceFolderId": {
+                                      "type": "string",
+                                      "maxLength": 24,
+                                      "pattern": "^[0-9]+$"
+                                    },
+                                    "registrationId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "sourceFolderId"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "folder",
+                            "identity"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "declaredHash": {
                       "type": "string",
@@ -523,6 +835,78 @@
                       "minLength": 1,
                       "maxLength": 400,
                       "x-hasarbotu-runtime-validation": "safe-relative-path"
+                    },
+                    "caseFolderGuard": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "folder": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 400,
+                              "x-hasarbotu-runtime-validation": "safe-relative-path"
+                            },
+                            "identity": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "workspace"
+                                    },
+                                    "workspaceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "workspaceId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "pcloud"
+                                    },
+                                    "sourceFolderId": {
+                                      "type": "string",
+                                      "maxLength": 24,
+                                      "pattern": "^[0-9]+$"
+                                    },
+                                    "registrationId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 128,
+                                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "sourceFolderId"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "folder",
+                            "identity"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "declaredHash": {
                       "type": "string",

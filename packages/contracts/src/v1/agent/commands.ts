@@ -3,6 +3,7 @@ import { byteSizeSchema, sha256HexSchema } from '../documents/dto.js'
 import { fileLockInfoSchema, fileOperationStrategySchema } from '../file-operations/dto.js'
 import { pdfExtractionResultSummarySchema } from '../pdf-text-extractions/dto.js'
 import { policyOcrResultSummarySchema } from '../policy-ocr/dto.js'
+import { caseFolderIdentitySchema } from '../storage/folder-identity.js'
 
 /**
  * Agent iş sonucu bildirimi (Paket 14).
@@ -40,6 +41,7 @@ export const jobResultRequestSchema = z.strictObject({
   outcome: z.enum(RESULT_OUTCOMES),
   observedHash: sha256HexSchema.optional(),
   observedSize: byteSizeSchema.optional(),
+  observedFolderIdentity: caseFolderIdentitySchema.optional(),
   errorCode: z
     .string()
     .min(1)

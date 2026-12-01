@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
@@ -187,14 +188,16 @@ describeDb('PERT uçtan uca UAT: rayiç -> fotoğraf/kanıt -> eksper kanaati ->
     // 2) GERÇEK kanıt: SBM ağır hasar sonucu belgesi + hasar fotoğrafı, gerçek
     //    File Agent `runOnce` doğrulamasından geçerek `ready` olur (agent
     //    beyan edilen hash'e değil GERÇEK dosya içeriğine güvenir).
-    const evrakDir = join(root, 'EVRAK')
-    const hasarDir = join(root, 'HASAR')
+    const evrakDir = join(root, 'case', 'EVRAK')
+    const hasarDir = join(root, 'case', 'HASAR')
     await mkdir(evrakDir, { recursive: true })
     await mkdir(hasarDir, { recursive: true })
     const sbmContent = Buffer.from('sentetik SBM ağır hasar sonucu içeriği '.repeat(200))
     const photoContent = Buffer.from('sentetik hasar fotoğrafı ikili verisi '.repeat(200))
     await writeFile(join(evrakDir, 'sbm-agir-hasar.pdf'), sbmContent)
     await writeFile(join(hasarDir, 'hasar_001.jpg'), photoContent)
+    await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,$4,'case','verified')", [uuidv7(), organizationId, caseId, ROOT_KEY])
+    await seedFolderIdentity(pool, root, caseId)
 
     const docRegistered = await app.inject({
       method: 'POST', url: DOCUMENTS_ROUTE.replace(':caseId', caseId),
@@ -203,7 +206,7 @@ describeDb('PERT uçtan uca UAT: rayiç -> fotoğraf/kanıt -> eksper kanaati ->
         documentType: 'sbm_heavy_damage_result', sourceType: 'upload',
         originalFileName: 'sbm-agir-hasar.pdf', mimeType: 'application/pdf',
         byteSize: sbmContent.length, contentHash: sha256(sbmContent),
-        storageRootKey: ROOT_KEY, relativePath: 'EVRAK/sbm-agir-hasar.pdf',
+        storageRootKey: ROOT_KEY, relativePath: 'case/EVRAK/sbm-agir-hasar.pdf',
       },
     })
     expect(docRegistered.statusCode, docRegistered.payload).toBe(201)
@@ -216,7 +219,7 @@ describeDb('PERT uçtan uca UAT: rayiç -> fotoğraf/kanıt -> eksper kanaati ->
       payload: {
         sourceType: 'upload', originalFileName: 'hasar_001.jpg', mimeType: 'image/jpeg',
         byteSize: photoContent.length, contentHash: sha256(photoContent),
-        storageRootKey: ROOT_KEY, relativePath: 'HASAR/hasar_001.jpg',
+        storageRootKey: ROOT_KEY, relativePath: 'case/HASAR/hasar_001.jpg',
       },
     })
     expect(photoRegistered.statusCode, photoRegistered.payload).toBe(201)

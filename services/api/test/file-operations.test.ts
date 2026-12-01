@@ -1,4 +1,5 @@
 import { access, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -101,6 +102,10 @@ describeDb('case file operations (gerçek PostgreSQL + sentetik geçici filesyst
        VALUES ($1,$2,$3,$4,$5,'verified','system')`,
       [locationId, organizationId, caseId, options.rootKey ?? 'source-root', sourceRelativePath],
     )
+    const physicalRoot = options.rootKey === 'archive-root' ? archiveRoot : sourceRoot
+    if (await stat(join(physicalRoot, sourceRelativePath)).then(info => info.isDirectory(), () => false)) {
+      await seedFolderIdentity(pool, physicalRoot, caseId)
+    }
     return { caseId, locationId }
   }
 

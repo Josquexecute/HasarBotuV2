@@ -19,7 +19,7 @@ import type { FreshnessGateConfig } from './config.js'
  */
 
 export type FreshnessCheckResult =
-  | { readonly ready: true; readonly caseStatus: 'ready' }
+  | { readonly ready: true; readonly caseStatus: 'ready'; readonly sourceFolderId?: string }
   | { readonly ready: false; readonly caseStatus: string; readonly reason: string }
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -28,7 +28,7 @@ export async function checkCaseFreshness(
   freshnessGate: FreshnessGateConfig | undefined,
   rootAbsolute: string,
   relativePath: string,
-  options: { readonly timeoutMs?: number; readonly operation?: 'workspace' | 'file_destination'; readonly workspaceId?: string | undefined } = {},
+  options: { readonly timeoutMs?: number; readonly operation?: 'workspace' | 'file_destination'; readonly workspaceId?: string | undefined; readonly expectedSourceFolderId?: string } = {},
 ): Promise<FreshnessCheckResult> {
   if (freshnessGate === undefined) {
     return { ready: false, caseStatus: 'unknown', reason: 'freshness_gate_not_configured' }
@@ -53,6 +53,7 @@ export async function checkCaseFreshness(
         '--attestation-store', freshnessGate.attestationStoreDirectory,
         ...(options.operation ? ['--operation', options.operation] : []),
         ...(options.workspaceId ? ['--workspace-id', options.workspaceId] : []),
+        ...(options.expectedSourceFolderId ? ['--expected-source-folder-id', options.expectedSourceFolderId] : []),
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
 
       const timer = setTimeout(() => {
@@ -88,6 +89,10 @@ export async function checkCaseFreshness(
     }
   }
 
+  if (parsed && typeof parsed === 'object' && 'ErrorCode' in parsed && parsed.ErrorCode === 'PCLOUD_FOLDER_IDENTITY_MISMATCH') {
+    return { ready: false, caseStatus: 'conflict', reason: 'pcloud_folder_identity_mismatch' }
+  }
+
   if (
     parsed === null
     || typeof parsed !== 'object'
@@ -99,7 +104,8 @@ export async function checkCaseFreshness(
 
   const caseStatus = (parsed as { CaseStatus: string }).CaseStatus
   if (caseStatus === 'ready' && exitCode === 0) {
-    return { ready: true, caseStatus: 'ready' }
+    const folderId = (parsed as { CaseFolderId?: unknown }).CaseFolderId
+    return { ready: true, caseStatus: 'ready', ...(typeof folderId === 'string' && /^[0-9]+$/u.test(folderId) ? { sourceFolderId: folderId } : {}) }
   }
   return { ready: false, caseStatus, reason: `case_status_${caseStatus}` }
 }

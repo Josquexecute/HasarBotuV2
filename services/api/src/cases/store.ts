@@ -9,7 +9,7 @@ import {
   type CasesQuery,
   type ServiceReference,
 } from '@hasarbotu/contracts'
-import { getSearchTokens, LEGACY_CASE_STAGES, normalizeV1ResolutionName } from '@hasarbotu/domain'
+import { getSearchTokens, LEGACY_CASE_STAGES, normalizeV1ResolutionName, parsePlateNumber, plateSearchKey } from '@hasarbotu/domain'
 import { loadServiceProfiles } from '../service-agreements/service.js'
 
 /**
@@ -209,11 +209,13 @@ export function createCasesStore(pool: pg.Pool) {
       if (query.followUpTo !== undefined) add('follow_up_date <= ?', query.followUpTo)
 
       if (query.search !== undefined) {
+        const plate = parsePlateNumber(query.search)
+        const searchConditions: string[] = []
         const normalized = (expression: string) => `regexp_replace(translate(lower(normalize(coalesce(${expression},''),NFD)),'ı','i'),'[^a-z0-9]','','g')`
         for (const token of getSearchTokens(query.search)) {
           params.push(`%${token}%`)
           const textParam = `$${params.length}`
-          where.push(
+          searchConditions.push(
             `(${['plate','office_number','notification_form_number','insurer_claim_number'].map((field) => `${normalized(field)} LIKE ${textParam}`).join(' OR ')}
               OR EXISTS (SELECT 1 FROM users search_user WHERE search_user.organization_id=cases.organization_id
                 AND search_user.id IN (cases.responsible_user_id,cases.expert_user_id)
@@ -226,6 +228,13 @@ export function createCasesStore(pool: pg.Pool) {
               OR EXISTS (SELECT 1 FROM insurers search_insurer WHERE search_insurer.organization_id=cases.organization_id
                 AND search_insurer.id=cases.insurer_id AND ${normalized('search_insurer.name')} LIKE ${textParam}))`,
           )
+        }
+        if (plate.ok) {
+          params.push(plateSearchKey(plate.value))
+          const plateMatch = `strpos(plate_normalized,$${params.length}) > 0`
+          where.push(searchConditions.length ? `(${plateMatch} OR (${searchConditions.join(' AND ')}))` : plateMatch)
+        } else {
+          where.push(...searchConditions)
         }
       }
 

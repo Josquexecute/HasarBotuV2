@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { CASE_FOLDER_COPY_LIMIT } from './desktop-folder.js'
+import { caseFolderIdentitySchema } from './folder-identity.js'
 
 const device = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])(?:\.|$)/iu
 export const caseFileName = z.string().min(1).max(255).refine(name =>
@@ -18,7 +19,7 @@ export const caseFileCopy = z.strictObject({
 })
 export const caseFileUpload = z.strictObject({ id: z.uuid(), owner: z.uuid(), size: z.number().int().min(0).max(caseFileUploadBytes) })
 export type CaseFileUpload = z.infer<typeof caseFileUpload>
-export const caseFileLocation = z.strictObject({ root: z.string().min(1).max(120), folder: z.string().min(1).max(1024), version: caseFileVersion })
+export const caseFileLocation = z.strictObject({ root: z.string().min(1).max(120), folder: z.string().min(1).max(1024), version: caseFileVersion, folderIdentity: caseFolderIdentitySchema.optional() })
 export type CaseFileLocation = z.infer<typeof caseFileLocation>
 export const caseFileAgentCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), location: caseFileLocation, path: caseFilePath }),

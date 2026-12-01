@@ -4,7 +4,8 @@ import { OpenCaseFolderButton } from './OpenCaseFolderButton'
 
 const caseId = '01900000-0000-7000-8000-000000000001'
 const date = '2026-10-01T00:00:00Z'
-const location = { caseId, storageRootKey: 'office', relativePath: '2026/34ABC123', version: 1, verificationStatus: 'verified', source: 'system', createdAt: date, updatedAt: date }
+const folderIdentity = { kind: 'workspace', workspaceId: caseId }
+const location = { caseId, storageRootKey: 'office', relativePath: '2026/34ABC123', version: 1, verificationStatus: 'verified', folderIdentity, source: 'system', createdAt: date, updatedAt: date }
 
 it('opens the registered folder without triggering the containing row', async () => {
   const openRow = vi.fn()
@@ -13,7 +14,7 @@ it('opens the registered folder without triggering the containing row', async ()
   try {
     render(<div onClick={openRow}><OpenCaseFolderButton caseId={caseId} /></div>)
     fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-    await waitFor(() => expect(window.hasarbotuFolders?.open).toHaveBeenCalledWith('office', '2026/34ABC123'))
+    await waitFor(() => expect(window.hasarbotuFolders?.open).toHaveBeenCalledWith('office', '2026/34ABC123', false, folderIdentity))
     expect(openRow).not.toHaveBeenCalled()
   } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })
@@ -29,7 +30,7 @@ it('opens the updated registered path when the folder moved during the first ope
   try {
     render(<OpenCaseFolderButton caseId={caseId} />)
     fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-    await waitFor(() => expect(open).toHaveBeenNthCalledWith(2, 'office', movedPath))
+    await waitFor(() => expect(open).toHaveBeenNthCalledWith(2, 'office', movedPath, false, folderIdentity))
     expect(screen.queryByRole('alert')).toBeNull()
   } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })

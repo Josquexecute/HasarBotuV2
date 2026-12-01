@@ -2,8 +2,10 @@ import type pg from 'pg'
 import { loadCurrentLifecycleRequirements } from '../case-lifecycle/store.js'
 import {
   agentSchema,
+  caseFolderIdentitySchema,
   claimedJobSchema,
   jobPayloadSchema,
+  sameFolderIdentity,
   type Agent,
   type ClaimedJob,
   type JobResultRequest,
@@ -12,6 +14,7 @@ import { uuidv7 } from '@hasarbotu/database'
 import { withTransaction } from '../db/executor.js'
 import { createAuditService } from '../audit/service.js'
 import { resolveFileLocations } from '../storage/file-location.js'
+import { caseFolderIdentitySql, readLocationFolderIdentity } from '../storage/folder-identity.js'
 import { generateAgentSecret, hashAgentSecret } from './auth.js'
 import {
   finalizePdfExtraction,
@@ -190,6 +193,26 @@ export function createAgentStore(pool: pg.Pool) {
         )
         const job = sel.rows[0] as JobRow | undefined
         if (job === undefined) return null
+        if (job.target_type === 'file_operation' && job.type !== 'cleanup_moved_workspace') {
+          const blocked = (await client.query(`SELECT lo.id FROM case_lifecycle_operations lo
+            JOIN cases c ON c.organization_id=lo.organization_id AND c.id=lo.case_id
+            WHERE lo.organization_id=$1 AND lo.linked_file_operation_id=$2 AND lo.operation_type='close'
+              AND c.case_type='casco' AND lo.closure_mode='with_missing_requirements'
+              AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.organization_id=lo.organization_id
+                AND a.resource_id=lo.id::text AND a.action='case_lifecycle.kasko_exception_approved' AND a.details->>'jobId'=$3)`,
+          [agent.organizationId, job.target_id, job.id])).rows[0]
+          if (blocked) {
+            const failure = 'kasko_exception_approval_required'
+            await client.query("UPDATE jobs SET status='failed',last_error_code=$2,leased_by_agent_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1", [job.id, failure])
+            // Previously leased jobs may already have touched disk. Retain the
+            // reservation and demand review in that case.
+            const status = job.attempt_count > 0 ? 'manual_recovery_required' : 'stale'
+            await client.query('UPDATE case_file_operations SET status=$2,failure_reason_code=$3,updated_at=now() WHERE id=$1', [job.target_id, status, failure])
+            await client.query('UPDATE case_lifecycle_operations SET status=$2,failure_reason_code=$3,version=version+1,updated_at=now() WHERE id=$1', [blocked.id, status, failure])
+            await recordJobAudit({ client, organizationId: agent.organizationId, agentId: agent.id, requestId: 'job-' + job.id }, job, 'job.verification_failed', { errorCode: failure })
+            return null
+          }
+        }
 
         const nextAttempt = job.attempt_count + 1
         if (nextAttempt > job.max_attempts) {
@@ -316,9 +339,22 @@ export function createAgentStore(pool: pg.Pool) {
           await markPolicyOcrStarted(client, agent.organizationId, claimed.target_id, claimed.id, agent.id)
         }
         const dto = claimedJobToDto(claimed)
+        if (claimed.target_type === 'case_location' && dto.payload.kind === 'directory') {
+          const folderIdentity = await readLocationFolderIdentity(client, agent.organizationId, claimed.target_id)
+          return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, folderIdentity } })
+        }
+        if (claimed.target_type === 'file_operation' && (dto.payload.kind === 'file_operation' || dto.payload.kind === 'file_operation_cleanup')) {
+          const row = (await client.query('SELECT expected_location_id FROM case_file_operations WHERE id=$1 AND organization_id=$2',
+            [claimed.target_id, agent.organizationId])).rows[0]
+          const folderIdentity = row ? await readLocationFolderIdentity(client, agent.organizationId, row.expected_location_id) : null
+          return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, folderIdentity } })
+        }
         const fileLocation = await resolveJobFileLocation(client, claimed)
-        return fileLocation === undefined ? dto : claimedJobSchema.parse({
-          ...dto, payload: { ...dto.payload, storageRootKey: fileLocation.storage_root_key, relativePath: fileLocation.relative_path },
+        if (dto.payload.kind !== 'file' && dto.payload.kind !== 'pdf_text_extraction' && dto.payload.kind !== 'policy_ocr') return dto
+        if (!fileLocation) return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, caseFolderGuard: null } })
+        return claimedJobSchema.parse({
+          ...dto, payload: { ...dto.payload, storageRootKey: fileLocation.storage_root_key, relativePath: fileLocation.relative_path,
+            caseFolderGuard: fileLocation.guard },
         })
       })
     },
@@ -418,6 +454,25 @@ export function createAgentStore(pool: pg.Pool) {
         if (job.lease_expires_at !== null && job.lease_expires_at.getTime() < Date.now()) return { kind: 'conflict' }
 
         const ctx: ApplyContext = { client, organizationId: agent.organizationId, agentId: agent.id, requestId }
+
+        if (job.target_type === 'case_location' && (result.outcome !== 'failed' || result.errorCode === 'folder_identity_unverified')) {
+          const active = (await client.query(`SELECT 1 FROM case_locations WHERE id=$1 AND organization_id=$2
+            AND version=$3 AND verification_status='pending' FOR UPDATE`, [job.target_id, agent.organizationId, job.target_version])).rowCount
+          // Existence-only reports from older agents cannot verify the active version.
+          const expected = active ? await readLocationFolderIdentity(client, agent.organizationId, job.target_id) : null
+          const verified = result.outcome === 'verified' && expected && result.observedFolderIdentity
+            && sameFolderIdentity(expected, result.observedFolderIdentity)
+          if (active && !verified) {
+            const errorCode = 'folder_identity_unverified'
+            await client.query(`UPDATE case_locations SET verification_status='missing',updated_at=now()
+              WHERE id=$1 AND organization_id=$2 AND version=$3 AND verification_status='pending'`,
+            [job.target_id, agent.organizationId, job.target_version])
+            await client.query(`UPDATE jobs SET status='failed',last_error_code=$2,leased_by_agent_id=NULL,
+              lease_expires_at=NULL,updated_at=now() WHERE id=$1`, [job.id, errorCode])
+            await recordJobAudit(ctx, job, 'job.verification_failed', { errorCode })
+            return { kind: 'ok', status: 'failed', lastErrorCode: errorCode }
+          }
+        }
 
         // ---- retry edilebilir hata ----
         if (result.outcome === 'failed') {
@@ -625,7 +680,16 @@ async function resolveJobFileLocation(client: pg.PoolClient, job: JobRow) {
     `SELECT case_id,storage_root_key,relative_path,created_at FROM ${source} AND organization_id=$2`,
     [job.target_id, job.organization_id],
   )
-  return (await resolveFileLocations(client, job.organization_id, files.rows))[0]
+  const file = (await resolveFileLocations(client, job.organization_id, files.rows))[0]
+  if (!file) return undefined
+  const caseFolder = (await client.query(`SELECT l.relative_path,l.storage_root_key,${caseFolderIdentitySql} AS identity
+    FROM case_locations l WHERE l.organization_id=$1 AND l.case_id=$2 AND l.verification_status='verified'`,
+  [job.organization_id, file.case_id])).rows[0]
+  const proof = caseFolderIdentitySchema.safeParse(caseFolder?.identity)
+  const guard = proof.success && file.storage_root_key === caseFolder.storage_root_key
+    && file.relative_path.toLowerCase().startsWith(caseFolder.relative_path.toLowerCase() + '/')
+    ? { folder: caseFolder.relative_path, identity: proof.data } : null
+  return { ...file, guard }
 }
 
 /** A terminal verification job must not leave its pending upload waiting forever. */
@@ -907,10 +971,10 @@ async function finalizeLinkedLifecycle(
   } | undefined
   if (lifecycle === undefined || ['closed', 'reopened', 'cleanup_pending'].includes(lifecycle.status)) return
   const caseResult = await ctx.client.query(
-    `SELECT version,lifecycle_status,workflow_stage,office_number FROM cases
+    `SELECT version,lifecycle_status,workflow_stage,office_number,case_type FROM cases
      WHERE organization_id=$1 AND id=$2 FOR UPDATE`, [ctx.organizationId, operation.case_id],
   )
-  const current = caseResult.rows[0] as { version: number; lifecycle_status: string; workflow_stage: string; office_number: string } | undefined
+  const current = caseResult.rows[0] as { version: number; lifecycle_status: string; workflow_stage: string; office_number: string; case_type: string } | undefined
   if (current === undefined || current.version !== lifecycle.expected_case_version
     || current.lifecycle_status !== lifecycle.previous_lifecycle_status
     || current.workflow_stage !== lifecycle.previous_workflow_stage) {
@@ -918,6 +982,12 @@ async function finalizeLinkedLifecycle(
     return
   }
   const finalStatus = lifecycle.operation_type === 'close' ? 'closed' : 'reopened'
+  if (lifecycle.operation_type === 'close' && current.case_type === 'casco' && lifecycle.closure_mode === 'with_missing_requirements'
+    && !(await ctx.client.query(`SELECT 1 FROM audit_events WHERE organization_id=$1 AND resource_id=$2
+      AND action='case_lifecycle.kasko_exception_approved' AND details->>'jobId'=$3`, [ctx.organizationId, lifecycle.id, job.id])).rowCount) {
+    await markLinkedLifecycleFailure(ctx, operation, 'manual_recovery_required', 'kasko_exception_approval_required', job.id)
+    return
+  }
   if (lifecycle.operation_type === 'close' && lifecycle.closure_mode === 'normal') {
     const requirements = await loadCurrentLifecycleRequirements(ctx.client, ctx.organizationId, operation.case_id,
       recoveredLocation ? {

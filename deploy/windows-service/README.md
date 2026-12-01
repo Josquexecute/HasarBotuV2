@@ -34,6 +34,23 @@ Ofis, ikinci ISS ve mobil bağlantı sonuçlarını ayrı kaydet.
 
 ### Evrak Gezgini
 
+Klasör kimliği doğrulamasını içeren sürümde API, File Agent ve pCloud güncellik
+aracını aynı revizyondan dağıtın. İlk geçişten önce yetkili bir salt okunur
+PostgreSQL bağlantısı ve File Agent'ın depolama yapılandırmasıyla depo kökünde
+`node scripts/audit-case-folder-identities.mjs <kurum-uuid>` çalıştırın.
+Rapor, kimliği uyuşmayan ve kanıtı eksik kayıtları gösterir. Komut dosya taşımaz,
+etiket yazmaz ve bağlantı değiştirmez. İnceleme kararını değişmez kimlik ve
+bağımsız kaynak kanıtı üzerinden verin.
+
+Yerel Dosya Gezgini çalışma klasörünün kimlik işaretini denetler. Eski pCloud
+kayıtları için tarama komutuna kurum UUID’sinden sonra incelemesi onaylanmış
+dosya UUID’lerini verin. Çıktı, kaynak kimliği ve File Agent kanıtı eşleşen
+bağlantılar için `.hasarbotu-pcloud-folder.json` içeriğini üretir.
+İşareti yalnız güncel pCloud nesne kimliğiyle açılmış kaynak klasöre, mevcut bir
+işaretin üzerine yazmadan yerleştirin. Böylece yol değişse bile işaret dosyayla
+birlikte eşitlenir. Eşitleme tamamlanınca pCloud dosya kanıtlarını yenileyin.
+İşareti bekleyen eski klasörlere Evrak Gezgini üzerinden erişilir.
+
 API ile File Agent aynı Windows sunucusunda çalışır. İki çalışma ortamına
 aynı `HASARBOTU_CASE_FILES_PORT` (boş bir yerel TCP portu),
 `HASARBOTU_CASE_FILES_ORGANIZATION_ID` (canlı kurum UUID'si) ve

@@ -13,6 +13,7 @@ import { withTransaction } from '../db/executor.js'
 import { registerTrackingResponseCompression } from './response-compression.js'
 import { DEFAULT_NOTIFICATION_PREFERENCES, notificationPreferencesSchema } from '@hasarbotu/contracts'
 import { resolveFileLocations } from '../storage/file-location.js'
+import { caseFolderIdentitySql } from '../storage/folder-identity.js'
 
 const notificationTitle = "CASE WHEN n.kind='document' THEN regexp_replace(n.title, ' — kontrol bekliyor$', '') ELSE n.title END AS title"
 
@@ -205,10 +206,12 @@ export function registerTrackingRoutes(app: FastifyInstance, options: { pool: pg
       const agent = await requireAgent(agents,request,reply)
       if (!agent) return
       const { cursor } = z.object({ cursor: z.string().uuid().optional() }).parse(request.query)
-      const rows = (await pool.query(`SELECT l.case_id AS "caseId",l.storage_root_key AS "storageRootKey",l.relative_path AS "relativePath",l.version,now() AS "scanStartedAt"
+      const rows = (await pool.query(`SELECT l.case_id AS "caseId",l.storage_root_key AS "storageRootKey",l.relative_path AS "relativePath",
+        l.version,now() AS "scanStartedAt",${caseFolderIdentitySql} AS "folderIdentity"
         FROM case_locations l JOIN storage_roots r ON r.organization_id=l.organization_id AND r.root_key=l.storage_root_key
         JOIN cases c ON c.organization_id=l.organization_id AND c.id=l.case_id
-        WHERE l.organization_id=$1 AND r.is_active AND NOT c.is_archived AND ($2::uuid IS NULL OR l.case_id>$2) ORDER BY l.case_id LIMIT 100`, [agent.organizationId,cursor ?? null])).rows
+        WHERE l.organization_id=$1 AND r.is_active AND NOT c.is_archived AND l.verification_status='verified'
+          AND ($2::uuid IS NULL OR l.case_id>$2) ORDER BY l.case_id LIMIT 100`, [agent.organizationId,cursor ?? null])).rows
       return { locations: rows, nextCursor: rows.length === 100 ? rows.at(-1)?.caseId : null }
     })
     routes.post('/api/v1/tracking/agent/observations', async (request,reply) => {

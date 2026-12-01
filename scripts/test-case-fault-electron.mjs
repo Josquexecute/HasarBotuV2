@@ -53,7 +53,8 @@ try {
   await main.locator('.app-shell').waitFor()
   const shellOrigin = new URL(main.url()).origin
   await main.goto(shellOrigin + '/dosyalar/' + casco)
-  await main.getByRole('heading', { name: 'Dosya Özeti', exact: true }).waitFor()
+  const detail = main.locator('.case-detail-head').getByText('2026/2', { exact: true })
+  await (stage === 'baseline' ? detail.or(main.getByRole('heading', { name: 'Dosya Özeti', exact: true })).first() : detail).waitFor()
   await app.evaluate(async () => {
     faultShell.window.setBounds({ x: 0, y: 0, width: 1440, height: 900 })
     await faultAssistant.menuWindow.loadURL(faultShell.origin + '/touch-assistant')
@@ -196,7 +197,7 @@ try {
         if (scenario === 'idle') await main.waitForTimeout(8000)
         else {
           for (let n = 0; n < 12; n++) {
-            await panel.getByRole('tab', { name: 'Hızlı not' }).click()
+            await panel.getByRole('tab', { name: /^(Notlar|Hızlı not)$/u }).click()
             const note = panel.getByRole('textbox', { name: 'Hızlı not', exact: true })
             const start = performance.now()
             await note.fill(`Sentetik ölçüm ${trial}-${n}`)

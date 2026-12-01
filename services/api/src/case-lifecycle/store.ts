@@ -55,6 +55,7 @@ interface ActorContext {
   readonly organizationId: string
   readonly actorUserId: string
   readonly requestId: string
+  readonly canApproveKaskoException?: boolean
 }
 interface IdempotencyInput { readonly key: string; readonly requestHash: string; readonly scope: string }
 
@@ -270,11 +271,11 @@ async function requirementSummary(
 
 type PlanOutcome =
   | { readonly kind: 'ok'; readonly operation: CaseLifecycleOperation }
-  | { readonly kind: 'not_found' | 'lifecycle_conflict' | 'location_required' | 'location_not_verified' | 'version_conflict' | 'destination_conflict' | 'active_file_operation' | 'manual_recovery_required' | 'invalid_location' }
+  | { readonly kind: 'not_found' | 'lifecycle_conflict' | 'location_required' | 'location_not_verified' | 'version_conflict' | 'destination_conflict' | 'active_file_operation' | 'manual_recovery_required' | 'invalid_location' | 'exception_forbidden' }
 
 type CommandOutcome =
   | { readonly kind: 'ok'; readonly operation: CaseLifecycleOperation }
-  | { readonly kind: 'not_found' | 'version_conflict' | 'stale' | 'conflict' | 'destination_conflict' }
+  | { readonly kind: 'not_found' | 'version_conflict' | 'stale' | 'conflict' | 'destination_conflict' | 'exception_forbidden' }
 
 export function createCaseLifecycleStore(pool: pg.Pool) {
   const audit = createAuditService()
@@ -393,6 +394,9 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
           current.service_center_id !== null, serviceProfile?.agreement ?? null,
           caseType,
         )
+        const kaskoException = caseType === 'casco' && input.closeMode === 'with_missing_requirements'
+        if (kaskoException && (!actor.canApproveKaskoException || input.kaskoExceptionConfirmed !== true
+          || (input.reason?.trim().length ?? 0) < 3)) return { kind: 'exception_forbidden' }
         const incomplete = summary.missingCount + summary.controlRequiredCount > 0
         const blockers = input.closeMode === 'normal' && incomplete ? ['requirements_incomplete'] : []
         const warnings = input.closeMode === 'with_missing_requirements' && incomplete ? ['closing_with_missing_requirements'] : []
@@ -414,10 +418,10 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
         )
         await audit.record(client, {
           organizationId: actor.organizationId, actorUserId: actor.actorUserId, requestId: actor.requestId,
-          action: blockers.length > 0 ? 'case_lifecycle.close_blocked' : input.closeMode === 'with_missing_requirements' && incomplete
+          action: kaskoException ? 'case_lifecycle.kasko_exception_planned' : blockers.length > 0 ? 'case_lifecycle.close_blocked' : input.closeMode === 'with_missing_requirements' && incomplete
             ? 'case_lifecycle.close_with_missing_requirements' : 'case_lifecycle.close_planned',
           entityType: 'case_lifecycle_operation', entityId: operationId,
-          details: { caseId, closeMode: input.closeMode, archiveBasis: location.source === 'imported' ? 'verified_imported_location' : 'notification_date', missingCount: summary.missingCount, controlRequiredCount: summary.controlRequiredCount,
+          details: { caseId, closeMode: input.closeMode, ...(kaskoException ? { reason: input.reason } : {}), archiveBasis: location.source === 'imported' ? 'verified_imported_location' : 'notification_date', missingCount: summary.missingCount, controlRequiredCount: summary.controlRequiredCount,
             source: { storageRootKey: location.storage_root_key, relativePath: location.relative_path },
             destination: { storageRootKey: location.storage_root_key, relativePath: target.value }, blockers, warnings,
             serviceEligibility: serviceProfile?.agreement ?? null,
@@ -531,7 +535,7 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
     async approve(actor: ActorContext, caseId: string, operationId: string, expectedOperationType: 'close' | 'reopen', input: LifecycleApproveRequest, idem: IdempotencyInput): Promise<CommandOutcome> {
       return withTransaction(pool, async (client): Promise<CommandOutcome> => {
         const selected = await client.query(
-          `SELECT lo.*,c.lifecycle_status,c.workflow_stage,c.version AS case_version,cl.storage_root_key AS location_root,
+          `SELECT lo.*,c.lifecycle_status,c.workflow_stage,c.case_type,c.version AS case_version,cl.storage_root_key AS location_root,
              cl.relative_path AS location_path,cl.verification_status,cl.version AS location_version
            FROM case_lifecycle_operations lo JOIN cases c ON c.id=lo.case_id
            JOIN case_locations cl ON cl.id=lo.expected_location_id
@@ -539,12 +543,16 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
           [actor.organizationId, caseId, operationId],
         )
         const row = selected.rows[0] as (LifecycleRow & {
-          expected_location_id: string; lifecycle_status: string; workflow_stage: string; case_version: number;
+          expected_location_id: string; lifecycle_status: string; workflow_stage: string; case_version: number; case_type: string;
           location_root: string; location_path: string; verification_status: string; location_version: number
         }) | undefined
         if (row === undefined) return { kind: 'not_found' }
         if (row.operation_type !== expectedOperationType) return { kind: 'conflict' }
         if (row.version !== input.expectedVersion) return { kind: 'version_conflict' }
+        const kaskoException = row.case_type === 'casco' && row.operation_type === 'close' && row.closure_mode === 'with_missing_requirements'
+        if (kaskoException && (!actor.canApproveKaskoException || !(await client.query(
+          `SELECT 1 FROM audit_events WHERE organization_id=$1 AND resource_id=$2 AND action='case_lifecycle.kasko_exception_planned'`,
+          [actor.organizationId, row.id])).rowCount)) return { kind: 'exception_forbidden' }
         const retrying = row.status === 'failed' && row.linked_file_operation_id !== null
         if (row.status !== 'approval_required' && !retrying) return { kind: row.status === 'stale' ? 'stale' : 'conflict' }
         const expectedLifecycle = row.operation_type === 'close' ? 'open' : 'closed'
@@ -621,6 +629,10 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
           details: { caseId, linkedFileOperationId: file.operationId, jobId: file.jobId,
             previousLifecycle: row.previous_lifecycle_status, targetLifecycle: row.target_lifecycle_status,
             previousWorkflowStage: row.previous_workflow_stage, targetWorkflowStage: row.target_workflow_stage } })
+        if (kaskoException) await audit.record(client, { ...actor, action: 'case_lifecycle.kasko_exception_approved',
+          entityType: 'case_lifecycle_operation', entityId: operationId,
+          details: { caseId, reason: row.user_reason, jobId: file.jobId, missingCount: row.requirement_snapshot.missingCount,
+            controlRequiredCount: row.requirement_snapshot.controlRequiredCount } })
         const operation = await readDto(client, actor.organizationId, caseId, operationId)
         if (operation === undefined) throw new Error('lifecycle_operation_update_failed')
         const response = caseLifecycleOperationResponseSchema.parse({ operation })

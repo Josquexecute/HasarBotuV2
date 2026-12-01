@@ -13,6 +13,7 @@ import { ingestSbmResult,observeFile,reconcileFiles } from '../src/tracking/stor
 import { encryptToken,GMAIL_SCOPE,GoogleProviderError,validateGoogleClaims,type GoogleConfig,type GoogleProvider } from '../src/tracking/google.js'
 import { syncMailboxes } from '../src/tracking/mail-worker.js'
 import { sbmFixture,sbmNumber } from '../test-support/sbm-fixtures.js'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 
 const url = process.env.TEST_DATABASE_URL
 const describeDb = url ? describe : describe.skip
@@ -503,7 +504,8 @@ describeDb('tracking actual API/database effects (isolated PostgreSQL)',() => {
     try {
       await mkdir(join(root,'http-case'));await writeFile(join(root,'http-case','M POLİÇE.txt'),'closed desktop evidence')
       await pool.query("INSERT INTO storage_roots(id,organization_id,root_key,label) VALUES($1,$2,'http-root','HTTP test root')", [uuidv7(),org])
-      await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path) VALUES($1,$2,$3,'http-root','http-case')", [uuidv7(),org,caseId])
+      await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,'http-root','http-case','verified')", [uuidv7(),org,caseId])
+      await seedFolderIdentity(pool, root, caseId)
       const registration = await app.inject({ method: 'POST',url: '/api/v1/agents',headers: { cookie: managerCookie },payload: { name: 'Tracking test agent' } })
       expect(registration.statusCode,registration.payload).toBe(201)
       const { agent,secret } = registration.json() as { agent: { id: string };secret: string }

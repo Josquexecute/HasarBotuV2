@@ -14,6 +14,7 @@ import { withTransaction } from '../db/executor.js'
 import { createAuditService } from '../audit/service.js'
 import { enqueueVerifyJob } from '../agent/enqueue.js'
 import { hasActiveFieldPhoto } from '../field-photos/active.js'
+import { caseFolderIdentitySql } from './folder-identity.js'
 
 /**
  * Depolama referansi / vaka konumu veri katmani (Paket 12).
@@ -40,6 +41,7 @@ interface LocationRow {
   version: number
   created_at: Date
   updated_at: Date
+  folder_identity?: unknown
 }
 
 interface HistoryRow {
@@ -66,6 +68,7 @@ function locationToDto(row: LocationRow): CaseLocation {
     storageRootKey: row.storage_root_key,
     relativePath: row.relative_path,
     verificationStatus: row.verification_status,
+    ...(row.folder_identity === undefined ? {} : { folderIdentity: row.folder_identity }),
     source: row.source,
     version: row.version,
     createdAt: row.created_at.toISOString(),
@@ -114,9 +117,10 @@ export function createStorageStore(pool: pg.Pool) {
       return (result.rows as RootRow[]).map(rootToDto)
     },
 
-    async findCurrentLocation(organizationId: string, caseId: string): Promise<CaseLocation | undefined> {
+    async findCurrentLocation(organizationId: string, caseId: string, includeFolderIdentity = false): Promise<CaseLocation | undefined> {
       const result = await pool.query(
-        `SELECT ${LOCATION_FIELDS} FROM case_locations WHERE organization_id = $1 AND case_id::text = $2`,
+        `SELECT ${LOCATION_FIELDS}${includeFolderIdentity ? ', ' + caseFolderIdentitySql + ' AS folder_identity' : ''}
+         FROM case_locations l WHERE organization_id = $1 AND case_id::text = $2`,
         [organizationId, caseId],
       )
       const row = result.rows[0] as LocationRow | undefined

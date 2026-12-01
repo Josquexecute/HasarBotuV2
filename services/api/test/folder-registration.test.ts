@@ -65,6 +65,13 @@ describeDb('sidecarless physical folder registration', () => {
     expect(await counts()).toEqual(before)
     expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1', [row.id])).rows[0].lifecycle_status).toBe('open')
   })
+  it('defers an unregistered nonstandard folder until an operator has verified its identity', async () => {
+    const folder = { ...observation(), relativePath: '2026 OFİS/Ekim 2026/999SHGAA82' }
+    const before = await counts()
+    expect(await registerAutomaticFolders(pool, automaticPolicy(), [folder], async () => {})).toMatchObject({ created: 0, deferred: 1,
+      issues: [{ sourceFolderId: folder.sourceFolderId, code: 'folder_nonstandard_plate_requires_review' }] })
+    expect(await counts()).toEqual(before)
+  })
   it('requires case-specific review for a second folder even when the insurer name differs', async () => {
     const axa = uuidv7(), allianz = uuidv7()
     await pool.query("INSERT INTO insurers(id,organization_id,name) VALUES($1,$3,'AXA Sigorta'),($2,$3,'Allianz Sigorta')", [axa,allianz,org])

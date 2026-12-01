@@ -75,7 +75,7 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
       json: async () => response.json(), headers: { get: () => null } } as unknown as Response
   }) as unknown as typeof fetch
 
-  async function seedUser(orgId: string, email: string, role: 'admin' | 'secretary'): Promise<string> {
+  async function seedUser(orgId: string, email: string, role: 'admin' | 'secretary' | 'expert'): Promise<string> {
     const id = uuidv7()
     await pool.query(
       'INSERT INTO users (id,organization_id,email,display_name,password_hash) VALUES ($1,$2,$3,$4,$5)',
@@ -115,6 +115,10 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
       await mkdir(join(absolute, directory), { recursive: true })
     }
     await writeFile(join(absolute, 'EVRAK', 'sentetik.txt'), 'sentetik-p21', 'utf8')
+    const workspaceId = uuidv7()
+    await pool.query("INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status) VALUES($1,$2,$3,$4,$5,'ready')",
+      [workspaceId, organizationId, body.case.id, ROOT_KEY, openPath])
+    await writeFile(join(absolute, '.hasarbotu-workspace.json'), JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId }))
     if (withReadyRequirements) {
       for (const type of BASE_TYPES) await seedDocument(body.case.id, type, 'ready')
       await seedPhoto(body.case.id, 'ready')
@@ -214,6 +218,34 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
       url: `/api/v1/cases/${caseId}/lifecycle/${operation.operationType}/${operation.id}/approve`,
       headers: { cookie: adminCookie, [IDEMPOTENCY_KEY_HEADER]: key }, payload: { approved: true, expectedVersion: operation.version } })
   }
+
+  it('blocks incomplete Kasko close and records only an explicit administrator exception', async () => {
+    const { caseId } = await seedCase('34 KSK 112', false)
+    await pool.query("UPDATE cases SET case_type='casco' WHERE id=$1", [caseId])
+    await seedUser(organizationId, 'p21-kasko-expert@test.local', 'expert')
+    const expert = await login('p21-kasko-expert@test.local')
+    const versions = { expectedCaseVersion: 1, expectedLocationVersion: 1 }
+    const normal = await planClose(caseId, { ...versions, closeMode: 'normal' })
+    expect(normal.statusCode).toBe(201)
+    expect(normal.json().operation).toMatchObject({ status: 'blocked', blockers: ['requirements_incomplete'], canApprove: false })
+    const reason = 'Sentetik yönetici istisnası, eksik kontroller ayrıca izlenecek'
+    const exception = { ...versions, closeMode: 'with_missing_requirements', reason }
+    expect((await planClose(caseId, exception)).statusCode).toBe(403)
+    expect((await planClose(caseId, { ...exception, kaskoExceptionConfirmed: true }, expert)).statusCode).toBe(403)
+    const plan = await planClose(caseId, { ...exception, kaskoExceptionConfirmed: true })
+    expect(plan.statusCode).toBe(201)
+    expect(plan.json().operation).toMatchObject({ status: 'approval_required', warnings: ['closing_with_missing_requirements'] })
+    const operation = plan.json().operation
+    const expertApprove = await app.inject({ method: 'POST', url: `/api/v1/cases/${caseId}/lifecycle/close/${operation.id}/approve`,
+      headers: { cookie: expert, [IDEMPOTENCY_KEY_HEADER]: uuidv7() }, payload: { approved: true, expectedVersion: operation.version } })
+    expect(expertApprove.statusCode).toBe(403)
+    expect((await approve(caseId, operation)).statusCode).toBe(202)
+    const events = (await pool.query("SELECT action,actor_user_id,details FROM audit_events WHERE resource_id=$1 AND action LIKE 'case_lifecycle.kasko_exception%' ORDER BY occurred_at", [operation.id])).rows
+    expect(events).toMatchObject([{ action: 'case_lifecycle.kasko_exception_planned', actor_user_id: adminUserId, details: { reason } },
+      { action: 'case_lifecycle.kasko_exception_approved', actor_user_id: adminUserId, details: { reason } }])
+    expect((await runOnce(agentClient, agentConfig)).kind).toBe('reported')
+    expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1', [caseId])).rows[0]).toEqual({ lifecycle_status: 'closed' })
+  })
 
   beforeAll(async () => {
     config = assertTestDatabaseUrl(TEST_URL as string)

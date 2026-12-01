@@ -11,6 +11,34 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(ty
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('operator folder recovery', () => {
+  it('lists automatically archived foreign plates without writing or requiring a plate search', async () => {
+    const fetcher = vi.fn().mockResolvedValue(response({ items: [
+      { ...row, plate: '999SHGAA82', archived: true, registeredIdentity: 'workspace' },
+    ], latestCheck: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<FolderRecovery />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yabancı plaka arşivini denetle' })) })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls[0]?.[0]).toBe('/api/v1/administration/folder-management?archiveAudit=true')
+    expect(fetcher.mock.calls[0]?.[1]?.method ?? 'GET').toBe('GET')
+    expect(screen.getByText('999SHGAA82')).toBeInTheDocument()
+    expect(screen.getByText('Kayıtlı kimlik kanıtı: Çalışma klasörü')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Dosyayı aç' })).not.toBeInTheDocument()
+  })
+  it('can read the rest of an archive audit without losing the earlier results', async () => {
+    const secondId = '019fe084-1ec1-7797-835a-777eb0cc59c4'
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ items: [{ ...row, archived: true }], latestCheck: null, truncated: true, nextArchiveCursor: id }))
+      .mockResolvedValueOnce(response({ items: [{ ...row, caseId: secondId, officeNumber: '2026/865', archived: true }], latestCheck: null, nextArchiveCursor: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<FolderRecovery />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yabancı plaka arşivini denetle' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sonraki arşiv kayıtlarını göster' })) })
+    expect(fetcher.mock.calls[1]?.[0]).toBe(`/api/v1/administration/folder-management?archiveAudit=true&after=${id}`)
+    expect(screen.getByText('2026/863', { selector: 'td' })).toBeInTheDocument()
+    expect(screen.getByText('2026/865', { selector: 'td' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sonraki arşiv kayıtlarını göster' })).not.toBeInTheDocument()
+  })
   it('finds the archived record and waits for a completed worker scan before reporting the result', async () => {
     vi.useFakeTimers()
     const fetcher = vi.fn()

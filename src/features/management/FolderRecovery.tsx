@@ -10,11 +10,12 @@ const statusLabels = {
   manually_archived: 'Elle arşivlenmiş',
 }
 
-function scanResult(data: FolderManagementResponse, latest = false) {
+function scanResult(data: FolderManagementResponse, latest = false, archiveAudit = false) {
   const check = data.latestCheck
   if (!check) return ''
   if (!check.completedAt) return 'Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.'
   const heading = latest ? 'Son ofis taraması ' + new Date(check.completedAt).toLocaleString('tr-TR') + ' tarihinde tamamlandı.' : 'Ofis taraması tamamlandı.'
+  if (archiveAudit) return [heading, `İnceleme listesinde ${data.items.length}${data.truncated ? '+' : ''} kayıt kaldı.`].join(' ')
   const unresolved = data.items.filter(item => item.disposition !== 'removed' && item.status === 'needs_check').length
   return [heading, unresolved ? `Bu plakada hâlâ kontrol gereken ${unresolved} kayıt var.` : 'Arama sonucunda kayıtlı bağlantı durumlarını görebilirsiniz.'].join(' ')
 }
@@ -29,6 +30,7 @@ export function FolderRecovery() {
   const [search, setSearch] = useState('')
   const [data, setData] = useState<FolderManagementResponse | null>(null)
   const [includeRemoved, setIncludeRemoved] = useState(false)
+  const [archiveAudit, setArchiveAudit] = useState(false)
   const [decision, setDecision] = useState<{ item: FolderManagementResponse['items'][number]; action: FolderManagementDecision['action'] } | null>(null)
   const [reason, setReason] = useState<FolderManagementDecision['reason']>('missing_folder')
   const [explanation, setExplanation] = useState('')
@@ -41,19 +43,22 @@ export function FolderRecovery() {
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const load = async (plate: string, signal: AbortSignal) => folderManagementResponseSchema.parse(await trackingRequest(
-    'administration/folder-management?' + new URLSearchParams({ search: plate, includeRemoved: String(includeRemoved) }), undefined, signal))
+  const load = async (plate: string, signal: AbortSignal, audit = archiveAudit, after?: string) => folderManagementResponseSchema.parse(await trackingRequest(
+    'administration/folder-management?' + new URLSearchParams(audit ? { archiveAudit: 'true', ...(after ? { after } : {}) } : { search: plate, includeRemoved: String(includeRemoved) }), undefined, signal))
 
-  async function run(check: boolean) {
+  async function run(check: boolean, audit = archiveAudit, after?: string) {
     const plate = search.trim()
-    if (!plate || controller.current) return
+    if ((!audit && !plate) || controller.current) return
     const current = new AbortController()
     controller.current = current
     setBusy(true); setChecking(check); setError(''); setNotice('')
     try {
       if (!check) {
-        const response = await load(plate, current.signal)
-        if (!current.signal.aborted) { setData(response); setNotice(scanResult(response, true)) }
+        const response = await load(plate, current.signal, audit, after)
+        if (!current.signal.aborted) {
+          const updated = after && data ? { ...response, items: [...data.items, ...response.items] } : response
+          setArchiveAudit(audit); setData(updated); setNotice(scanResult(updated, true, audit))
+        }
       }
       else {
         const requested = folderCheckSchema.parse(await trackingRequest('administration/folder-recovery/check', {}, current.signal))
@@ -65,7 +70,7 @@ export function FolderRecovery() {
           if (current.signal.aborted) return
           setData(response)
           if (response.latestCheck?.id === requested.id && response.latestCheck.completedAt) {
-            setNotice(scanResult(response))
+            setNotice(scanResult(response, false, audit))
             completed = true
             break
           }
@@ -125,24 +130,28 @@ export function FolderRecovery() {
 
   return <section className="office-table-panel folder-recovery">
     <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Plakayla arayın, kayıtlı yolu görün ve gerekirse ofis taraması başlatın.</span></div></header>
-    <form className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false) }}>
-      <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
+    <form className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false, false) }}>
+      <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setArchiveAudit(false); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
       <button className="button button--primary" type="submit" disabled={busy || !search.trim()}>{busy && !checking && !decision ? 'Aranıyor…' : 'Bul'}</button>
+      <button className="button button--secondary" type="button" disabled={busy} onClick={() => { void run(false, true) }}>Yabancı plaka arşivini denetle</button>
       <label><input type="checkbox" checked={includeRemoved} disabled={busy} onChange={event => { setIncludeRemoved(event.target.checked); setData(null); setNotice(''); setError('') }} />Kaldırılanları da göster</label>
     </form>
     <div className="folder-recovery__scan">
       <div className="folder-recovery__actions">
-        <button className="button button--secondary" type="button" disabled={busy || !search.trim()} onClick={() => { void run(true) }}>Kontrol et ve düzelt</button>
+        <button className="button button--secondary" type="button" disabled={busy || (!archiveAudit && !search.trim())} onClick={() => { void run(true) }}>Kontrol et ve düzelt</button>
         {checking && <button type="button" className="button button--secondary" onClick={() => {
           controller.current?.abort(); controller.current = null; setBusy(false); setChecking(false)
           setNotice('Bekleme durduruldu. Sunucudaki tarama devam edebilir; sonucu Bul ile yenileyin.')
         }}>Kontrol sonucunu beklemeyi bırak</button>}
       </div>
       <p>Tarama tüm ofis klasörlerini kapsar. Bir bağlantı, klasör kimliği doğrulanabildiğinde onarılır.</p>
+      {archiveAudit && <p>Otomatik taramanın arşivlediği yabancı plakalar. Kayıtlı kimlik, klasörün hâlâ aynı yerde durduğunu göstermez.</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
     </div>
-    {data?.truncated && <p className="folder-recovery__message">İlk 50 kayıt gösteriliyor. Plakayı tam yazarak aramayı daraltın.</p>}
+    {data?.truncated && !archiveAudit && <p className="folder-recovery__message">İlk 50 kayıt gösteriliyor. Plakayla arayarak listeyi daraltın.</p>}
+    {archiveAudit && data?.nextArchiveCursor && <button className="button button--secondary" type="button" disabled={busy}
+      onClick={() => { void run(false, true, data.nextArchiveCursor ?? undefined) }}>Sonraki arşiv kayıtlarını göster</button>}
     {data && (data.items.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Plaka</th><th>Dosya No</th><th>Kayıtlı Klasör</th><th>Durum</th><th>İşlemler</th></tr></thead>
       <tbody>{data.items.map(item => <tr key={item.caseId}>
         <td>{item.plate}</td><td>{item.officeNumber}</td><td className="folder-recovery__path">{item.relativePath ?? 'Klasör bağlantısı yok'}</td>
@@ -157,6 +166,7 @@ export function FolderRecovery() {
             Hasar dosya no: {item.insurerClaimNumber ?? 'Kayıtlı değil'} · Hasar tarihi: {item.lossDate ?? 'Kayıtlı değil'} · {item.caseType === 'casco' ? 'Kasko' : item.caseType === 'traffic' ? 'Trafik' : 'Tür belirtilmemiş'}<br />
             {item.documentCount} belge · {item.noteCount} not · {item.lifecycleStatus === 'closed' ? 'Kapalı dosya' : 'Açık dosya'}{item.archived ? ' · Arşivde' : ''}</p>
           {item.explanation && <p>Son yönetici açıklaması: {item.explanation}</p>}
+          {archiveAudit && <p>Kayıtlı kimlik kanıtı: {item.registeredIdentity === 'workspace' ? 'Çalışma klasörü' : item.registeredIdentity === 'pcloud' ? 'pCloud kaynak kimliği' : 'Yok'}</p>}
           {item.archived && <p>Arşivdeki dosya, klasörü doğrulanarak geri getirildikten sonra açılabilir.</p>}
           {item.hasActiveOperations && <p>Devam eden klasör veya fotoğraf işlemi var; kayıt değişiklikleri tamamlanmasını bekler.</p>}
           <div className="folder-recovery__actions">

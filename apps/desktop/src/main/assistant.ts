@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
-import { assistantAppearanceSchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, relativePathSchema, storageRootKeySchema } from '@hasarbotu/contracts'
+import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
 import { randomUUID } from 'node:crypto'
-import { readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ASSISTANT_SIZE, assistantEdge, assistantMenuBounds, clampAssistantPosition, isAssistantCommand, isAssistantMenuAction, parseAssistantPosition, type Point } from './assistant-policy.js'
@@ -377,10 +377,14 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   ipcMain.on('hasarbotu:assistant-feedback', handleFeedback)
   ipcMain.handle('hasarbotu:assistant-appearance', handleAppearance)
   ipcMain.handle('hasarbotu:touch-control', handlePlayControl)
-  ipcMain.handle('hasarbotu:open-case-folder', async (event, key: unknown, value: unknown, chooseRoot: unknown) => {
+  ipcMain.handle('hasarbotu:open-case-folder', async (event, key: unknown, value: unknown, chooseRoot: unknown, expected: unknown) => {
     if (!trustedPlayUi(event)) throw new Error('Untrusted caller')
     const rootKey = storageRootKeySchema.parse(key)
     const folder = relativePathSchema.parse(value)
+    const parsedIdentity = caseFolderIdentitySchema.safeParse(expected)
+    if (!parsedIdentity.success) return 'folder_identity_unverified'
+    const identity = parsedIdentity.data
+    if (identity.kind === 'pcloud' && !identity.registrationId) return 'folder_identity_unverified'
     const settings = join(app.getPath('userData'), 'folder-root-' + Buffer.from(rootKey).toString('hex') + '.txt')
     async function directory(base: string) {
       if (!isAbsolute(base)) throw new Error('Invalid root')
@@ -390,6 +394,20 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       if (!child || child.split(/[\\/]/)[0] === '..' || isAbsolute(child) || !(await stat(target)).isDirectory()) throw new Error('Invalid directory')
       return target
     }
+    async function ownsFolder(target: string): Promise<boolean> {
+      try {
+        const marker = join(target, identity.kind === 'workspace' ? workspaceMarkerName : pcloudFolderMarkerName)
+        const info = await lstat(marker)
+        if (!info.isFile() || info.isSymbolicLink() || info.nlink > 1 || info.size > 512) return false
+        const raw = JSON.parse(await readFile(marker, 'utf8'))
+        if (identity.kind === 'workspace') {
+          const data = workspaceMarkerSchema.safeParse(raw)
+          return data.success && data.data.workspaceId === identity.workspaceId
+        }
+        const data = pcloudFolderMarkerSchema.safeParse(raw)
+        return data.success && data.data.registrationId === identity.registrationId && data.data.sourceFolderId === identity.sourceFolderId
+      } catch { return false }
+    }
     if (chooseRoot !== true) {
       const saved = await readFile(settings, 'utf8').catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error
@@ -398,13 +416,16 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       const roots = JSON.parse(process.env.HASARBOTU_AGENT_ROOTS || '{}')
       const configured = roots && Object.hasOwn(roots, rootKey) ? roots[rootKey] : undefined
       const candidates = new Set([saved, typeof configured === 'string' ? configured : undefined])
+      let mismatch = false
       for (const root of candidates) {
         if (!root) continue
         const target = await directory(root).catch(() => undefined)
         if (!target) continue
+        if (!await ownsFolder(target)) { mismatch = true; continue }
         if (await systemShell.openPath(target)) throw new Error('Folder could not be opened')
         return 'opened'
       }
+      if (mismatch) return 'folder_identity_unverified'
       if (saved !== undefined || typeof configured === 'string') return 'folder_unavailable'
     }
 
@@ -413,6 +434,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (selected.canceled || !root) return 'cancelled'
     const target = await directory(root).catch(() => undefined)
     if (!target) return 'folder_unavailable'
+    if (!await ownsFolder(target)) return 'folder_identity_unverified'
     if (await systemShell.openPath(target)) throw new Error('Folder could not be opened')
     const temporary = settings + '.' + randomUUID() + '.tmp'
     try {

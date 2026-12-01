@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -140,13 +140,25 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
     await expect(stat(join(root, '00CCC000'))).rejects.toThrow()
   })
 
-  it('file_operation isi: kaynak VEYA hedeften biri not-ready ise executeFileOperation calismaz (her iki taraf da kontrol edilir)', async () => {
+  it.each([
+    { destinationMismatch: false, freshnessCalls: 2, errorCode: 'case_not_fresh' },
+    { destinationMismatch: true, freshnessCalls: 0, errorCode: 'folder_identity_unverified' },
+  ])('file_operation hedefi $errorCode ile engellenir', async ({ destinationMismatch, freshnessCalls, errorCode }) => {
     vi.mocked(checkCaseFreshness).mockImplementation(async (_config, _rootAbsolute, relativePath) => {
       // Kaynak ready, hedef DEGIL -- ikisi de kontrol edildigini kanitlar.
       if (relativePath === 'kaynak-vaka') return { ready: true, caseStatus: 'ready' }
       return { ready: false, caseStatus: 'unknown', reason: 'case_status_unknown' }
     })
     await mkdir(join(root, 'kaynak-vaka'), { recursive: true })
+    const workspaceId = '01900000-0000-7000-8000-000000000004'
+    await writeFile(join(root, 'kaynak-vaka', '.hasarbotu-workspace.json'), JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId }))
+    if (destinationMismatch) {
+      await mkdir(join(root, 'hedef-vaka'))
+      await writeFile(join(root, 'hedef-vaka', '.hasarbotu-workspace.json'), JSON.stringify({
+        schemaVersion: 'hasarbotu-workspace/1', workspaceId: '01900000-0000-7000-8000-000000000005',
+      }))
+      await writeFile(join(root, 'hedef-vaka', 'other-case.txt'), 'other case data')
+    }
     const job = {
       leaseExpiresAt: new Date(Date.now() + 120_000).toISOString(),
       id: 'job-4',
@@ -156,6 +168,7 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
         operationVersion: 1,
         operationType: 'move_case_workspace',
         source: { storageRootKey: 'test-root', relativePath: 'kaynak-vaka' },
+        folderIdentity: { kind: 'workspace', workspaceId },
         destination: { storageRootKey: 'test-root', relativePath: 'hedef-vaka' },
         strategy: 'atomic_rename',
         plannedAt: new Date().toISOString(),
@@ -172,10 +185,13 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
 
     await runOnce(client, baseConfig())
 
-    expect(checkCaseFreshness).toHaveBeenCalledTimes(2)
-    expect(reportResult).toHaveBeenCalledWith('job-4', expect.objectContaining({ outcome: 'failed', errorCode: 'case_not_fresh' }))
+    expect(checkCaseFreshness).toHaveBeenCalledTimes(freshnessCalls)
+    expect(reportResult).toHaveBeenCalledWith('job-4', expect.objectContaining({ outcome: 'failed', errorCode }))
     // Gercek, bagimsiz dogrulama: kaynak klasoru YERINDE KALDI, tasinmadi.
     const sourceStillThere = await stat(join(root, 'kaynak-vaka'))
     expect(sourceStillThere.isDirectory()).toBe(true)
+    if (destinationMismatch) {
+      await expect(readFile(join(root, 'hedef-vaka', 'other-case.txt'), 'utf8')).resolves.toBe('other case data')
+    }
   })
 })

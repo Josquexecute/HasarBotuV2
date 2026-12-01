@@ -9,6 +9,8 @@ import { reconcileOfficeFolderInventory } from '../src/cases/office-folder-inven
 import { applyFolderRegistration, planFolderRegistration } from '../src/cases/folder-registration.js'
 import type { AutomaticFolderPolicy } from '../src/cases/automatic-folder-registration.js'
 import { createAuditService } from '../src/audit/service.js'
+import { registerAutomaticFolders } from '../src/cases/automatic-folder-registration.js'
+import { listFolderManagement } from '../src/cases/folder-management-store.js'
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip
 describeDb('verified office folder inventory', () => {
@@ -115,7 +117,10 @@ describeDb('verified office folder inventory', () => {
     await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [id])
     await reconcile([manual, { ...replaced, sourceFolderId: '999999' }])
     expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(true)
-    expect((await pool.query('SELECT c.is_archived FROM cases c JOIN case_folder_registrations r ON r.case_id=c.id WHERE r.source_folder_id=$1', [replaced.sourceFolderId])).rows[0].is_archived).toBe(true)
+    const replacement = (await pool.query('SELECT c.id,c.is_archived FROM cases c JOIN case_folder_registrations r ON r.case_id=c.id WHERE r.source_folder_id=$1', [replaced.sourceFolderId])).rows[0]
+    expect(replacement.is_archived).toBe(false)
+    expect((await pool.query("SELECT details->>'reason' AS reason FROM audit_events WHERE resource_id=$1 AND action='case.office_inventory_deferred'", [replacement.id])).rows)
+      .toContainEqual({ reason: 'folder_identity_mismatch' })
   })
   it('defers a case while its workspace is being provisioned, then reconciles it after cancellation', async () => {
     const keep = await register('2026 OFİS/Ekim 2026/27YZA123'), id = uuidv7(), operation = uuidv7()
@@ -181,6 +186,40 @@ describeDb('verified office folder inventory', () => {
     await reconcile([{ ...folder, relativePath: folder.relativePath.replace('Ekim', 'EKIM') }])
     expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(false)
   })
+  it('keeps an unobserved foreign workspace visible and restores only its previously archived verified identity', async () => {
+    const keep = await register('2026 OFİS/Ekim 2026/34RKS789')
+    const path = '2026 OFİS/_EKSİK DOSYALAR/999SHGAA82'
+    const id = uuidv7(), workspaceId = uuidv7()
+    await pool.query(`INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,plate,plate_normalized,workflow_stage,created_at)
+      VALUES($1,$2,2026,1221,'2026/1221','999SHGAA82','999SHGAA82','new_notification',now()-interval '1 day')`, [id, policy.organizationId])
+    await pool.query(`INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status)
+      VALUES($1,$2,$3,'office',$4,'verified')`, [uuidv7(), policy.organizationId, id, path])
+    await pool.query(`INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status)
+      VALUES($1,$2,$3,'office',$4,'ready')`, [workspaceId, policy.organizationId, id, path])
+    const archived = async () => (await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived
+    await reconcile([keep])
+    expect(await archived()).toBe(false)
+    await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [id])
+    await createAuditService().record(pool, { organizationId: policy.organizationId, actorUserId: policy.actorUserId,
+      action: 'case.office_inventory_reconciled', entityType: 'case', entityId: id,
+      details: { managedArchive: true, reason: 'outside_or_missing_office_folder' } })
+    const observed = { relativePath: path, sourceFolderId: '91221', observationHash: 'a'.repeat(64), historicalPayloadAvailable: false }
+    await reconcile([keep, observed])
+    expect(await archived()).toBe(true)
+    const audit = () => listFolderManagement(pool, policy.organizationId, '', false, true)
+    expect((await audit()).items).toEqual([expect.objectContaining({ caseId: id, archived: true, registeredIdentity: 'workspace' })])
+    const identity = { ...observed, workspaceId }
+    await expect(registerAutomaticFolders(pool, policy, [identity], async () => { throw new Error('source_changed') }))
+      .resolves.toMatchObject({ deferred: 1 })
+    await reconcile([keep, observed])
+    expect(await archived()).toBe(true)
+    await expect(registerAutomaticFolders(pool, policy, [identity], async () => {})).resolves.toMatchObject({ existing: 1 })
+    await reconcile([keep, observed])
+    expect(await archived()).toBe(false)
+    expect((await audit()).items).toEqual([])
+    expect(await reconcile([keep, observed])).toMatchObject({ restored: 0 })
+    expect(await archived()).toBe(false)
+  })
   it.each(['traffic', 'casco'] as const)('preserves an unregistered moved %s workspace and audits unresolved identity once', async caseType => {
     const plate = caseType === 'casco' ? '34MOV257' : '06MOV258'
     const old = await register(`2026 OFİS/_EKSİK DOSYALAR/${plate}`)
@@ -207,5 +246,30 @@ describeDb('verified office folder inventory', () => {
     expect((await reconcile([moved])).inventoryDeferred).toBeGreaterThanOrEqual(1)
     expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(true)
     expect((await pool.query('SELECT relative_path FROM case_locations WHERE case_id=$1', [id])).rows[0].relative_path).toBe(old.relativePath)
+  })
+  it('paginates the archive audit without skipping results or including a manual removal', async () => {
+    const organizationId = uuidv7(), actorUserId = uuidv7()
+    await pool.query("INSERT INTO organizations(id,code,name) VALUES($1,'pagination','Synthetic')", [organizationId])
+    await pool.query("INSERT INTO users(id,organization_id,email,display_name) VALUES($1,$2,'pagination@example.test','Synthetic')", [actorUserId, organizationId])
+    const actor = { organizationId, actorUserId }
+    const ids = Array.from({ length: 51 }, () => uuidv7()).sort()
+    await pool.query(`INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,plate,plate_normalized,is_archived,workflow_stage)
+      SELECT id,$1,2026,2000+seq,'2026/' || (2000+seq),'999AUD' || seq,'999AUD' || seq,true,'new_notification'
+      FROM unnest($2::uuid[]) WITH ORDINALITY a(id,seq)`, [organizationId, ids])
+    for (const id of ids) await createAuditService().record(pool, { ...actor,
+      action: 'case.office_inventory_reconciled', entityType: 'case', entityId: id,
+      details: { managedArchive: true, reason: 'outside_or_missing_office_folder' } })
+    await createAuditService().record(pool, { ...actor,
+      action: 'case.folder_management_changed', entityType: 'case', entityId: ids[1]!, details: { disposition: 'removed' } })
+    const first = await listFolderManagement(pool, organizationId, '', true, true)
+    expect(first.items.map(item => item.caseId)).toEqual(ids.filter((_, index) => index !== 1))
+    expect(first.nextArchiveCursor).toBeNull()
+    await createAuditService().record(pool, { ...actor,
+      action: 'case.folder_management_changed', entityType: 'case', entityId: ids[1]!, details: { disposition: 'recovery_requested' } })
+    const page = await listFolderManagement(pool, organizationId, '', false, true)
+    expect(page.items.map(item => item.caseId)).toEqual(ids.slice(0, 50))
+    const next = await listFolderManagement(pool, organizationId, '', false, true, page.nextArchiveCursor!)
+    expect(next.items.map(item => item.caseId)).toEqual(ids.slice(50))
+    expect(next.nextArchiveCursor).toBeNull()
   })
 })

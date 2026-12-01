@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { matchSourceFolderInsurer, parseSourcePlateFolderName } from '../src/source-plate-folder.js'
 describe('physical plate folder annotations', () => {
+  it.each([['999SHGAA82', '999SHGAA82'], ['999SHGAA82 - 2', '999SHGAA82'], ['AB-123-CD', 'AB-123-CD']])('recognizes the complete nonstandard plate folder %s', (name, plate) => {
+    expect(parseSourcePlateFolderName(name)?.plate).toBe(plate)
+  })
   it.each(['34ABC123', '34 ABC 123 - 2', '34ABC123(AVUKATLI)', '34ABC123 (AVUKATLI)', '34ABC123----SİGORTA', '34ABC123 ZURICH', '34ABC123-AXA SİGORTA', '34ABC123_ALLIANZ', '34ABC123–ZURICH'])('recognizes %s without using annotations as vehicle data', name => {
     expect(parseSourcePlateFolderName(name)?.plate).toBe('34 ABC 123')
   })

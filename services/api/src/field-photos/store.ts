@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import { withTransaction } from '../db/executor.js'
 import { createAuditService } from '../audit/service.js'
 import type { AuthedAgent } from '../agent/auth.js'
+import { caseFolderIdentitySql } from '../storage/folder-identity.js'
 
 type Actor = { organizationId: string; actorUserId: string; requestId: string }
 type UploadInput = z.infer<typeof fieldUploadInitSchema>
@@ -42,7 +43,8 @@ export function createFieldPhotoStore(pool: pg.Pool, directory: string) {
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('unsafe_field_photo_directory')
   }
   async function location(db: pg.PoolClient, organizationId: string, caseId: string) {
-    const row = (await db.query(`SELECT l.storage_root_key,l.relative_path,l.version,c.lifecycle_status,(${activeOperationSql}) busy
+    const row = (await db.query(`SELECT l.storage_root_key,l.relative_path,l.version,c.lifecycle_status,(${activeOperationSql}) busy,
+      ${caseFolderIdentitySql} AS folder_identity
       FROM cases c JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
       JOIN storage_roots r ON r.organization_id=l.organization_id AND r.root_key=l.storage_root_key AND r.is_active
       WHERE c.organization_id=$1 AND c.id=$2 AND NOT c.is_archived AND l.verification_status='verified' FOR UPDATE OF c`, [organizationId, caseId])).rows[0]
@@ -176,12 +178,14 @@ export function createFieldPhotoStore(pool: pg.Pool, directory: string) {
           ORDER BY f.created_at LIMIT 1 FOR UPDATE SKIP LOCKED`, [agent.organizationId])).rows
         const row = candidates[0]
         if (!row) return null
+        let folderIdentity: unknown
         try {
           const current = await location(db, agent.organizationId, row.case_id)
           if ((await db.query("SELECT 1 FROM field_photo_uploads WHERE case_id=$1 AND id<>$2 AND status='processing' AND lease_expires_at>=now()", [row.case_id, row.id])).rowCount) return null
           // Moves between receiving and processing are safe: only the current verified folder is used.
           if (row.output_file_name && (current.version !== row.location_version || current.relative_path !== row.relative_path)) fail('case_location_changed')
           row.location_version = current.version; row.relative_path = current.relative_path; row.storage_root_key = current.storage_root_key
+          folderIdentity = current.folder_identity
         } catch (error) {
           if (!(error instanceof FieldPhotoError)) throw error
           await db.query("UPDATE field_photo_uploads SET status='failed',last_error_code=$2,updated_at=now() WHERE id=$1", [row.id, error.code])
@@ -191,7 +195,8 @@ export function createFieldPhotoStore(pool: pg.Pool, directory: string) {
         await db.query(`UPDATE field_photo_uploads SET status='processing',leased_by_agent_id=$2,lease_token=$3,lease_expires_at=now()+interval '180 seconds',attempt_count=attempt_count+1,
           storage_root_key=$4,relative_path=$5,location_version=$6,updated_at=now() WHERE id=$1`, [row.id, agent.id, token, row.storage_root_key, row.relative_path, row.location_version])
         return fieldPhotoJobSchema.parse({ id: row.id, caseId: row.case_id, kind: row.kind, contentHash: row.content_hash, byteSize: row.byte_size,
-          storageRootKey: row.storage_root_key, relativePath: outputDirectory(row), leaseToken: token, outputFileName: row.output_file_name })
+          storageRootKey: row.storage_root_key, relativePath: outputDirectory(row), caseFolder: row.relative_path,
+          folderIdentity, leaseToken: token, outputFileName: row.output_file_name })
       })
     },
     async originalForAgent(agent: AuthedAgent, id: string, token: string) {

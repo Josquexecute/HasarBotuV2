@@ -11,6 +11,8 @@ const messages: Readonly<Record<string, string>> = {
   case_closed: 'Kapalı dosyanın klasörü salt okunurdur.',
   case_busy: 'Bu dosyanın klasöründe başka bir işlem sürüyor.',
   case_not_fresh: 'Dosyalar henüz eşitlenmedi. Biraz sonra yeniden deneyin.',
+  folder_identity_required: 'Klasör kimliği eksik. Klasör Bağlantıları’nı kontrol edin.',
+  folder_identity_unverified: 'Klasör kimliği doğrulanamadı.',
   file_exists: 'Aynı adlı bir dosya var.',
   upload_capacity: 'Yükleme kapasitesi dolu. Biraz sonra yeniden deneyin.',
 }
@@ -31,7 +33,7 @@ async function responseError(response: Response): Promise<Extract<CaseFolderBrow
   const message = response.status === 401 ? 'Oturumunuz sona erdi. Yeniden giriş yapın.'
     : response.status === 403 ? 'Bu işlem için yetkiniz yok.'
       : messages[code] ?? 'Merkezi dosya işlemi tamamlanamadı. Yeniden deneyin.'
-  return { kind: 'error', message, ...([401, 403].includes(response.status) || ['location_not_found', 'location_changed'].includes(code) ? { reset: true } : {}) }
+  return { kind: 'error', message, ...([401, 403].includes(response.status) || ['location_not_found', 'location_changed', 'folder_identity_required', 'folder_identity_unverified'].includes(code) ? { reset: true } : {}) }
 }
 
 export async function browseCaseFiles(request: CaseFolderBrowseRequest): Promise<CaseFolderBrowseResult> {

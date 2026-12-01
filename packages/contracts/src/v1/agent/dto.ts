@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { idSchema, relativePathSchema, storageRootKeySchema, utcDateTimeSchema } from '../../common/primitives.js'
 import { byteSizeSchema, sha256HexSchema } from '../documents/dto.js'
+import { caseFolderGuardSchema, caseFolderIdentitySchema } from '../storage/folder-identity.js'
 import {
   fileOperationStrategySchema,
   fileOperationTypeSchema,
@@ -68,6 +69,8 @@ export const verificationJobPayloadSchema = z.strictObject({
   kind: z.enum(['file', 'directory']),
   declaredHash: sha256HexSchema.nullable(),
   declaredSize: byteSizeSchema.nullable(),
+  folderIdentity: caseFolderIdentitySchema.nullable().optional(),
+  caseFolderGuard: caseFolderGuardSchema.nullable().optional(),
 })
 export const workspaceJobPayloadSchema = z.strictObject({
   storageRootKey: storageRootKeySchema,
@@ -88,6 +91,7 @@ export const fileOperationJobPayloadSchema = z.strictObject({
   operationVersion: z.number().int().min(1),
   operationType: fileOperationTypeSchema,
   source: logicalStorageReferenceSchema,
+  folderIdentity: caseFolderIdentitySchema.nullable().optional(),
   destination: logicalStorageReferenceSchema,
   strategy: fileOperationStrategySchema,
   plannedAt: utcDateTimeSchema,
@@ -99,6 +103,7 @@ export const fileOperationCleanupJobPayloadSchema = z.strictObject({
   operationId: idSchema,
   operationVersion: z.number().int().min(1),
   source: logicalStorageReferenceSchema,
+  folderIdentity: caseFolderIdentitySchema.nullable().optional(),
   destination: logicalStorageReferenceSchema,
   manifestHash: sha256HexSchema,
   fileCount: z.number().int().min(0),
@@ -111,6 +116,7 @@ export const pdfTextExtractionJobPayloadSchema = z.strictObject({
   extractionVersion: z.number().int().min(1),
   storageRootKey: storageRootKeySchema,
   relativePath: relativePathSchema,
+  caseFolderGuard: caseFolderGuardSchema.nullable().optional(),
   declaredHash: sha256HexSchema,
   declaredSize: byteSizeSchema,
   parserVersion: pdfParserVersionSchema,
@@ -129,6 +135,7 @@ export const policyOcrJobPayloadSchema = z.strictObject({
   textExtractionId: idSchema,
   storageRootKey: storageRootKeySchema,
   relativePath: relativePathSchema,
+  caseFolderGuard: caseFolderGuardSchema.nullable().optional(),
   declaredHash: sha256HexSchema,
   declaredSize: byteSizeSchema,
   languageMode: policyOcrLanguageModeSchema,

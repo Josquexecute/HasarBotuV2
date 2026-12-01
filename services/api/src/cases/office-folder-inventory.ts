@@ -43,6 +43,8 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       [policy.organizationId, policy.storageRootKey])).rowCount) throw new Error('folder_active_root_required')
     const rows = (await client.query(`SELECT c.id,c.plate_normalized,c.is_archived,c.lifecycle_status,c.workflow_stage,c.version,
       l.relative_path,r.source_folder_id,m.details->>'disposition' management_disposition,
+      EXISTS(SELECT 1 FROM case_workspace_provisionings w WHERE w.organization_id=c.organization_id
+        AND w.case_id=c.id AND w.status='ready') AS ready_workspace,
       (SELECT a.details FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
         AND a.action='case.office_inventory_reconciled' ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1) previous_inventory,
       (SELECT a.details FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
@@ -68,12 +70,19 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       if (row.management_disposition === 'removed'
         || row.is_archived && !row.previous_inventory?.managedArchive && row.management_disposition !== 'recovery_requested') continue
       const observed = row.relative_path ? byPath.get(key(row.relative_path)) : undefined
-      if (observed && registeredOwners.has(observed.sourceFolderId) && registeredOwners.get(observed.sourceFolderId) !== row.id) {
+      if ((!observed && row.ready_workspace && !row.source_folder_id) || (observed && (!row.source_folder_id
+        || row.source_folder_id !== observed.sourceFolderId || registeredOwners.get(observed.sourceFolderId) !== row.id))) {
         result.inventoryDeferred++
+        const reason = row.source_folder_id ? 'folder_identity_mismatch' : 'folder_identity_unproven'
+        const evidenceDigest = createHash('sha256').update(JSON.stringify([reason, row.source_folder_id, observed?.sourceFolderId])).digest('hex')
+        if (row.previous_deferred?.evidenceDigest !== evidenceDigest || row.previous_deferred?.caseVersion !== row.version) {
+          await audit.record(client, { organizationId: policy.organizationId, actorUserId: policy.actorUserId,
+            requestId: 'office-inventory-' + scanStartedAt, action: 'case.office_inventory_deferred', entityType: 'case', entityId: row.id,
+            details: { reason, evidenceDigest, caseVersion: row.version, visibilityPreserved: true } })
+        }
         continue
       }
-      const present = observed && (!row.source_folder_id || row.source_folder_id === observed.sourceFolderId)
-        && plateSearchKey(parseSourcePlateFolderName(observed.relativePath.split('/').at(-1)!)!.plate) === row.plate_normalized
+      const present = observed !== undefined
       // A failed identity check during a move is not evidence that the case was
       // deleted. Keep its visibility until relocation can be independently proved.
       // Never bind, restore or expose another case using a plate match alone.

@@ -8,6 +8,7 @@ import { caseFileAgentCommand, caseFileChunkBytes, type CaseFileAgentConnection 
 import { CaseFilesError, createCaseFileOperations } from './case-files.js'
 import type { AgentConfig } from './config.js'
 import { checkCaseFreshness } from './freshness-gate-client.js'
+import { matchesCaseFolder } from './folder-identity.js'
 
 const maxCommandBytes = 1024 * 1024
 
@@ -34,7 +35,8 @@ export async function startCaseFileServer(config: AgentConfig, connection: CaseF
   if (!config.freshnessGate) throw new Error('The case file server requires the File Agent freshness gate')
   const stage = await mkdtemp(join(tmpdir(), 'hb-case-files-'))
   const operations = createCaseFileOperations(config.roots, stage, async (root, path, destination) =>
-    (await checkCaseFreshness(config.freshnessGate, root, path, destination ? { operation: 'file_destination' } : {})).ready)
+    (await checkCaseFreshness(config.freshnessGate, root, path, destination ? { operation: 'file_destination' } : {})).ready,
+  (root, location) => matchesCaseFolder(root, location.folder, location.folderIdentity, config.freshnessGate))
   const secret = Buffer.from(connection.secret)
   let active = 0
   const server = createServer({ requestTimeout: 125_000 }, (request, reply) => {

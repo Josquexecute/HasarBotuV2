@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
@@ -77,6 +78,8 @@ describeDb('Kasko PDF metin çıkarımı API + gerçek File Agent (gerçek Postg
       (id,organization_id,office_year,office_sequence,office_number,case_type,workflow_stage,plate,plate_normalized,notification_date)
       VALUES ($1,$3,2026,2401,'2026/2401','casco','new_notification','34 P 2401','34P2401','2026-07-14'),($2,$3,2026,2402,'2026/2402','traffic','new_notification','34 P 2402','34P2402','2026-07-14')`, [caseId, trafficCaseId, organizationId])
     const pdf = syntheticTextPdf('KASKO POLICE OZEL SART'); root = await mkdtemp(join(tmpdir(), 'hb-p24-api-')); await mkdir(join(root, 'EVRAK')); await writeFile(join(root, 'EVRAK', 'policy.pdf'), pdf)
+    await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,'test-root','EVRAK','verified')", [uuidv7(), organizationId, caseId])
+    await seedFolderIdentity(pool, root, caseId)
     ;({ docId: documentId, versionId: documentVersionId } = await seedPolicy(caseId, organizationId, 'EVRAK/policy.pdf', pdf)); ({ docId: trafficDocumentId, versionId: trafficVersionId } = await seedPolicy(trafficCaseId, organizationId, 'EVRAK/traffic-policy.pdf', pdf))
     app = buildApp({ loggerEnabled: false, auth: { pool, cookieSecure: false, loginRateLimit: { limit: 1000, windowMs: 60_000 } } }); adminCookie = await login('p24-admin@test.local'); managerCookie = await login('p24-manager@test.local'); secretaryCookie = await login('p24-secretary@test.local'); otherCookie = await login('p24-other@test.local')
     const registered = await app.inject({ method: 'POST', url: AGENTS_ROUTE, headers: { cookie: adminCookie }, payload: { name: 'P24 Extraction Agent' } }); expect(registered.statusCode).toBe(201); const agent = registered.json() as { agent: { id: string }; secret: string }

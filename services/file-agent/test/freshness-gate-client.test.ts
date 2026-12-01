@@ -135,10 +135,13 @@ describe('checkCaseFreshness (real spawn of pcloud-session0-freshness-gate.mjs)'
     const bytes = 'verified claim document'
     await buildCaseFixture('00AAA000', 8101, 111, bytes)
     await writeAttestation(8101, 111, '00AAA000', bytes)
+    expect(await checkCaseFreshness(gateConfig(), targetRoot, '00AAA000', { expectedSourceFolderId: '8302' }))
+      .toMatchObject({ ready: false, reason: 'pcloud_folder_identity_mismatch' })
     const payload = {
       kind: 'file_operation' as const, operationId: '01900000-0000-7000-8000-000000000021', operationVersion: 1,
       operationType: 'move_case_workspace' as const, strategy: 'atomic_rename' as const,
       source: { storageRootKey: 'main', relativePath: '00AAA000' },
+      folderIdentity: { kind: 'pcloud' as const, sourceFolderId: '8301' },
       destination: { storageRootKey: 'main', relativePath: 'CLOSED/00AAA000' },
       plannedAt: new Date(Date.now() + 5000).toISOString(), stagingRelativePath: '.hasarbotu-staging/op-21', temporaryRelativePath: '.hasarbotu-rename-op-21',
     }
@@ -156,6 +159,7 @@ describe('checkCaseFreshness (real spawn of pcloud-session0-freshness-gate.mjs)'
     await writeAttestation(8011, 333, '00REC000', bytes)
     const payload = { kind: 'file_operation' as const, operationId: 'lost-reply-operation', operationVersion: 2,
       operationType: 'rename_case_workspace' as const, source: { storageRootKey: 'main', relativePath: '00REC000' },
+      folderIdentity: { kind: 'pcloud' as const, sourceFolderId: '8211' },
       destination: { storageRootKey: 'main', relativePath: 'closed-case' }, strategy: 'atomic_rename' as const,
       plannedAt: utcDateTimeSchema.parse(new Date(Date.now() + 60_000).toISOString()), stagingRelativePath: '.hasarbotu-staging/lost-reply', temporaryRelativePath: 'temporary-case' }
     expect((await executeFileOperation({ main: targetRoot }, payload)).outcome).toBe('verified')

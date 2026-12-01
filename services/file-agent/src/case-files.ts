@@ -19,7 +19,9 @@ const transferLifetime = 30 * 60_000
 type Transfer = CaseFileUpload & { path: string; file: string; directory: string; expires: number; offset: number; busy: boolean; complete: boolean }
 type Freshness = (root: string, relativePath: string, destination?: boolean) => Promise<boolean>
 
-export function createCaseFileOperations(roots: Readonly<Record<string, string>>, stagingRoot: string, fresh: Freshness) {
+type VerifyIdentity = (root: string, location: CaseFileLocation) => Promise<boolean>
+
+export function createCaseFileOperations(roots: Readonly<Record<string, string>>, stagingRoot: string, fresh: Freshness, verifyIdentity: VerifyIdentity) {
   const transfers = new Map<string, Transfer>()
 
   function pathFor(location: CaseFileLocation, path: readonly string[]) {
@@ -29,8 +31,13 @@ export function createCaseFileOperations(roots: Readonly<Record<string, string>>
     return { root, path: [location.folder, ...path].join('/') }
   }
 
+  async function requireIdentity(root: string, location: CaseFileLocation) {
+    if (!await verifyIdentity(root, location)) throw new CaseFilesError(409, 'folder_identity_unverified')
+  }
+
   async function resolveEntry(location: CaseFileLocation, path: readonly string[], directory: boolean) {
     const scoped = pathFor(location, path)
+    await requireIdentity(scoped.root, location)
     const root = await realpath(scoped.root)
     const target = resolveUnderRoot(root, scoped.path)
     const info = await lstat(target)
@@ -90,7 +97,8 @@ export function createCaseFileOperations(roots: Readonly<Record<string, string>>
 
   async function withTransfer<T>(location: CaseFileLocation, path: readonly string[], input: CaseFileUpload, start: boolean, run: (transfer: Transfer) => Promise<T>) {
     const scoped = pathFor(location, path)
-    const identity = JSON.stringify([scoped.root, scoped.path, location.version])
+    await requireIdentity(scoped.root, location)
+    const identity = JSON.stringify([scoped.root, scoped.path, location.version, location.folderIdentity])
     await removeExpired()
     let transfer = transfers.get(input.id)
     if (!transfer && start) {

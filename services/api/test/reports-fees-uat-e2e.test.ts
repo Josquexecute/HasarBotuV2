@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
@@ -316,6 +317,7 @@ describeDb('Raporlar ve Ücretler uçtan uca UAT: gerçek kapanış → ücret o
     const absolute = join(root, ...openPath.split('/'))
     for (const directory of ['EVRAK', 'HASAR', 'OLAY YERİ', 'ONARIM', 'DEĞER KAYBI']) await mkdir(join(absolute, directory), { recursive: true })
     await writeFile(join(absolute, 'EVRAK', 'sentetik.txt'), 'uat-raporlar-ucretler', 'utf8')
+    await seedFolderIdentity(pool, root, caseId)
     for (const type of BASE_READY_DOCUMENT_TYPES) await seedReadyDocument(caseId, type)
     const expertReportVersionId = await seedReadyDocument(caseId, 'expert_report')
     await seedReadyPhoto(caseId)

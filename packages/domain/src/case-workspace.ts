@@ -1,5 +1,5 @@
 import { parseLocalDate } from './temporal.js'
-import { parsePlateNumber } from './plate-number.js'
+import { parsePlateNumber, plateSearchKey } from './plate-number.js'
 import { parseRelativePath, type RelativePath } from './storage-path.js'
 
 /** Paket 19 vaka çalışma klasörünün değişmez alt klasörleri. */
@@ -46,7 +46,7 @@ export function buildCaseWorkspaceBasePath(notificationDate: string, plate: stri
   if (!parsedPlate.ok) return { ok: false, error: 'invalid_plate' }
 
   const year = Number(notificationDate.slice(0, 4))
-  const compactPlate = String(parsedPlate.value).replaceAll(' ', '')
+  const compactPlate = plateSearchKey(parsedPlate.value)
   const parsedPath = parseRelativePath(`${year} OFİS/_EKSİK DOSYALAR/${compactPlate}`)
   return parsedPath.ok
     ? { ok: true, relativePath: parsedPath.value }

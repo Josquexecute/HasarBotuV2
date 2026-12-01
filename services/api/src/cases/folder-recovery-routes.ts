@@ -14,7 +14,7 @@ export function registerFolderRecoveryRoutes(app: FastifyInstance, { pool }: { p
     if (!session) return
     const input = folderManagementQuerySchema.safeParse(request.query)
     if (!input.success) return reply.code(400).send(failureBody('validation_error', 'Geçerli bir plaka girin.', String(request.id)))
-    return listFolderManagement(pool, session.user.organizationId, input.data.search, input.data.includeRemoved === 'true')
+    return listFolderManagement(pool, session.user.organizationId, input.data.search ?? '', input.data.includeRemoved === 'true', input.data.archiveAudit === 'true', input.data.after)
   })
   // This administration route deliberately accepts archived records. Daily case routes keep their archive guard.
   app.post<{ Params: { recordId: string } }>('/api/v1/administration/folder-management/:recordId/decision', async (request, reply) => {

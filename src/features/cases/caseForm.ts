@@ -15,14 +15,11 @@ export const CASE_STAGE_OPTIONS: readonly { value: CaseStageCode; label: CaseSta
 const NON_ALPHANUMERIC = /[^\p{L}\p{N}]+/gu
 const TURKISH_PLATE_SEGMENTS = /^(\d{2})([A-Z]{1,3})(\d{2,4})$/
 
-/** Domain plaka kanonikalizasyonuyla ayni, UI tarafinda saf on-duzenleme. */
+/** Lightweight form formatting; validation and storage use the domain parser. */
 export function normalizePlateInput(value: string): string {
   const trimmed = value.trim()
-  const searchKey = trimmed.normalize('NFKC').toUpperCase().replace(NON_ALPHANUMERIC, '')
-  const segments = TURKISH_PLATE_SEGMENTS.exec(searchKey)
-  return segments === null
-    ? trimmed.normalize('NFKC').toUpperCase().replace(NON_ALPHANUMERIC, ' ').trim()
-    : `${segments[1]} ${segments[2]} ${segments[3]}`
+  const segments = TURKISH_PLATE_SEGMENTS.exec(trimmed.normalize('NFKC').toUpperCase().replace(NON_ALPHANUMERIC, ''))
+  return segments ? segments.slice(1).join(' ') : trimmed
 }
 
 export function optionalText(value: string): string | undefined {

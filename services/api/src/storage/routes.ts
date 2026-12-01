@@ -79,7 +79,8 @@ export function registerStorageRoutes(app: FastifyInstance, options: StorageRout
       )
     }
 
-    const location = await storageStore.findCurrentLocation(session.user.organizationId, params.data.caseId)
+    const query = request.query as { folderIdentity?: unknown }
+    const location = await storageStore.findCurrentLocation(session.user.organizationId, params.data.caseId, query.folderIdentity === 'true')
     if (location === undefined) {
       return reply.code(404).send(failureBody('not_found', 'Case location not found.', requestId))
     }

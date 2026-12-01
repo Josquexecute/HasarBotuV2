@@ -31,6 +31,62 @@
             "missing"
           ]
         },
+        "folderIdentity": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "workspace"
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "workspaceId"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "pcloud"
+                    },
+                    "sourceFolderId": {
+                      "type": "string",
+                      "maxLength": 24,
+                      "pattern": "^[0-9]+$"
+                    },
+                    "registrationId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(?!.*[.][.])[A-Za-z0-9._-]{1,128}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceFolderId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "source": {
           "type": "string",
           "enum": [

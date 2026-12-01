@@ -39,3 +39,8 @@ describe('Eksist shared mapping', () => {
     expect(matchEksistReference('Ali Veli', [{ id: '1', name: 'Ali' }])).toBeNull()
   })
 })
+it('preserves a nonstandard original plate while keeping SBM domestic padding compatible', () => {
+  expect(parseEksist('Plaka: 999SHGAA82\nMarka: TEST').plate).toBe('999SHGAA82')
+  expect(parseEksist('Plaka: ÄB-123-CD\nMarka: TEST').plate).toBe('ÄB-123-CD')
+  expect(parseEksist('Plaka: 034 - TR2491\nMarka: TEST').plate).toBe('34 TR 2491')
+})

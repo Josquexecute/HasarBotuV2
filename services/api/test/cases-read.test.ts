@@ -239,6 +239,19 @@ describeDb('salt okunur Cases uclari (gercek veritabani)', () => {
     expect((noMatch.json() as { pageInfo: { totalItems: number } }).pageInfo.totalItems).toBe(0)
   })
 
+  it('finds a non-Latin plate by its normalized key and returns its stored spelling', async () => {
+    const id = caseIds.mpa
+    const prior = (await pool.query('SELECT plate,plate_normalized FROM cases WHERE id=$1', [id])).rows[0]
+    try {
+      await pool.query('UPDATE cases SET plate=$2,plate_normalized=$3 WHERE id=$1', [id, 'Ж-Я', 'ЖЯ'])
+      const response = await app.inject({ method: 'GET', url: `${CASES_ROUTE}?search=${encodeURIComponent('жя')}`, headers: { cookie } })
+      expect(response.statusCode).toBe(200)
+      expect(response.json().items).toEqual([expect.objectContaining({ id, plate: 'Ж-Я' })])
+    } finally {
+      await pool.query('UPDATE cases SET plate=$2,plate_normalized=$3 WHERE id=$1', [id, prior.plate, prior.plate_normalized])
+    }
+  })
+
   it('siralama: followUpDate asc (null son) ve officeCaseNumber', async () => {
     const byFollowUp = await app.inject({
       method: 'GET',

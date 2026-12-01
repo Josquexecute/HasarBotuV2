@@ -448,6 +448,7 @@ function CaseDetail() {
         ? <CloseCaseModal onClose={() => setCloseModalOpen(false)} />
         : session.user !== null && <CaseLifecycleModal
             item={item}
+            canApproveKaskoException={session.user.roles.includes('admin')}
             onClose={() => setCloseModalOpen(false)}
             onUnauthorized={session.reportUnauthorized}
             onReload={(updated) => {

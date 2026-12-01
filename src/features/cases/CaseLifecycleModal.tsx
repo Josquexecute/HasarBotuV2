@@ -9,6 +9,7 @@ import { CaseClosureChecks } from './CaseClosureChecks'
 
 interface Props {
   readonly item: CaseRecord
+  readonly canApproveKaskoException?: boolean
   readonly onClose: () => void
   readonly onUpdated: (item: CaseRecord) => void
   readonly onUnauthorized: () => void
@@ -52,6 +53,8 @@ function failureMessage(operation: LifecycleOperationRecord): string {
     ambiguous_filesystem_state: 'Birden fazla klasör veya hazırlama alanı bulundu; güvenli hedef belirlenemedi. Manuel kurtarma gerekiyor.',
     case_changed_after_move: 'Fiziksel taşıma sonrasında dosya kaydı değişti. Kapanış kesinleştirilmedi; klasör ve kayıtlar yönetici tarafından eşleştirilmeli.',
     case_not_fresh: 'Klasörün güncelliği doğrulanamadı. Senkronizasyon ve klasör erişimini kontrol edin.',
+    folder_identity_unverified: 'Klasör kimliği doğrulanamadı.',
+    kasko_exception_approval_required: 'Gerekçeli yönetici istisnası gerekiyor.',
     snapshot_changed: 'Önceki işlemden sonra dosya veya klasör kaydı değişti. Güncel dosya bilgilerini yükleyin.',
     requirements_changed: 'Önceki işlemden sonra HasarBotu kayıtları değişti. Güncel dosya bilgilerini yükleyin.',
     access_denied: 'Klasöre erişim izni yok veya Windows erişimi engelliyor. Klasör izinlerini ve depolama bağlantısını kontrol edin.',
@@ -106,9 +109,11 @@ function safeError(error: unknown, hasOperation: boolean): string {
   }
 }
 
-export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, onReload, port }: Props) {
+export function CaseLifecycleModal({ item, canApproveKaskoException = false, onClose, onUpdated, onUnauthorized, onReload, port }: Props) {
   const commands = useMemo(() => port ?? createHttpCaseLifecycleCommandAdapter(), [port])
   const [isReopen] = useState(() => item.lifecycleStatus === 'closed')
+  const kaskoClose = !isReopen && item.type === 'Kasko'
+  const [exceptionReason, setExceptionReason] = useState('')
   const [confirmation, setConfirmation] = useState(EMPTY_CONFIRMATION)
   const [reason, setReason] = useState('')
   const [targetStage, setTargetStage] = useState<Exclude<CaseStageCode, 'closed'>>('new_notification')
@@ -198,7 +203,7 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
     }
   }
 
-  const submit = async (confirmClose = false) => {
+  const submit = async (confirmClose = false, requestException = false) => {
     if (submitting.current || restoring) return
     if (confirmClose && !confirmation.complete) return
     let current = operation
@@ -208,13 +213,13 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
     setCanReload(false)
     setCanRefreshStatus(false)
     try {
-      if (confirmClose && current?.canCancel && current.reason !== PORTAL_CONFIRMATION) {
+      if (confirmClose && current?.canCancel && !kaskoClose && current.reason !== PORTAL_CONFIRMATION) {
         await commands.cancel(item.caseId, current)
         if (!mounted.current) return
         current = null
         setOperation(null)
       }
-      if (current === null) {
+      if (current === null || requestException) {
         if (item.version === undefined) {
           setCanReload(true)
           setMessage('Dosya sürümü bulunamadı. Güncel veriyi yükleyin.')
@@ -229,10 +234,14 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
         }
         current = isReopen
           ? await commands.planReopen(item.caseId, { ...versions, reason: reason.trim(), targetWorkflowStage: targetStage })
-          : await commands.planClose(item.caseId, { ...versions, closeMode: 'with_missing_requirements', reason: PORTAL_CONFIRMATION })
+          : await commands.planClose(item.caseId, requestException
+            ? { ...versions, closeMode: 'with_missing_requirements', reason: exceptionReason.trim(), kaskoExceptionConfirmed: true }
+            : kaskoClose
+              ? { ...versions, closeMode: 'normal', reason: PORTAL_CONFIRMATION }
+              : { ...versions, closeMode: 'with_missing_requirements', reason: PORTAL_CONFIRMATION })
         if (!mounted.current) return
         setOperation(current)
-        if (isReopen) {
+        if (isReopen || kaskoClose) {
           setReplacingOperationId(undefined)
           return
         }
@@ -294,6 +303,7 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
   const completed = operation?.status === 'closed' || operation?.status === 'reopened'
   const recovery = operation?.status === 'manual_recovery_required'
   const confirmClose = !isReopen && (operation === null || operation.status === 'approval_required')
+  const showKaskoException = kaskoClose && operation?.status === 'blocked' && canApproveKaskoException
   const canSubmit = !busy && !restoring && !canReload && !canRefreshStatus && item.lifecycleStatus === (isReopen ? 'closed' : 'open')
   return (
       <ModalFrame className={`modal--case-lifecycle${operation === null ? ' modal--case-lifecycle-form' : ''}`} labelledBy="case-lifecycle-title" onClose={() => { stopPolling(); onClose() }} busy={busy}>
@@ -322,7 +332,7 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
                 <span><strong>{OPERATION_LABELS[operation.status]}</strong>{operation.status === 'cleanup_pending' ? ' · hedef doğrulandı, kaynak temizliği bekliyor' : ''}</span>
               </div>
               {operation.failureReasonCode && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{failureMessage(operation)}</span></div>}
-              <details className="operation-details" open={isReopen || recovery || undefined}>
+              <details className="operation-details" open={isReopen || recovery || kaskoClose || undefined}>
               <summary>Klasör ve HasarBotu kayıtları</summary>
               <dl className="case-lifecycle-paths">
                 <div><dt>Kaynak</dt><dd>{operation.source.storageRootKey} · {operation.source.relativePath}</dd></div>
@@ -352,18 +362,22 @@ export function CaseLifecycleModal({ item, onClose, onUpdated, onUnauthorized, o
                 </li>)}
               </ul>
               <details className="operation-details"><summary>Kontrol bilgileri</summary><dl className="case-lifecycle-paths"><div><dt>Kural sürümleri</dt><dd>{operation.requirementSummary.documentRuleVersion} · {operation.requirementSummary.closureRuleVersion}</dd></div><div><dt>Servis kuralı</dt><dd>{operation.requirementSummary.serviceEligibility?.ruleVersion ?? '—'}</dd></div></dl></details>
-              {operation.warnings.length > 0 && <p className="form-hint">HasarBotu kayıtlarının durumu işlem geçmişinde saklanır.</p>}
+              {kaskoClose && operation.closeMode === 'with_missing_requirements'
+                ? <p className="form-hint">Yönetici istisnası · {operation.reason}</p>
+                : operation.warnings.length > 0 && <p className="form-hint">HasarBotu kayıtlarının durumu işlem geçmişinde saklanır.</p>}
               </details>
               {operation.blockers.length > 0 && !confirmClose && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>Dosyanın kapanışına ilişkin engel var. Güncel dosya bilgilerini yükleyin.</span></div>}
             </div>
           )}
+          {showKaskoException && <label className="form-field"><span>Yönetici istisnası gerekçesi</span><textarea value={exceptionReason} onChange={event => setExceptionReason(event.target.value)} maxLength={500} disabled={busy} /></label>}
           {message && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{message}</span>{canReload && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void reloadLatest()}><RefreshCw size={15} /> Güncel Veriyi Yükle</button>}{canRefreshStatus && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void refreshStatus()}><RefreshCw size={15} /> Durumu yenile</button>}</div>}
         </div>
         <footer className="modal__footer">
           <button className="button button--secondary" type="button" onClick={() => { stopPolling(); onClose() }} disabled={busy}>{operation && (hasResult(operation) || canTrack(operation)) ? 'Pencereyi kapat' : 'Vazgeç'}</button>
           {operation && !canReload && ['stale', 'blocked', 'cancelled', 'failed'].includes(operation.status) && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void reloadLatest()}>Güncel Veriyi Yükle</button>}
+          {showKaskoException && <button className="button button--secondary" type="button" disabled={!canSubmit || exceptionReason.trim().length < 3} onClick={() => void submit(false, true)}>İstisnayı önizle</button>}
           {confirmClose
-            ? <button className="button button--danger" type="button" onClick={() => void submit(true)} disabled={!canSubmit || !confirmation.complete}>{busy ? 'Kapanış başlatılıyor…' : 'Evet, dosyayı kapat'}</button>
+            ? <button className="button button--danger" type="button" onClick={() => void submit(true)} disabled={!canSubmit || !confirmation.complete || (kaskoClose && operation?.closeMode === 'with_missing_requirements' && !canApproveKaskoException)}>{busy ? 'Kapanış başlatılıyor…' : kaskoClose && operation === null ? 'Kapanış önizlemesi oluştur' : 'Evet, dosyayı kapat'}</button>
             : operation === null
             ? <button className="button button--primary" type="button" onClick={() => void submit()} disabled={!canSubmit}>{restoring ? 'İşlem kontrol ediliyor…' : busy ? 'Planlanıyor…' : 'Önizleme Oluştur'}</button>
             : operation.canApprove

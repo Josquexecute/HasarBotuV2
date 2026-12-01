@@ -75,7 +75,7 @@ describeDb('Archived migration fixtures retain history without appearing in oper
   it('offers only active case locations to the real authenticated scanner', async () => {
     await pool.query("INSERT INTO storage_roots(id,organization_id,root_key,label) VALUES($1,$2,'archive-root','Archive Test')", [uuidv7(), org])
     for (const [id, path] of [[archivedId, 'archived'], [activeId, 'active']]) {
-      await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path) VALUES($1,$2,$3,'archive-root',$4)", [uuidv7(), org, id, path])
+      await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,'archive-root',$4,'verified')", [uuidv7(), org, id, path])
     }
     const registered = await app.inject({ method: 'POST', url: '/api/v1/agents', headers: { cookie }, payload: { name: 'Archive Test Scanner' } })
     expect(registered.statusCode).toBe(201)

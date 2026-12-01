@@ -187,6 +187,7 @@ export async function determineSessionSafeCaseStatus({
   attestationStoreDirectory,
   operation,
   workspaceId,
+  expectedSourceFolderId,
 }) {
   assert(typeof targetCaseRoot === 'string' && targetCaseRoot.length > 0, 'TARGET_CASE_ROOT_REQUIRED')
   assert(typeof databasePath === 'string' && databasePath.length > 0, 'DATABASE_PATH_REQUIRED')
@@ -195,6 +196,7 @@ export async function determineSessionSafeCaseStatus({
   assert(typeof attestationStoreDirectory === 'string' && attestationStoreDirectory.length > 0, 'ATTESTATION_STORE_DIRECTORY_REQUIRED')
   assert(operation === undefined || operation === 'workspace' || operation === 'file_destination', 'OPERATION_INVALID')
   assert(workspaceId === undefined || (operation === 'workspace' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId)), 'WORKSPACE_IDENTITY_INVALID')
+  assert(expectedSourceFolderId === undefined || (operation === undefined && /^[0-9]+$/u.test(expectedSourceFolderId)), 'PCLOUD_FOLDER_IDENTITY_INVALID')
 
   // Provisioning only adds directories. An absent/empty tree has no content
   // revision to attest. Check both inventories before allowing this limited
@@ -230,6 +232,7 @@ export async function determineSessionSafeCaseStatus({
     const topId = resolveTopLevelFolderId(database, topLevelFolderName)
     const caseFolderId = resolveFolderIdByRelativeDirParts(database, topId, caseRelativeParts)
     assert(caseFolderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
+    assert(expectedSourceFolderId === undefined || String(caseFolderId) === expectedSourceFolderId, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
     const conflictNames = findAllConflictNames(database, caseFolderId)
     const dbFiles = enumerateDbFilesUnderFolder(database, caseFolderId)
     const dbFilesByRelativePath = new Map(dbFiles.map((entry) => [entry.relativePath, entry]))
@@ -352,6 +355,7 @@ export async function determineSessionSafeCaseStatus({
     SchemaVersion: 'hasarbotu-pcloud-session0-freshness-gate/1.0.0',
     GeneratedAtUtc: new Date().toISOString(),
     CaseRelativePath: caseRelativePath,
+    CaseFolderId: String(dbContext.caseFolderId),
     CaseStatus: caseStatus,
     Entries: entries,
     ConflictNamesFound: dbContext.conflictNames,
@@ -378,6 +382,7 @@ function parseArguments(argv) {
     '--attestation-store',
     '--operation',
     '--workspace-id',
+    '--expected-source-folder-id',
   ])
   const values = new Map()
   for (let index = 0; index < argv.length; index += 2) {
@@ -387,7 +392,7 @@ function parseArguments(argv) {
     assert(!values.has(key), 'ARGUMENT_DUPLICATE')
     values.set(key, value)
   }
-  for (const key of allowed) if (key !== '--operation' && key !== '--workspace-id') assert(values.has(key), 'ARGUMENT_MISSING')
+  for (const key of allowed) if (!['--operation', '--workspace-id', '--expected-source-folder-id'].includes(key)) assert(values.has(key), 'ARGUMENT_MISSING')
   return {
     targetCaseRoot: values.get('--target-root'),
     topLevelFolderName: values.get('--top-level-folder-name'),
@@ -396,6 +401,7 @@ function parseArguments(argv) {
     attestationStoreDirectory: values.get('--attestation-store'),
     operation: values.get('--operation'),
     workspaceId: values.get('--workspace-id'),
+    expectedSourceFolderId: values.get('--expected-source-folder-id'),
   }
 }
 

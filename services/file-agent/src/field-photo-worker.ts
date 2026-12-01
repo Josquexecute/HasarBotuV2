@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fieldPhotoJobSchema, type FieldPhotoJob, FIELD_PHOTO_MAX_BYTES } from '@hasarbotu/contracts'
+import { checkCaseFolderIdentity } from './folder-identity.js'
 import type { AgentConfig } from './config.js'
 import { checkCaseFreshness } from './freshness-gate-client.js'
 import { assertRealPathUnderRoot, resolveUnderRoot } from './path-resolver.js'
@@ -79,6 +80,14 @@ export async function runFieldPhotoOnce(config: AgentConfig, signal?: AbortSigna
   try {
     const root = config.roots[job.storageRootKey]
     if (!root) throw new Error('storage_unavailable')
+    await lstat(root)
+    const requireIdentity = async () => {
+      if (!job.caseFolder || !job.folderIdentity) throw new Error('case_location_changed')
+      const status = await checkCaseFolderIdentity(root, job.caseFolder, job.folderIdentity, config.freshnessGate)
+      if (status === 'mismatch') throw new Error('case_location_changed')
+      if (status === 'unproven') throw new Error('case_not_fresh')
+    }
+    await requireIdentity()
     const folder = resolveUnderRoot(root, job.relativePath)
     await assertRealPathUnderRoot(root, folder)
     const info = await lstat(folder)
@@ -112,6 +121,7 @@ export async function runFieldPhotoOnce(config: AgentConfig, signal?: AbortSigna
         continue
       }
       const target = resolveUnderRoot(root, `${job.relativePath}/${fileName}`)
+      await requireIdentity()
       await assertRealPathUnderRoot(root, folder)
       const previous = await lstat(target).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error })
       if (previous) {

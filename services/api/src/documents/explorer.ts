@@ -3,12 +3,13 @@ import type pg from 'pg'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
 import {
-  caseFileAgentCommand, caseFileChunkBytes, caseFileCopy, caseFilePath, caseFileRoute, caseFileUploadBytes, caseFileVersion,
+  caseFileAgentCommand, caseFileChunkBytes, caseFileCopy, caseFilePath, caseFileRoute, caseFileUploadBytes, caseFileVersion, caseFolderIdentitySchema,
   type CaseFileAgentCommand, type CaseFileAgentConnection, type CaseFileLocation,
 } from '@hasarbotu/contracts'
 import { requireSession, sendForbidden } from '../auth/guard.js'
 import { createAuthStore } from '../auth/store.js'
 import { withTransaction, type Queryable } from '../db/executor.js'
+import { caseFolderIdentitySql } from '../storage/folder-identity.js'
 
 const paramsSchema = z.strictObject({ caseId: z.uuid() })
 const pathQuery = z.string().default('[]').transform((raw, context) => {
@@ -28,8 +29,8 @@ class ExplorerError extends Error {
 }
 
 async function locate(db: Queryable, organizationId: string, caseId: string, expected: number | undefined, write = false, lock = false): Promise<CaseFileLocation> {
-  const row = (await db.query<CaseFileLocation & { lifecycle_status: string; busy: boolean }>(
-    `SELECT l.storage_root_key AS root,l.relative_path AS folder,l.version,c.lifecycle_status,
+  const row = (await db.query<CaseFileLocation & { lifecycle_status: string; busy: boolean; folder_identity: unknown }>(
+    `SELECT l.storage_root_key AS root,l.relative_path AS folder,l.version,c.lifecycle_status,${caseFolderIdentitySql} AS folder_identity,
       (EXISTS(SELECT 1 FROM case_file_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status NOT IN ('ready','stale','cancelled'))
        OR EXISTS(SELECT 1 FROM case_lifecycle_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status NOT IN ('closed','reopened','blocked','failed','stale','cancelled'))
        OR EXISTS(SELECT 1 FROM case_workspace_provisionings o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status NOT IN ('ready','failed','stale','cancelled'))) AS busy
@@ -41,7 +42,9 @@ async function locate(db: Queryable, organizationId: string, caseId: string, exp
   if (expected !== undefined && row.version !== expected) throw new ExplorerError(409, 'location_changed')
   if (write && row.lifecycle_status === 'closed') throw new ExplorerError(409, 'case_closed')
   if (row.busy) throw new ExplorerError(409, 'case_busy')
-  return { root: row.root, folder: row.folder, version: row.version }
+  const identity = caseFolderIdentitySchema.safeParse(row.folder_identity)
+  if (!identity.success) throw new ExplorerError(409, 'folder_identity_required')
+  return { root: row.root, folder: row.folder, version: row.version, folderIdentity: identity.data }
 }
 
 async function agentRequest(connection: CaseFileAgentConnection, input: CaseFileAgentCommand, bytes?: Buffer, range?: string, ifRange?: string) {

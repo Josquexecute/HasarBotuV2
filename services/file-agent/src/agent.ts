@@ -14,6 +14,7 @@ import { startDocumentTracker } from './document-tracker.js'
 import { lstat } from 'node:fs/promises'
 import { resolveUnderRoot } from './path-resolver.js'
 import { runFieldPhotoOnce } from './field-photo-worker.js'
+import { matchesCaseFolder } from './folder-identity.js'
 
 /**
  * File Agent çalışma döngüsü (Paket 14). Bir işi claim eder, yerel root
@@ -55,74 +56,94 @@ export async function runOnce(client: AgentApiClient, config: AgentConfig): Prom
   let result
   try {
     lease.check()
-    if (job.payload.kind === 'policy_ocr') {
-      const rootAbsolute = config.roots[job.payload.storageRootKey]
+    const payload = job.payload
+    const fileJob = payload.kind === 'file' || payload.kind === 'policy_ocr' || payload.kind === 'pdf_text_extraction'
+    const rootForFileJob = fileJob ? config.roots[payload.storageRootKey] : undefined
+    if (fileJob && (!rootForFileJob || !payload.caseFolderGuard
+      || !await matchesCaseFolder(rootForFileJob, payload.caseFolderGuard.folder, payload.caseFolderGuard.identity, config.freshnessGate))) {
+      result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
+    } else if (payload.kind === 'policy_ocr') {
+      const rootAbsolute = config.roots[payload.storageRootKey]
       if (rootAbsolute === undefined) result = { outcome: 'failed' as const, errorCode: 'unknown_root_mapping' }
       else {
-        result = await extractPolicyOcr(rootAbsolute, job.payload, {
+        result = await extractPolicyOcr(rootAbsolute, payload, {
           onHeartbeat: async (phase) => { await lease.heartbeat(phase) },
           onChunk: async (chunk) => { lease.check(); await client.reportPolicyOcrChunk(job.id, chunk) },
         })
       }
-    } else if (job.payload.kind === 'pdf_text_extraction') {
-      const rootAbsolute = config.roots[job.payload.storageRootKey]
+    } else if (payload.kind === 'pdf_text_extraction') {
+      const rootAbsolute = config.roots[payload.storageRootKey]
       if (rootAbsolute === undefined) result = { outcome: 'failed' as const, errorCode: 'unknown_root_mapping' }
       else {
-        result = await extractPdfText(rootAbsolute, job.payload, {
+        result = await extractPdfText(rootAbsolute, payload, {
           onHeartbeat: async () => { await lease.heartbeat('applying') },
           onChunk: async (chunk) => { lease.check(); await client.reportExtractionChunk(job.id, chunk) },
         })
       }
-    } else if (job.payload.kind === 'file_operation' || job.payload.kind === 'file_operation_cleanup') {
-      const sourceRootAbsolute = config.roots[job.payload.source.storageRootKey]
-      const destinationRootAbsolute = config.roots[job.payload.destination.storageRootKey]
+    } else if (payload.kind === 'file_operation' || payload.kind === 'file_operation_cleanup') {
+      const { source, destination, folderIdentity } = payload
+      const sourceRootAbsolute = config.roots[source.storageRootKey]
+      const destinationRootAbsolute = config.roots[destination.storageRootKey]
       if (sourceRootAbsolute === undefined || destinationRootAbsolute === undefined) {
         result = { outcome: 'failed' as const, errorCode: 'unknown_root_mapping' }
       } else {
-        // Rename/move dokunduğu HER İKİ tarafı (kaynak ve hedef) da fail-
-        // closed kontrol edilir -- biri bile taze değilse işlem yapılmaz.
-        const [sourceFreshness, destinationFreshness] = await Promise.all([
-          checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, job.payload.source.relativePath),
-          checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, job.payload.destination.relativePath, { operation: 'file_destination' }),
-        ])
-        // A rename may finish before its result reaches the API. The executor
-        // recovers only from matching persisted operation evidence and hashes.
-        const recoveringMovedSource = job.payload.kind === 'file_operation'
-          && !sourceFreshness.ready && destinationFreshness.ready
-          && await lstat(resolveUnderRoot(sourceRootAbsolute, job.payload.source.relativePath)).then(
-            () => false,
-            (error: NodeJS.ErrnoException) => {
-              if (error.code === 'ENOENT') return true
-              if (error.code === 'EACCES' || error.code === 'EPERM') return false
-              throw error
-            },
+        const identity = folderIdentity ?? undefined
+        const sourceMissing = await lstat(resolveUnderRoot(sourceRootAbsolute, source.relativePath)).then(
+          () => false, (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return true
+            if (error.code === 'EACCES' || error.code === 'EPERM') return false
+            throw error
+          },
+        )
+        // A completed move with a lost acknowledgement must retain the same
+        // identity at the destination and pass the executor's manifest check.
+        const sourceProof = sourceMissing
+          ? await matchesCaseFolder(destinationRootAbsolute, destination.relativePath, identity, config.freshnessGate)
+          : await matchesCaseFolder(sourceRootAbsolute, source.relativePath, identity, config.freshnessGate)
+        const destinationProof = !sourceProof || sourceMissing
+          || await lstat(resolveUnderRoot(destinationRootAbsolute, destination.relativePath)).then(
+            () => matchesCaseFolder(destinationRootAbsolute, destination.relativePath, identity, config.freshnessGate),
+            (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
           )
-        if ((!sourceFreshness.ready && !recoveringMovedSource) || !destinationFreshness.ready) {
-          result = { outcome: 'failed' as const, errorCode: 'case_not_fresh' }
+        if (!sourceProof || !destinationProof) {
+          result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
         } else {
-          await lease.heartbeat(job.payload.kind === 'file_operation' ? 'applying' : 'cleanup')
-          result = await executeFileOperation(config.roots, job.payload, undefined, lease)
+          const [sourceFreshness, destinationFreshness] = await Promise.all([
+            checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath),
+            checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, destination.relativePath, { operation: 'file_destination' }),
+          ])
+          if ((!sourceFreshness.ready && !sourceMissing) || !destinationFreshness.ready) {
+            result = { outcome: 'failed' as const, errorCode: 'case_not_fresh' }
+          } else {
+            await lease.heartbeat(payload.kind === 'file_operation' ? 'applying' : 'cleanup')
+            result = await executeFileOperation(config.roots, payload, undefined, lease)
+          }
         }
       }
     } else {
-      const rootAbsolute = config.roots[job.payload.storageRootKey]
+      const rootAbsolute = config.roots[payload.storageRootKey]
       if (rootAbsolute === undefined) {
         result = { outcome: 'failed' as const, errorCode: 'unknown_root_mapping' }
-      } else if (job.payload.kind === 'workspace') {
-        const freshness = await checkCaseFreshness(config.freshnessGate, rootAbsolute, job.payload.relativePath, { operation: 'workspace', workspaceId: job.payload.workspaceId })
+      } else if (payload.kind === 'workspace') {
+        const freshness = await checkCaseFreshness(config.freshnessGate, rootAbsolute, payload.relativePath, { operation: 'workspace', workspaceId: payload.workspaceId })
         if (!freshness.ready) {
           result = { outcome: 'failed' as const, errorCode: 'case_not_fresh' }
         } else {
           await lease.heartbeat('applying')
-          result = await provisionCaseWorkspace(rootAbsolute, job.payload, {
+          result = await provisionCaseWorkspace(rootAbsolute, payload, {
             beforeCreate: () => lease.check(),
             onVerifying: async () => {
               await lease.heartbeat('verifying')
             },
           })
         }
+      } else if (payload.kind === 'directory') {
+        const identity = payload.folderIdentity
+        result = identity && await matchesCaseFolder(rootAbsolute, payload.relativePath, identity, config.freshnessGate)
+          ? { outcome: 'verified' as const, observedFolderIdentity: identity }
+          : { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
       } else {
-        result = await verifyTarget(rootAbsolute, job.payload)
+        result = await verifyTarget(rootAbsolute, payload)
       }
     }
 
@@ -135,6 +156,7 @@ export async function runOnce(client: AgentApiClient, config: AgentConfig): Prom
       ...('observedSize' in result && result.observedSize !== undefined
         ? { observedSize: result.observedSize }
         : {}),
+      ...('observedFolderIdentity' in result ? { observedFolderIdentity: result.observedFolderIdentity } : {}),
       ...('errorCode' in result && result.errorCode !== undefined
         ? { errorCode: result.errorCode }
         : {}),

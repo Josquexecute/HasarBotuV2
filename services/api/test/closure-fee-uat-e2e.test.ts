@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
@@ -262,6 +263,7 @@ describeDb('Kapanış ve Ücret uçtan uca UAT: kapanış -> nihai rapor ücret 
       await mkdir(join(absolute, directory), { recursive: true })
     }
     await writeFile(join(absolute, 'EVRAK', 'sentetik.txt'), 'uat-kapanis-ucret', 'utf8')
+    await seedFolderIdentity(pool, root, caseId)
 
     // Kapanış için gerçek doğrulanmış (ready) kanıt: belge/fotoğraf ready
     // doğrulaması PERT ve İşçilik UAT'larında gerçek File Agent döngüsüyle

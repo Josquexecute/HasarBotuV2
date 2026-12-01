@@ -4,10 +4,11 @@ import { promisify } from 'node:util'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isTemporaryTrackedFile } from '@hasarbotu/domain'
-import { AGENT_ID_HEADER, AGENT_SECRET_HEADER, trackingLocationsSchema, type TrackingFile } from '@hasarbotu/contracts'
+import { AGENT_ID_HEADER, AGENT_SECRET_HEADER, pcloudFolderMarkerName, trackingLocationsSchema, workspaceMarkerName, type CaseFolderIdentity, type TrackingFile } from '@hasarbotu/contracts'
 import type { AgentConfig } from './config.js'
 import { assertRealPathUnderRoot, resolveUnderRoot } from './path-resolver.js'
 import { createWindowsFileHasher } from './windows-file-hasher.js'
+import { matchesCaseFolder } from './folder-identity.js'
 
 const execFileAsync = promisify(execFile)
 const TRACKING_METADATA_DIRECTORIES = new Set(['_HASARBOTU','_HASARBOTU_OFFICE'])
@@ -36,7 +37,7 @@ export async function hashClosedFile(path: string): Promise<{ hash: string; size
   } finally { await handle.close() }
 }
 
-type Location = { caseId: string;storageRootKey: string;relativePath: string;version: number;scanStartedAt?: string }
+type Location = { caseId: string;storageRootKey: string;relativePath: string;version: number;scanStartedAt?: string;folderIdentity?: CaseFolderIdentity | null | undefined }
 interface Candidate { fingerprint: string; stableSince: number; acknowledgedAt: number | null }
 export interface TrackingClient {
   locations(cursor?: string): Promise<{ locations: Location[];nextCursor: string | null }>
@@ -62,7 +63,7 @@ export function createTrackingClient(config: AgentConfig): TrackingClient {
   }
 }
 
-export function createDocumentTracker(client: TrackingClient, roots: Readonly<Record<string,string>>, options: { settleMs?: number;now?: () => number;hashFile?: typeof hashClosedFile;onError?: (code: string) => void;onProgress?: () => Promise<void> } = {}) {
+export function createDocumentTracker(client: TrackingClient, roots: Readonly<Record<string,string>>, options: { settleMs?: number;now?: () => number;hashFile?: typeof hashClosedFile;onError?: (code: string) => void;onProgress?: () => Promise<void>;verifyFolder?: (root: string, location: Location) => Promise<boolean> } = {}) {
   const candidates = new Map<string,Candidate>()
   const now = options.now ?? Date.now
   const settleMs = options.settleMs ?? 30_000
@@ -72,6 +73,7 @@ export function createDocumentTracker(client: TrackingClient, roots: Readonly<Re
     let complete = true
     const root = roots[location.storageRootKey]
     if (!root) { options.onError?.('tracking_root_unmapped'); return }
+    if (options.verifyFolder && !await options.verifyFolder(root, location)) { options.onError?.('folder_identity_unverified'); return }
     const directory = resolveUnderRoot(root,location.relativePath)
     await assertRealPathUnderRoot(root,directory)
     async function walk(path: string,relative: string): Promise<void> {
@@ -80,7 +82,7 @@ export function createDocumentTracker(client: TrackingClient, roots: Readonly<Re
       if (stat.isSymbolicLink()) return
       if (stat.isDirectory()) {
         for (const entry of await readdir(path,{ withFileTypes: true })) {
-          if (isTemporaryTrackedFile(entry.name) || entry.isSymbolicLink()) continue
+          if ([workspaceMarkerName, pcloudFolderMarkerName].includes(entry.name.toLowerCase()) || isTemporaryTrackedFile(entry.name) || entry.isSymbolicLink()) continue
           if (entry.isDirectory() && TRACKING_METADATA_DIRECTORIES.has(entry.name.toUpperCase())) continue
           try { await walk(join(path,entry.name),`${relative}/${entry.name}`) }
           catch { complete = false;options.onError?.('tracking_file_unavailable') }
@@ -139,6 +141,7 @@ export function startDocumentTracker(config: AgentConfig, signal?: AbortSignal, 
   let lastHealthAt = 0
   const hasher = process.platform === 'win32' ? createWindowsFileHasher() : undefined
   const tracker = createDocumentTracker(createTrackingClient(config),config.roots,{
+    verifyFolder: (root, location) => matchesCaseFolder(root, location.relativePath, location.folderIdentity ?? undefined, config.freshnessGate),
     ...(hasher ? { hashFile: hasher.hashFile } : {}),
     onError: (code) => { healthy = false;onError?.(code) },
     // Large trees can take longer than the API's three-minute stale threshold.

@@ -10,6 +10,7 @@ export const closePlanRequestSchema = z.strictObject({
   expectedCaseVersion: entityVersionSchema,
   expectedLocationVersion: entityVersionSchema,
   closeMode: closeModeSchema,
+  kaskoExceptionConfirmed: z.literal(true).optional(),
   replaceFailedOperationId: z.string().uuid().optional(),
   reason: lifecycleReasonSchema.optional(),
 }).superRefine((value, context) => {

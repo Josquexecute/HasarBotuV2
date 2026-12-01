@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { idSchema, relativePathSchema, storageRootKeySchema } from '../common/primitives.js'
+import { caseFolderIdentitySchema } from './storage/folder-identity.js'
 
 export const FIELD_PHOTO_MAX_BYTES = 40 * 1024 * 1024
 export const FIELD_PHOTO_CHUNK_BYTES = 256 * 1024
@@ -26,6 +27,7 @@ export const fieldPhotoJobSchema = z.strictObject({
   id: idSchema, caseId: idSchema, kind: fieldPhotoKindSchema, contentHash: z.string().regex(/^[a-f0-9]{64}$/u),
   byteSize: z.number().int().positive().max(FIELD_PHOTO_MAX_BYTES),
   storageRootKey: storageRootKeySchema, relativePath: relativePathSchema, leaseToken: z.uuid(),
+  caseFolder: relativePathSchema.optional(), folderIdentity: caseFolderIdentitySchema.nullable().optional(),
   outputFileName: z.string().nullable(),
 })
 export type FieldPhotoJob = z.infer<typeof fieldPhotoJobSchema>

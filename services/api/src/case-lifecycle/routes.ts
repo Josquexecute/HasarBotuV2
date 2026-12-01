@@ -92,7 +92,7 @@ export function registerCaseLifecycleRoutes(app: FastifyInstance, options: CaseL
       return reply.code(replay.responseStatus).send(replay.responseBody)
     }
     try {
-      const actor = { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId }
+      const actor = { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId, canApproveKaskoException: session.user.roles.includes('admin') }
       const idem = { key, requestHash, scope }
       const outcome = kind === 'close'
         ? await store.planClose(actor, params.data.caseId, body.data as never, idem)
@@ -104,6 +104,7 @@ export function registerCaseLifecycleRoutes(app: FastifyInstance, options: CaseL
           return reply.code(raced.responseStatus).send(raced.responseBody)
         }
       }
+      if (outcome.kind === 'exception_forbidden') return reply.code(403).send(failureBody('forbidden', 'An administrator must explicitly confirm and justify the Kasko exception.', requestId))
       if (outcome.kind === 'not_found') return reply.code(404).send(failureBody('not_found', 'Case not found.', requestId))
       if (outcome.kind === 'version_conflict') return reply.code(409).send(failureBody('version_conflict', 'Case or location version changed.', requestId))
       if (outcome.kind === 'lifecycle_conflict') return reply.code(409).send(failureBody('lifecycle_conflict', 'Case lifecycle does not permit this operation.', requestId))
@@ -169,7 +170,7 @@ export function registerCaseLifecycleRoutes(app: FastifyInstance, options: CaseL
       return reply.code(replay.responseStatus).send(replay.responseBody)
     }
     try {
-      const actor = { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId }
+      const actor = { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId, canApproveKaskoException: session.user.roles.includes('admin') }
       const idem = { key, requestHash, scope }
       const outcome = kind === 'approve'
         ? await store.approve(actor, params.data.caseId, params.data.operationId, expectedOperationType ?? 'close', body.data as never, idem)
@@ -181,6 +182,7 @@ export function registerCaseLifecycleRoutes(app: FastifyInstance, options: CaseL
           return reply.code(raced.responseStatus).send(raced.responseBody)
         }
       }
+      if (outcome.kind === 'exception_forbidden') return reply.code(403).send(failureBody('forbidden', 'An administrator must explicitly confirm and justify the Kasko exception.', requestId))
       if (outcome.kind === 'not_found') return reply.code(404).send(failureBody('not_found', 'Lifecycle operation not found.', requestId))
       if (outcome.kind === 'version_conflict') return reply.code(409).send(failureBody('version_conflict', 'Lifecycle operation version changed.', requestId))
       if (outcome.kind === 'stale') return reply.code(409).send(failureBody('lifecycle_stale', 'Lifecycle operation snapshot is stale.', requestId))

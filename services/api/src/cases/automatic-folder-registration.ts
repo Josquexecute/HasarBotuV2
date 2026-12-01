@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type pg from 'pg'
 import { z } from 'zod'
 import { idSchema, relativePathSchema, storageRootKeySchema } from '@hasarbotu/contracts'
-import { parseSourcePlateFolderName, plateSearchKey } from '@hasarbotu/domain'
+import { parseSourcePlateFolderName, parseV1PlateFolderName, plateSearchKey } from '@hasarbotu/domain'
 import { applyFolderRegistration, planFolderRegistration, type FolderRegistrationManifest } from './folder-registration.js'
 import { bindProvisionedFolder } from './provisioned-folder-binding.js'
 
@@ -41,6 +41,7 @@ const expectedFailures = new Set([
   'folder_workspace_identity_unknown', 'folder_workspace_pending', 'folder_workspace_location_changed',
   'folder_identity_owner_conflict', 'folder_location_identity_unproven', 'folder_workspace_reserved',
   'folder_existing_plate_requires_reconciliation',
+  'folder_nonstandard_plate_requires_review',
 ])
 
 /** Authorized recurring creation; old folders, case fields and V1 history are never rewritten. */
@@ -102,6 +103,8 @@ export async function registerAutomaticFolders(
       // A distinct physical folder is not proof of a distinct insurance claim.
       // Same-plate decisions require case-specific operator review, not a standing scan policy.
       if (candidateIds.length) throw new Error('folder_existing_plate_requires_reconciliation')
+      // A discovery-only name is insufficient to create a claim for an unknown plate format.
+      if (!parseV1PlateFolderName(plate)) throw new Error('folder_nonstandard_plate_requires_review')
       const manifest: FolderRegistrationManifest = {
         schemaVersion: 'hasarbotu-folder-registration/1', storageRootKey: policy.storageRootKey,
         responsibleUserId: policy.responsibleUserId, expertUserId: policy.expertUserId, decision: policy.decision,

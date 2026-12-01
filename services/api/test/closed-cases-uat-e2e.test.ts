@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
@@ -198,6 +199,7 @@ describeDb('Kapanan Dosyalar uçtan uca UAT: gerçek kapanış/yeniden açma sag
       await mkdir(join(absolute, directory), { recursive: true })
     }
     await writeFile(join(absolute, 'EVRAK', 'sentetik.txt'), 'sentetik-kapanan-uat', 'utf8')
+    await seedFolderIdentity(pool, root, body.case.id)
     for (const type of READY_DOCUMENT_TYPES) await seedDocument(body.case.id, type)
     await seedPhoto(body.case.id)
     await seedApprovedValueLoss(body.case.id)

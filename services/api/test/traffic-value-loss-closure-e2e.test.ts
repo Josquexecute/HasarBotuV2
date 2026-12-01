@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { seedFolderIdentity } from '../test-support/verified-folder.js'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
@@ -216,6 +217,7 @@ describeDb('Değer Kaybı uçtan uca UAT: hesaplama -> revizyon -> onay -> rapor
       await mkdir(join(absolute, directory), { recursive: true })
     }
     await writeFile(join(absolute, 'EVRAK', 'sentetik.txt'), 'uat-deger-kaybi', 'utf8')
+    await seedFolderIdentity(pool, root, caseId)
     agentConfig = {
       apiBaseUrl: '',
       agentId: agent.agent.id,

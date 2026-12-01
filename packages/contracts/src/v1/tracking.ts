@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { TRACKED_DOCUMENT_TYPES } from '@hasarbotu/domain'
 import { DEFAULT_NOTIFICATION_PREFERENCES, notificationPreferencesSchema } from './notification-preferences.js'
+import { caseFolderIdentitySchema } from './storage/folder-identity.js'
 export { inferTrackedDocumentType, TRACKED_DOCUMENT_LABELS } from '@hasarbotu/domain'
 export const trackedDocumentTypeSchema = z.enum(TRACKED_DOCUMENT_TYPES)
 
@@ -21,6 +22,7 @@ export const trackingFileSchema = z.object({
 export type TrackingFile = z.infer<typeof trackingFileSchema>
 export const trackingLocationsSchema = z.object({ locations: z.array(z.object({
   caseId: z.string().uuid(), storageRootKey: z.string(), relativePath: z.string(), version: z.number().int(), scanStartedAt: z.string().datetime(),
+  folderIdentity: caseFolderIdentitySchema.nullable().optional(),
 })), nextCursor: z.string().nullable() })
 export const trackingSnapshotSchema = z.object({
   tramer: z.array(z.object({ id: z.string(), caseId: z.string(), plate: z.string(), officeNumber: z.string(), assignedUserId: z.string(), assignedName: z.string(), applicationNumber: z.string().nullable(), status: tramerStatusSchema, resultText: z.string().nullable(), version: z.number(), updatedAt: z.string().optional(),canEdit: z.boolean() })),

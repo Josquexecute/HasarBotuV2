@@ -7,6 +7,7 @@ import {
   utcDateTimeSchema,
 } from '../../common/primitives.js'
 import { pageInfoSchema } from '../../common/pagination.js'
+import { caseFolderIdentitySchema } from './folder-identity.js'
 
 /**
  * Konum doğrulama durumu (File Agent tarafından güncellenir; bu pakette yalniz
@@ -41,6 +42,7 @@ export const caseLocationSchema = z.strictObject({
   storageRootKey: storageRootKeySchema,
   relativePath: relativePathSchema,
   verificationStatus: locationVerificationStatusSchema,
+  folderIdentity: caseFolderIdentitySchema.nullable().optional(),
   source: locationSourceSchema,
   version: z.number().int().min(1),
   createdAt: utcDateTimeSchema,

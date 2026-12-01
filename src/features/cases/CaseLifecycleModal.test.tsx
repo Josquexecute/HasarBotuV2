@@ -81,6 +81,31 @@ describe('CaseLifecycleModal', () => {
     } finally { view.unmount(); vi.useRealTimers() }
   })
 
+  it('shows Kasko blockers before offering a separately justified administrator exception', async () => {
+    const blocked = { ...planned, status: 'blocked' as const, closeMode: 'normal' as const, blockers: ['requirements_incomplete'], canApprove: false, canCancel: false,
+      requirementSummary: { ...planned.requirementSummary, missingCount: 2, controlRequiredCount: 3 } }
+    const reason = 'Yönetici tarafından gerekçelendirilen sentetik istisna'
+    const port: CaseLifecycleCommandPort = {
+      cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),
+      planClose: vi.fn().mockResolvedValueOnce(blocked).mockResolvedValueOnce({ ...planned, reason }), planReopen: vi.fn(),
+      approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }), readOperation: vi.fn(), readCase: vi.fn(),
+    }
+    render(<CaseLifecycleModal item={{ ...item, type: 'Kasko' }} canApproveKaskoException port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
+    for (const checkbox of await screen.findAllByRole('checkbox')) await userEvent.click(checkbox)
+    await userEvent.click(screen.getByRole('button', { name: 'Kapanış önizlemesi oluştur' }))
+    expect(await screen.findByText('İşlem engellendi')).toBeVisible()
+    expect(screen.getByText('2 eksik')).toBeVisible()
+    expect(screen.getByText('3 kontrol gerekli')).toBeVisible()
+    expect(port.approve).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('Yönetici istisnası gerekçesi'), reason)
+    await userEvent.click(screen.getByRole('button', { name: 'İstisnayı önizle' }))
+    expect(await screen.findByText('Yönetici istisnası · ' + reason)).toBeVisible()
+    expect(port.planClose).toHaveBeenLastCalledWith(item.caseId, expect.objectContaining({ closeMode: 'with_missing_requirements', reason, kaskoExceptionConfirmed: true }))
+    expect(port.approve).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Evet, dosyayı kapat' }))
+    expect(port.approve).toHaveBeenCalledOnce()
+  })
+
   it('replaces an unapproved legacy plan only after portal confirmation', async () => {
     const legacy = { ...planned, id: 'legacy', closeMode: 'normal' as const, reason: null }
     const port: CaseLifecycleCommandPort = {

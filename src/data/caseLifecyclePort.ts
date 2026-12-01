@@ -80,6 +80,7 @@ export interface CaseLifecycleCommandPort {
     readonly expectedCaseVersion: number
     readonly expectedLocationVersion: number
     readonly closeMode: 'normal' | 'with_missing_requirements'
+    readonly kaskoExceptionConfirmed?: true
     readonly replaceFailedOperationId?: string
     readonly reason?: string
   }, idempotencyKey?: string): Promise<LifecycleOperationRecord>

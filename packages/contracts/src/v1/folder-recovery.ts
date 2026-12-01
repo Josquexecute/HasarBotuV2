@@ -21,8 +21,11 @@ export type FolderRecoveryResponse = z.infer<typeof folderRecoveryResponseSchema
 export type FolderCheck = z.infer<typeof folderCheckSchema>
 
 export const folderManagementQuerySchema = folderRecoveryQuerySchema.extend({
+  search: folderRecoveryQuerySchema.shape.search.optional(),
   includeRemoved: z.enum(['true', 'false']).default('false'),
-})
+  archiveAudit: z.literal('true').optional(),
+  after: idSchema.optional(),
+}).refine(input => Boolean(input.search) !== Boolean(input.archiveAudit) && (!input.after || Boolean(input.archiveAudit)))
 export const folderManagementDecisionSchema = z.strictObject({
   action: z.enum(['remove', 'recover', 'dispute']),
   expectedVersion: z.number().int().positive(),
@@ -47,8 +50,10 @@ export const folderManagementResponseSchema = z.strictObject({
     hasActiveOperations: z.boolean(),
     documentCount: z.number().int().nonnegative(),
     noteCount: z.number().int().nonnegative(),
+    registeredIdentity: z.enum(['workspace', 'pcloud']).nullable().optional(),
   })).max(50),
   truncated: z.boolean(),
+  nextArchiveCursor: idSchema.nullable().optional(),
   latestCheck: folderCheckSchema.nullable(),
 })
 export type FolderManagementResponse = z.infer<typeof folderManagementResponseSchema>

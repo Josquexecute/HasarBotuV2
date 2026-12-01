@@ -59,7 +59,7 @@ describeDb('File Agent uçtan uca doğrulama (gerçek DB + geçici dosya)', () =
       method: 'POST',
       url: `/api/v1/cases/${caseId}/documents`,
       headers: { cookie, [IDEMPOTENCY_KEY_HEADER]: uuidv7() },
-      payload: { documentType: 'ruhsat', sourceType: 'upload', originalFileName: 'r.pdf', mimeType: 'application/pdf', byteSize: declaredSize, contentHash: declaredHash, storageRootKey: 'office-primary', relativePath },
+      payload: { documentType: 'ruhsat', sourceType: 'upload', originalFileName: 'r.pdf', mimeType: 'application/pdf', byteSize: declaredSize, contentHash: declaredHash, storageRootKey: 'office-primary', relativePath: 'case/' + relativePath },
     })
     return (res.json() as { version: { id: string } }).version.id
   }
@@ -89,6 +89,11 @@ describeDb('File Agent uçtan uca doğrulama (gerçek DB + geçici dosya)', () =
     const regBody = reg.json() as { agent: { id: string }; secret: string }
 
     root = await mkdtemp(join(tmpdir(), 'hb-e2e-root-'))
+    const workspace = uuidv7()
+    await mkdir(join(root, 'case', 'EVRAK'), { recursive: true })
+    await writeFile(join(root, 'case', '.hasarbotu-workspace.json'), JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId: workspace }))
+    await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,'office-primary','case','verified')", [uuidv7(), orgId, caseId])
+    await pool.query("INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status) VALUES($1,$2,$3,'office-primary','case','ready')", [workspace, orgId, caseId])
     agentConfig = { apiBaseUrl: '', agentId: regBody.agent.id, agentSecret: regBody.secret, roots: { 'office-primary': root }, leaseSeconds: 120, pollIntervalMs: 1000, freshnessGate: undefined }
     client = createAgentApiClient({ baseUrl: '', agentId: regBody.agent.id, secret: regBody.secret, fetchImpl: injectFetch })
   }, 60_000)
@@ -101,8 +106,7 @@ describeDb('File Agent uçtan uca doğrulama (gerçek DB + geçici dosya)', () =
 
   it('gerçek dosya eşleşince pending -> ready (agent gerçek hash hesaplar)', async () => {
     const content = Buffer.from('sentetik ruhsat içeriği '.repeat(1000))
-    await mkdir(join(root, 'EVRAK'), { recursive: true })
-    await writeFile(join(root, 'EVRAK', 'ok.pdf'), content)
+    await writeFile(join(root, 'case', 'EVRAK', 'ok.pdf'), content)
     const versionId = await registerDoc('EVRAK/ok.pdf', sha256(content), content.length)
 
     const result = await runOnce(client, agentConfig)
@@ -116,7 +120,7 @@ describeDb('File Agent uçtan uca doğrulama (gerçek DB + geçici dosya)', () =
 
   it('beyan edilen hash gerçek dosyaya uymazsa ready OLMAZ (failed)', async () => {
     const content = Buffer.from('gerçek içerik')
-    await writeFile(join(root, 'EVRAK', 'bad.pdf'), content)
+    await writeFile(join(root, 'case', 'EVRAK', 'bad.pdf'), content)
     // Beyan edilen hash YANLIŞ (istemci beyanına güvenilmez; agent gerçeği hesaplar).
     const versionId = await registerDoc('EVRAK/bad.pdf', sha256(Buffer.from('BAŞKA içerik')), content.length)
 
@@ -159,7 +163,7 @@ describeDb('File Agent uçtan uca doğrulama (gerçek DB + geçici dosya)', () =
       [jobId, uuidv7(), caseId],
     )
     const content = Buffer.from('retained document verification')
-    await writeFile(join(root, 'EVRAK', 'retained.pdf'), content)
+    await writeFile(join(root, 'case', 'EVRAK', 'retained.pdf'), content)
     const versionId = await registerDoc('EVRAK/retained.pdf', sha256(content), content.length)
     expect((await runOnce(client, agentConfig)).kind).toBe('reported')
     expect(await docStatus(versionId)).toBe('ready')

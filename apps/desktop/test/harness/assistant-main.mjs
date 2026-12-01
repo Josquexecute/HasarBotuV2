@@ -147,10 +147,13 @@ void app.whenReady().then(async () => {
     assistant = await startDesktopAssistant(options)
     const rootKey = 'test-office'
     const relativePath = '2026 OFİS/_EKSİK DOSYALAR/34TST501'
+    const identity = { kind: 'workspace', workspaceId: '01900000-0000-7000-8000-000000000501' }
+    const writeMarker = (base, workspaceId = identity.workspaceId) => writeFile(join(base, relativePath, '.hasarbotu-workspace.json'),
+      JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId }))
     const root = join(options.userDataPath, 'synced-drive')
     const settings = join(options.userDataPath, 'folder-root-' + Buffer.from(rootKey).toString('hex') + '.txt')
-    const openFolder = (chooseRoot = false) => shell.window.webContents.executeJavaScript(
-      `window.hasarbotuFolders.open(${JSON.stringify(rootKey)}, ${JSON.stringify(relativePath)}, ${chooseRoot})`)
+    const openFolder = (chooseRoot = false, expectedIdentity = identity) => shell.window.webContents.executeJavaScript(
+      `window.hasarbotuFolders.open(${JSON.stringify(rootKey)}, ${JSON.stringify(relativePath)}, ${chooseRoot}, ${JSON.stringify(expectedIdentity)})`)
     const originalPicker = dialog.showOpenDialog
     const originalOpen = systemShell.openPath
     let prompts = 0
@@ -164,14 +167,28 @@ void app.whenReady().then(async () => {
       check('an unsynced case folder does not prompt for the saved root', await openFolder() === 'folder_unavailable' && prompts === 0 && opened.length === 0)
       check('the saved root survives an unsynced case folder', await readFile(settings, 'utf8') === root)
       await mkdir(join(root, relativePath), { recursive: true })
+      await writeMarker(root, '01900000-0000-7000-8000-000000000502')
+      check('an existing folder for another case is never opened', await openFolder() === 'folder_identity_unverified' && prompts === 0 && opened.length === 0)
+      await writeMarker(root)
       check('the same case opens once the folder arrives on disk', await openFolder() === 'opened' && opened[0] === await realpath(join(root, relativePath)) && prompts === 0)
       pickedRoot = join(options.userDataPath, 'other-drive')
       await mkdir(pickedRoot)
       check('an explicitly picked root without the case preserves the saved mapping',
         await openFolder(true) === 'folder_unavailable' && prompts === 1 && opened.length === 1 && await readFile(settings, 'utf8') === root)
       await mkdir(join(pickedRoot, relativePath), { recursive: true })
+      await writeMarker(pickedRoot)
       check('an explicitly picked root with the case opens and replaces the saved mapping',
         await openFolder(true) === 'opened' && prompts === 2 && opened[1] === await realpath(join(pickedRoot, relativePath)) && await readFile(settings, 'utf8') === pickedRoot)
+      const legacyIdentity = { kind: 'pcloud', registrationId: '01900000-0000-7000-8000-000000000503', sourceFolderId: '99' }
+      const legacyMarker = join(pickedRoot, relativePath, '.hasarbotu-pcloud-folder.json')
+      const writeLegacyMarker = (sourceFolderId) => writeFile(legacyMarker, JSON.stringify({
+        schemaVersion: 'hasarbotu-pcloud-folder/1', registrationId: legacyIdentity.registrationId, sourceFolderId,
+      }))
+      check('legacy pCloud folder waits for its synced identity marker', await openFolder(false, legacyIdentity) === 'folder_identity_unverified' && opened.length === 2)
+      await writeLegacyMarker('98')
+      check('legacy pCloud folder rejects another pCloud source ID', await openFolder(false, legacyIdentity) === 'folder_identity_unverified' && opened.length === 2)
+      await writeLegacyMarker(legacyIdentity.sourceFolderId)
+      check('legacy pCloud folder opens only with the expected registry and source IDs', await openFolder(false, legacyIdentity) === 'opened' && opened.length === 3)
     } finally {
       dialog.showOpenDialog = originalPicker
       systemShell.openPath = originalOpen

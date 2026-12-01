@@ -75,8 +75,9 @@ export function parseEksist(text: string): EksistExtraction {
     if (!fields[label]) fields[label] = value
   })
   const get = (label: string) => fields[eksistKey(label)] ?? ''
-  const rawPlate = get('Plaka').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0(?=\d{2}[A-Z])/, '')
-  const plate = rawPlate.replace(/^(\d{2})([A-Z]{1,3})(\d{2,4})$/, '$1 $2 $3')
+  const rawPlate = get('Plaka')
+  const domesticPlate = /^0?(0[1-9]|[1-7]\d|8[01])([A-Z]{1,3})(\d{2,4})$/.exec(rawPlate.toUpperCase().replace(/[\s-]/g, ''))
+  const plate = domesticPlate ? domesticPlate.slice(1).join(' ') : rawPlate
   const date = get('Hasar Zamanı') || get('Hasar Tarihi')
   const lossDate = sourceDate(date)
   const classes: Record<string, EksistExtraction['vehicleClass']> = { otomobil: 'passenger_car', kamyonet: 'light_commercial', kamyon: 'heavy_commercial', otobus: 'heavy_commercial', motosiklet: 'motorcycle', romork: 'trailer' }
