@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
 import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
@@ -10,6 +11,7 @@ import { createAssistantGazeTracker } from './assistant-gaze.js'
 import { AssistantFeedbackState, type AssistantMotionEvent } from './assistant-feedback.js'
 import { SECURE_WEB_PREFERENCES } from './security.js'
 import { guardAssistantTopmost } from './assistant-topmost.js'
+import { listenForTypingPaws } from './assistant-typing.js'
 import { parseTouchPlayCommand, parseTouchPlayState, type TouchPlayState } from './assistant-play.js'
 import { hardenSession, type DesktopShell } from './shell.js'
 
@@ -226,12 +228,52 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (!parsed) return
     if (playState && Object.entries(parsed).every(([key, entry]) => playState?.[key as keyof TouchPlayState] === entry)) return
     playState = { ...parsed, version: ++playVersion }
+    syncTyping()
     if (parsed.reducedMotion || parsed.paused && appearance.character !== 'cat') stopGaze()
     else if (window.isVisible()) startGaze()
     for (const contents of [mainContents, menuWindow.webContents]) {
       if (!contents.isDestroyed() && contents.getURL()) contents.send('hasarbotu:touch-state', playState)
     }
   }
+  const typingPath = join(options.userDataPath, 'assistant-typing.json')
+  let typingEnabled = false
+  try { typingEnabled = readFileSync(typingPath, 'utf8') === 'true' } catch { /* Missing preference defaults to off. */ }
+  let stopTyping: (() => void) | undefined
+  const canDetectTyping = () => process.platform === 'win32' && typingEnabled && !disposed
+    && !window.isDestroyed() && window.isVisible() && appearance.character === 'cat'
+    && !appearance.reduceMotion && playState?.reducedMotion === false
+  const cancelPaw = () => {
+    if (!window.isDestroyed()) window.webContents.send('hasarbotu:assistant-paw-cancel')
+  }
+  const syncTyping = () => {
+    if (canDetectTyping()) {
+      stopTyping ??= listenForTypingPaws(paw => {
+        if (canDetectTyping()) window.webContents.send('hasarbotu:assistant-paw', paw)
+      }, cancelPaw)
+    } else if (stopTyping) {
+      stopTyping()
+      stopTyping = undefined
+      cancelPaw()
+    }
+  }
+  window.on('show', syncTyping)
+  window.on('hide', syncTyping)
+  const trustedTypingUi = (event: Electron.IpcMainInvokeEvent) => trustedPlayUi(event) && event.sender === mainContents
+  ipcMain.handle('hasarbotu:assistant-typing-get', event => trustedTypingUi(event) && process.platform === 'win32' ? typingEnabled : null)
+  ipcMain.handle('hasarbotu:assistant-typing-set', (event, value: unknown) => {
+    if (!trustedTypingUi(event) || process.platform !== 'win32' || typeof value !== 'boolean') return false
+    const temporary = typingPath + '.' + randomUUID()
+    try {
+      writeFileSync(temporary, String(value), { flag: 'wx' })
+      renameSync(temporary, typingPath)
+    } catch {
+      try { rmSync(temporary, { force: true }) } catch { /* Best effort cleanup. */ }
+      return false
+    }
+    typingEnabled = value
+    syncTyping()
+    return true
+  })
   const handleAppearance = (event: Electron.IpcMainInvokeEvent, value: unknown) => {
     const main = options.shell.window.webContents
     const trustedMain = event.sender === main && event.senderFrame === main.mainFrame && event.senderFrame?.url.startsWith(options.shell.origin + '/')
@@ -240,6 +282,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     // republish saved preferences over an unsaved palette selection.
     if (disposed || !trustedMain || !parsed.success) return false
     appearance = parsed.data
+    syncTyping()
     window.webContents.send('hasarbotu:assistant-appearance', appearance)
     if (appearance.reduceMotion) stopGaze()
     else if (window.isVisible()) startGaze()
@@ -327,6 +370,9 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   const dispose = () => {
     if (disposed) return cleanup ?? Promise.resolve()
     disposed = true
+    syncTyping()
+    ipcMain.removeHandler('hasarbotu:assistant-typing-get')
+    ipcMain.removeHandler('hasarbotu:assistant-typing-set')
     persist()
     cleanup = positionStore.flush().catch(() => {
       console.warn('desktop assistant could not save final position')

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { assistantAppearanceSchema, caseListItemSchema, caseVehicleProfileResponseSchema, caseVehicleProfileVersionSchema, fileOperationSchema, linkedFileOperationSchema, DEFAULT_ASSISTANT_APPEARANCE } from '@hasarbotu/contracts'
+import { ASSISTANT_CHARACTER_HEADER, assistantAppearanceSchema, caseListItemSchema, caseVehicleProfileResponseSchema, caseVehicleProfileVersionSchema, fileOperationSchema, linkedFileOperationSchema, DEFAULT_ASSISTANT_APPEARANCE } from '@hasarbotu/contracts'
 import { buildApp } from '../src/app.js'
 import { isLegacyDesktop, legacyDesktopResponse } from '../src/legacy-desktop-responses.js'
 
@@ -58,19 +58,28 @@ describe('0.1.72 strict desktop wire compatibility', () => {
     app.get('/api/v1/metadata', async () => ({ transmission: 'untouched', customImage: 'untouched' }))
     app.get('/api/v1/me/assistant-appearance', async (_request, reply) => {
       reply.header('Vary', 'Accept-Encoding')
-      return { appearance: { ...DEFAULT_ASSISTANT_APPEARANCE, eyeColor: '#22cc88', customImage: null } }
+      return { appearance: { ...DEFAULT_ASSISTANT_APPEARANCE, eyeColor: '#22cc88', customImage: null, character: 'cat', catCoat: 'tuxedo' } }
     })
     app.get('/api/v1/cases/:caseId/notice-sheet', async (_request, reply) => {
       reply.header('Vary', 'x-hasarbotu-notice-sheet-fields')
       return { defaults: { fields: {} } }
     })
-    for (const version of ['0.1.72', '0.1.75', '0.1.76', '0.1.77']) {
-      const response = await app.inject({ url: '/api/v1/me/assistant-appearance', headers: { 'user-agent': oldAgent.replace('0.1.72', version) } })
-      expect(response.statusCode).toBe(200)
-      expect(Object.hasOwn(response.json().appearance, 'eyeColor')).toBe(version === '0.1.77')
-      expect(Object.hasOwn(response.json().appearance, 'customImage')).toBe(version !== '0.1.72')
-      expect(response.headers.vary).toBe('Accept-Encoding, User-Agent')
-      expect(assistantAppearanceSchema.omit({ eyeColor: true }).safeParse(response.json().appearance).success).toBe(version !== '0.1.77')
+    for (const version of ['0.1.72', '0.1.75', '0.1.76', '0.1.77', undefined]) {
+      const userAgent = version ? { 'user-agent': oldAgent.replace('0.1.72', version) } : {}
+      for (const capability of [undefined, '0', '1']) {
+        const headers = capability === undefined ? userAgent : { ...userAgent, [ASSISTANT_CHARACTER_HEADER]: capability }
+        const response = await app.inject({ url: '/api/v1/me/assistant-appearance', headers })
+        expect(response.statusCode).toBe(200)
+        const { appearance } = response.json()
+        const hasEyeColor = version === '0.1.77' || version === undefined
+        expect(Object.hasOwn(appearance, 'eyeColor')).toBe(hasEyeColor)
+        expect(Object.hasOwn(appearance, 'customImage')).toBe(version !== '0.1.72')
+        expect(appearance.character).toBe(capability === '1' ? 'cat' : undefined)
+        expect(appearance.catCoat).toBe(capability === '1' ? 'tuxedo' : undefined)
+        const vary = response.headers.vary?.split(',').map(field => field.trim().toLowerCase())
+        expect(vary?.sort()).toEqual(['accept-encoding', 'user-agent', ASSISTANT_CHARACTER_HEADER].sort())
+        expect(assistantAppearanceSchema.omit({ eyeColor: true }).safeParse(appearance).success).toBe(!hasEyeColor)
+      }
     }
     for (const userAgent of [oldAgent, oldAgent.replace('0.1.72', '0.1.73'), undefined]) {
       const response = await app.inject({ url: '/api/v1/cases/case-1', headers: userAgent ? { 'user-agent': userAgent } : {} })

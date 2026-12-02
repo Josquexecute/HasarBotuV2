@@ -61,9 +61,17 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   fill(ctx, 'M33 97Q48 93 44 77L71 75Q64 93 76 102L59 109H36Z', bib)
   ctx.restore()
   if (!sleeping) {
+    const paw = pose.paw
+    ctx.save()
+    ctx.translate(0, paw?.side === 'left' ? -paw.lift : 0)
     fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
+    stroke(ctx, 'M46 101V103', shade, 1.4)
+    ctx.restore()
+    ctx.save()
+    ctx.translate(0, paw?.side === 'right' ? -paw.lift : 0)
     fill(ctx, 'M62 91Q60 96 61 101Q64 106 73 104Q79 103 77 98L74 90', bib, true)
-    stroke(ctx, 'M46 101V103M69 101V103', shade, 1.4)
+    stroke(ctx, 'M69 101V103', shade, 1.4)
+    ctx.restore()
   }
   ctx.restore()
 

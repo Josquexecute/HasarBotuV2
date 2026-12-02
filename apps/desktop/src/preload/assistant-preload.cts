@@ -26,6 +26,20 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
       ipcRenderer.send('hasarbotu:assistant', direction)
     }
   },
+  onPaw: (callback: unknown) => {
+    if (typeof callback !== 'function') throw new TypeError('Paw callback must be a function')
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (value === 'left' || value === 'right') callback(value)
+    }
+    ipcRenderer.on('hasarbotu:assistant-paw', listener)
+    return () => ipcRenderer.removeListener('hasarbotu:assistant-paw', listener)
+  },
+  onPawCancel: (callback: unknown) => {
+    if (typeof callback !== 'function') throw new TypeError('Paw cancellation callback must be a function')
+    const listener = () => callback()
+    ipcRenderer.on('hasarbotu:assistant-paw-cancel', listener)
+    return () => ipcRenderer.removeListener('hasarbotu:assistant-paw-cancel', listener)
+  },
   onGaze: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Gaze callback must be a function')
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {

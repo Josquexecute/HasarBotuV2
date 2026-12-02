@@ -13,6 +13,37 @@ const coatLabels = {
   calico: 'Üç renkli', white: 'Beyaz', 'blue-gray': 'Mavi-gri',
 } satisfies Record<NonNullable<AssistantAppearance['catCoat']>, string>
 
+type CatTypingWindow = Window & { hasarbotuCatTyping?: {
+  get(): Promise<boolean | null>
+  set(value: boolean): Promise<boolean>
+} }
+
+function CatTypingPreference() {
+  const api = (window as CatTypingWindow).hasarbotuCatTyping
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    void api?.get().then(value => { if (active) setEnabled(value) }).catch(() => {})
+    return () => { active = false }
+  }, [api])
+  if (!api || enabled === null) return null
+  return <>
+    <label className="assistant-appearance-motion"><span>Yazarken pati animasyonu</span><input type="checkbox" checked={enabled} disabled={saving} onChange={async event => {
+      const value = event.target.checked
+      setSaving(true)
+      setFailed(false)
+      try {
+        if (await api.set(value)) setEnabled(value)
+        else setFailed(true)
+      } catch { setFailed(true) }
+      finally { setSaving(false) }
+    }} /></label>
+    {failed && <small role="status">Pati animasyonu tercihi kaydedilemedi.</small>}
+  </>
+}
+
 export function AssistantAppearanceEditor({ appearance, systemDark, onSave, onReload, onPreview }: {
   appearance: AssistantAppearance; systemDark: boolean; onSave: (value: AssistantAppearance) => Promise<AssistantAppearance>; onReload: () => void
   onPreview?: (value: AssistantAppearance | null) => void
@@ -72,6 +103,7 @@ export function AssistantAppearanceEditor({ appearance, systemDark, onSave, onRe
       {cat && <label>Tüy deseni <select name="catCoat" value={draft.catCoat ?? DEFAULT_ASSISTANT_CAT_COAT} onChange={e => set({ catCoat: e.target.value as AssistantAppearance['catCoat'] })}>
         {ASSISTANT_CAT_COATS.map(coat => <option key={coat} value={coat}>{coatLabels[coat]}</option>)}
       </select></label>}
+      {cat && <CatTypingPreference />}
     </fieldset>
     {!cat && <fieldset disabled={busy}><legend>Hazır renkler</legend><div className="assistant-palette-presets">{APPEARANCE_PRESETS.map(preset => <button type="button" key={preset.name} aria-pressed={draft.accentColor === preset.accentColor && draft.characterColor === preset.characterColor} onClick={() => set({ accentColor: preset.accentColor, characterColor: preset.characterColor })}><i aria-hidden="true" style={{ background: preset.accentColor }} />{preset.name}</button>)}</div></fieldset>}
     <fieldset disabled={busy}><legend>Özel görünüm</legend>

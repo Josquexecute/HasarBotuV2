@@ -177,6 +177,10 @@ if (assistant && context) {
     gestures.release()
     wake()
   }
+  const unsubscribePaw = assistant.onPaw?.(side => {
+    if (!disposed && !document.hidden && !reduced()) cat?.tapPaw(side)
+  })
+  const unsubscribePawCancel = assistant.onPawCancel?.(() => cat?.stopPaw())
   const unsubscribeMotion = assistant.onMotion(value => {
     if (disposed) return
     if (value.type === 'working') working = value.active
@@ -251,6 +255,8 @@ if (assistant && context) {
     unsubscribe()
     unsubscribeAppearance()
     unsubscribeMotion()
+    unsubscribePaw?.()
+    unsubscribePawCancel?.()
     unsubscribePlay()
     button.removeEventListener('pointerenter', greetOnHover)
     button.removeEventListener('pointerleave', leave)

@@ -37,6 +37,10 @@ contextBridge.exposeInMainWorld('hasarbotuUpdates', Object.freeze({
     return () => ipcRenderer.removeListener('hasarbotu:update-state', listener)
   },
 }))
+contextBridge.exposeInMainWorld('hasarbotuCatTyping', Object.freeze({
+  get: () => ipcRenderer.invoke('hasarbotu:assistant-typing-get'),
+  set: (value: boolean) => typeof value === 'boolean' && ipcRenderer.invoke('hasarbotu:assistant-typing-set', value),
+}))
 contextBridge.exposeInMainWorld('hasarbotuAppearance', Object.freeze({
   set: (value: unknown) => ipcRenderer.invoke('hasarbotu:assistant-appearance', value),
   onReady: (callback: unknown) => {

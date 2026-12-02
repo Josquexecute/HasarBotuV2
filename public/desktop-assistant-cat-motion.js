@@ -12,6 +12,7 @@ export class AssistantCatMotion {
   configure(reduced) {
     this.reduced = reduced
     if (reduced) {
+      this.stopPaw()
       cancelAnimationFrame(this.frame)
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
     }
@@ -24,6 +25,7 @@ export class AssistantCatMotion {
   }
 
   pause() {
+    this.stopPaw()
     clearTimeout(this.idleTimer)
     clearTimeout(this.petTimer)
     clearTimeout(this.notificationTimer)
@@ -104,6 +106,28 @@ export class AssistantCatMotion {
       if (elapsed < petDuration) this.frame = requestAnimationFrame(animate)
     }
     this.frame = requestAnimationFrame(animate)
+  }
+
+  tapPaw(side) {
+    if (this.reduced || this.pose.paw) return
+    this.activity()
+    const start = performance.now()
+    const animate = now => {
+      const progress = Math.min(1, (now - start) / 210)
+      if (progress >= 1) { this.stopPaw(); return }
+      this.pose.paw = { side, lift: Math.sin(progress * Math.PI) * 9 }
+      this.draw()
+      this.pawFrame = requestAnimationFrame(animate)
+    }
+    this.pose.paw = { side, lift: 0 }
+    this.pawFrame = requestAnimationFrame(animate)
+  }
+
+  stopPaw() {
+    if (!this.pose.paw) return
+    cancelAnimationFrame(this.pawFrame)
+    delete this.pose.paw
+    this.draw()
   }
 
   notify() {
