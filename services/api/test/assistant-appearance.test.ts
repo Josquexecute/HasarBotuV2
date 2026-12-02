@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type pg from 'pg'
 import type { FastifyInstance } from 'fastify'
 import { assertTestDatabaseUrl, createDatabasePool, closeDatabasePool, runMigrations, uuidv7 } from '@hasarbotu/database'
-import { DEFAULT_ASSISTANT_APPEARANCE } from '@hasarbotu/contracts'
+import { ASSISTANT_CHARACTER_HEADER, DEFAULT_ASSISTANT_APPEARANCE } from '@hasarbotu/contracts'
 import { buildApp, hashPassword } from '../src/index.js'
 import { createCanvas } from '@napi-rs/canvas'
 
@@ -111,5 +111,26 @@ describe.skipIf(!testUrl)('account-specific Touch appearance', () => {
     const reset = await app.inject({ method: 'PUT', url, headers: { cookie }, payload: { expectedUserId: user.id, expectedVersion: 2, appearance: { ...DEFAULT_ASSISTANT_APPEARANCE, customImage: null } } })
     expect(reset.statusCode).toBe(200)
     expect(reset.json().appearance.customImage).toBeNull()
+  })
+  it('persists both cat fields and keeps them across a write from an older account client', async () => {
+    const { id, cookie } = users[1]!
+    const headers = { cookie, [ASSISTANT_CHARACTER_HEADER]: '1' }
+    const current = (await app.inject({ method: 'GET', url, headers })).json()
+    expect(current.appearance).not.toHaveProperty('character')
+    expect(current.appearance).not.toHaveProperty('catCoat')
+    const cat = { ...current.appearance, character: 'cat', catCoat: 'calico' }
+    const saved = await app.inject({ method: 'PUT', url, headers, payload: { expectedUserId: id, expectedVersion: current.version, appearance: cat } })
+    expect(saved.statusCode).toBe(200)
+    expect(saved.json().appearance).toEqual(cat)
+    expect(saved.headers.vary).toContain(ASSISTANT_CHARACTER_HEADER)
+
+    const legacy = (await app.inject({ method: 'GET', url, headers: { cookie } })).json()
+    expect(legacy.appearance).not.toHaveProperty('character')
+    expect(legacy.appearance).not.toHaveProperty('catCoat')
+    const updated = await app.inject({ method: 'PUT', url, headers: { cookie }, payload: { expectedUserId: id, expectedVersion: legacy.version, appearance: { ...legacy.appearance, textSize: 'large' } } })
+    expect(updated.statusCode).toBe(200)
+    expect(updated.json().appearance).not.toHaveProperty('catCoat')
+    expect((await app.inject({ method: 'GET', url, headers })).json().appearance).toEqual({ ...cat, textSize: 'large' })
+    expect((await app.inject({ method: 'GET', url, headers: { ...headers, cookie: users[0]!.cookie } })).json().appearance).not.toHaveProperty('character')
   })
 })

@@ -20,6 +20,25 @@ function Probe() {
   return <><span data-testid="accent">{model.appearance.accentColor}</span><span>{model.status}</span><button onClick={() => { void model.save({ ...model.appearance, accentColor: '#15803d' }) }}>Save</button></>
 }
 describe('Touch appearance', () => {
+  it('defaults old preferences to Touch and previews and saves all six choices for Kedi', async () => {
+    const onPreview = vi.fn(), onSave = vi.fn(async value => value)
+    render(<AssistantAppearanceEditor appearance={DEFAULT_ASSISTANT_APPEARANCE} systemDark={false} onSave={onSave} onReload={vi.fn()} onPreview={onPreview} />)
+    const character = screen.getByLabelText('Karakter')
+    expect(character).toHaveValue('touch')
+    fireEvent.change(character, { target: { value: 'cat' } })
+    const coat = screen.getByLabelText('Tüy deseni')
+    expect(coat).toHaveValue('tuxedo')
+    expect([...screen.getAllByRole('option')].filter(option => option.parentElement === coat).map(option => option.textContent))
+      .toEqual(['Siyah-beyaz', 'Turuncu tekir', 'Kahverengi tekir', 'Üç renkli', 'Beyaz', 'Mavi-gri'])
+    fireEvent.change(coat, { target: { value: 'blue-gray' } })
+    expect(screen.getByRole('img', { name: 'Kedi tüy deseni önizlemesi' })).toBeInTheDocument()
+    expect(onPreview).toHaveBeenLastCalledWith({ ...DEFAULT_ASSISTANT_APPEARANCE, character: 'cat', catCoat: 'blue-gray' })
+    await userEvent.click(screen.getByRole('button', { name: 'Görünümü Kaydet' }))
+    expect(onSave).toHaveBeenLastCalledWith({ ...DEFAULT_ASSISTANT_APPEARANCE, character: 'cat', catCoat: 'blue-gray' })
+    fireEvent.change(character, { target: { value: 'touch' } })
+    fireEvent.change(character, { target: { value: 'cat' } })
+    expect(screen.getByLabelText('Tüy deseni')).toHaveValue('blue-gray')
+  })
   it('previews eye colors on native Touch immediately, persists and reloads after remount', async () => {
     let saved = { ...DEFAULT_ASSISTANT_APPEARANCE, customImage: 'data:image/png;base64,aGVsbG8=' }
     const initial = saved

@@ -49,7 +49,10 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
       if (data.customImage != null && (typeof data.customImage !== 'string' || data.customImage.length > 360_000
         || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.customImage))) return
       if (data.eyeColor != null && (typeof data.eyeColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(data.eyeColor))) return
-      callback({ accentColor: data.accentColor, characterColor: data.characterColor, eyeColor: data.eyeColor, reduceMotion: data.reduceMotion, customImage: data.customImage })
+      const { character, catCoat } = data
+      if (character !== undefined && character !== 'touch' && character !== 'cat') return
+      if (catCoat !== undefined && (typeof catCoat !== 'string' || !/^(tuxedo|orange-tabby|brown-tabby|calico|white|blue-gray)$/.test(catCoat))) return
+      callback({ accentColor: data.accentColor, characterColor: data.characterColor, eyeColor: data.eyeColor, reduceMotion: data.reduceMotion, customImage: data.customImage, character, catCoat })
     }
     ipcRenderer.on('hasarbotu:assistant-appearance', listener)
     return () => ipcRenderer.removeListener('hasarbotu:assistant-appearance', listener)

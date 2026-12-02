@@ -9,10 +9,11 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 canvas { width: 120px; height: 120px; pointer-events: none; }
 .assistant-sleep { display: none; position: absolute; top: 6px; right: 8px; align-items: end; gap: 2px; color: var(--assistant-focus, #71b6ff); font: 700 15px/1 Arial, sans-serif; pointer-events: none; text-shadow: 0 1px 3px #0008; }
 [data-sleeping='true'] .assistant-sleep { display: flex; }
+[data-character='cat'] .assistant-sleep { top: 27px; right: 17px; }
 .assistant-sleep span { animation: assistant-sleep-float 2.4s ease-in-out infinite; }
 .assistant-sleep span:nth-child(2) { font-size: 19px; animation-delay: .3s; }
 .assistant-sleep span:nth-child(3) { font-size: 23px; animation-delay: .6s; }
 @keyframes assistant-sleep-float { 0%, 100% { transform: translateY(2px); opacity: .45; } 50% { transform: translateY(-4px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .assistant-sleep span { animation: none; } }
 [data-reduced-motion='true'] .assistant-sleep span { animation: none; }
-[data-paused='true'] .assistant-sleep span { animation: none; }
+[data-character='touch'][data-paused='true'] .assistant-sleep span { animation: none; }

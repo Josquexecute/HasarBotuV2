@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url)
 const testUrl = process.env.TEST_DATABASE_URL
 const run = testUrl ? it : it.skip
 
-run('production Electron UI: category layouts, native quick note, target selection and restart persistence', async () => {
+run('production Electron UI: category layouts, native quick note, Kedi, notifications and restart persistence', async () => {
   const config = assertTestDatabaseUrl(testUrl!)
   const pool = createDatabasePool({ config })
   const output = process.env.HB_TOUCH_EVIDENCE ?? fileURLToPath(new URL('../../../.local/ui-cleanup-evidence/', import.meta.url))
@@ -34,6 +34,12 @@ run('production Electron UI: category layouts, native quick note, target selecti
       await pool.query(`INSERT INTO tracking_notifications(id,organization_id,case_id,recipient_user_id,event_key,kind,title,presented_at)
         VALUES($1::uuid,$2,$3,$4,$1::text,'document',$5,now())`, [notice, organizationId, id, userId, title])
     }
+    api.post('/test/cat-notification', async (_request, reply) => {
+      const id = uuidv7()
+      await pool.query(`INSERT INTO tracking_notifications(id,organization_id,case_id,recipient_user_id,event_key,kind,title)
+        VALUES($1::uuid,$2,$3,$4,$1::text,'document','Kedi evrak bildirimi')`, [id, organizationId, caseId, userId])
+      return reply.code(204).send()
+    })
     const origin = await api.listen({ host: '127.0.0.1', port: 0 })
     const child = spawn(require('electron') as string, [fileURLToPath(new URL('./harness/touch-workflow-main.mjs', import.meta.url)), `--user-data-dir=${join(output, `profile-${Date.now()}`)}`], {
       windowsHide: true, stdio: 'ignore', env: { ...process.env, HB_TOUCH_API: origin, HB_TOUCH_OUTPUT: output, HB_TOUCH_EMAIL: email, HB_TOUCH_PASSWORD: password, HB_TOUCH_CASE: caseId, HB_TOUCH_OTHER_CASE: otherCaseId, HB_TOUCH_ASSETS: fileURLToPath(new URL('../../../dist/', import.meta.url)) },
@@ -48,10 +54,10 @@ run('production Electron UI: category layouts, native quick note, target selecti
     expect(code).toBe(0)
     const notes = await pool.query('SELECT case_id,body FROM case_notes ORDER BY created_at')
     expect(notes.rows).toEqual([{ case_id: caseId, body: 'Dokunmatik kalıcı not.' }, { case_id: otherCaseId, body: 'Seçili dosyaya not.' }])
-    expect((await pool.query('SELECT user_id,appearance FROM user_assistant_preferences')).rows).toEqual([{ user_id: userId, appearance: expect.objectContaining({ accentColor: '#15803d' }) }])
-    const notifications = (await pool.query('SELECT case_id,read_at FROM tracking_notifications ORDER BY title')).rows
-    expect(notifications.find(row => row.case_id === caseId)?.read_at).toBeInstanceOf(Date)
-    expect(notifications.find(row => row.case_id === otherCaseId)?.read_at).toBeNull()
+    expect((await pool.query('SELECT user_id,appearance FROM user_assistant_preferences')).rows).toEqual([{ user_id: userId, appearance: expect.objectContaining({ accentColor: '#15803d', character: 'cat', catCoat: 'blue-gray' }) }])
+    const notifications = (await pool.query('SELECT title,read_at FROM tracking_notifications')).rows
+    expect(notifications.find(row => row.title === 'Touch seçili plaka bildirimi')?.read_at).toBeInstanceOf(Date)
+    expect(notifications.find(row => row.title === 'Touch diğer plaka bildirimi')?.read_at).toBeNull()
   } finally {
     await api.close()
     await pool.end()

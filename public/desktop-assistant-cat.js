@@ -1,0 +1,116 @@
+// Original artwork in a 120 × 120 coordinate space shared by both renderers.
+const coats = {
+  tuxedo: { fur: '#353539', shade: '#23242a', bib: '#f8efd9', iris: '#d0b05a', marks: 'blaze' },
+  'orange-tabby': { fur: '#e9a15e', shade: '#ad5634', bib: '#ffe1b1', iris: '#8da755', marks: 'stripes' },
+  'brown-tabby': { fur: '#b3906f', shade: '#694a3c', bib: '#f0caa0', iris: '#9abb6c', marks: 'stripes' },
+  calico: { fur: '#f5e9d4', shade: '#d59b76', bib: '#fff7e6', iris: '#82a878', marks: 'patches' },
+  white: { fur: '#fff7ed', shade: '#ded3d7', bib: '#fffdf8', iris: '#6ca4b3' },
+  'blue-gray': { fur: '#8597ac', shade: '#53677e', bib: '#a9b9c7', iris: '#dcb967' },
+}
+const ink = '#292631'
+const body = 'M35 77Q42 62 64 62Q80 62 87 85Q94 104 73 105H44Q26 104 35 77Z'
+const head = 'M28 51Q26 43 29 23Q31 16 35 20L49 33Q58 30 66 33L79 20Q85 15 86 25L88 49Q91 56 87 64Q82 75 60 77Q36 77 29 66Q24 59 28 51Z'
+const paths = new Map()
+
+function path(commands) {
+  if (!paths.has(commands)) paths.set(commands, new Path2D(commands))
+  return paths.get(commands)
+}
+
+function fill(ctx, commands, color, outline = false) {
+  const outlinePath = path(commands)
+  ctx.fillStyle = color
+  ctx.fill(outlinePath)
+  if (outline) stroke(ctx, commands, ink, 2.4)
+}
+
+function stroke(ctx, commands, color, width) {
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.stroke(path(commands))
+}
+
+function ellipse(ctx, x, y, rx, ry, color) {
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+export function drawAssistantCat(ctx, size, coat, pose = {}) {
+  const { fur, shade, bib, iris, marks } = coats[coat] ?? coats.tuxedo
+  const { sleeping = false, pet = 0, tilt = 0, x = 0, y = 0, notification = false, reduced = false, accent = '#635bff' } = pose
+  ctx.save()
+  ctx.scale(size / 120, size / 120)
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ellipse(ctx, 62, 105, 43, 5, '#211d3430')
+
+  const tail = sleeping ? 'M89 92C114 100 81 104 70 101' : 'M81 95C99 99 111 84 99 73C94 68 88 73 93 78'
+  if (!sleeping) {
+    stroke(ctx, tail, ink, 14)
+    stroke(ctx, tail, shade, 9.4)
+  }
+
+  ctx.save()
+  if (sleeping) { ctx.translate(1, 31); ctx.scale(1.1, .7) }
+  fill(ctx, body, fur, true)
+  ctx.save()
+  ctx.clip(path(body))
+  if (marks === 'patches') fill(ctx, 'M67 59Q92 60 91 78Q81 74 77 83Q66 88 61 74Z', '#be7651')
+  if (marks === 'stripes') stroke(ctx, 'M81 76L71 80M86 84L76 88', shade, 3.5)
+  fill(ctx, 'M33 97Q48 93 44 77L71 75Q64 93 76 102L59 109H36Z', bib)
+  ctx.restore()
+  if (!sleeping) {
+    fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
+    fill(ctx, 'M62 91Q60 96 61 101Q64 106 73 104Q79 103 77 98L74 90', bib, true)
+    stroke(ctx, 'M46 101V103M69 101V103', shade, 1.4)
+  }
+  ctx.restore()
+
+  ctx.save()
+  if (sleeping) { ctx.translate(-6, 27); ctx.rotate(.08) }
+  ctx.translate(58, 73 + (reduced ? 0 : pet * 3))
+  ctx.rotate(tilt)
+  ctx.translate(-58, -73)
+  fill(ctx, head, fur, true)
+  ctx.save()
+  ctx.clip(path(head))
+  if (marks === 'patches') {
+    fill(ctx, 'M26 16L55 30Q46 37 49 48Q47 62 27 61Z', '#cd794d')
+    fill(ctx, 'M89 16L64 31Q68 37 65 44Q63 55 91 54Z', '#47404a')
+  }
+  if (marks === 'blaze') fill(ctx, 'M56 33Q53 49 47 55Q40 62 31 65Q56 88 85 65Q73 64 64 55Q57 43 56 33Z', bib)
+  if (marks === 'stripes') {
+    stroke(ctx, 'M50 34L54 43M58 33L59 44M66 34L64 42M29 48L36 51M28 55L35 57M87 47L79 50M88 54L80 56', shade, 3.1)
+  }
+  if (marks !== 'blaze') fill(ctx, 'M41 63Q50 55 57 60Q68 55 78 64Q73 77 58 77Q44 76 41 63Z', bib)
+  ctx.restore()
+  fill(ctx, 'M33 26L44 35L32 44Z M81 25L83 44L72 35Z', '#c3878c')
+
+  const eyeY = 53 + y * 1.5
+  if (sleeping || pet > .18) {
+    stroke(ctx, sleeping ? 'M38 53Q43 58 49 53M65 53Q70 58 76 53' : 'M38 55Q44 49 49 55M65 55Q71 49 76 55', marks === 'blaze' ? bib : ink, 2.2)
+  } else {
+    for (const eye of [44, 71]) {
+      ellipse(ctx, eye, 53, 5.6, 6.4, ink)
+      ellipse(ctx, eye, 53, 4.5, 5.3, iris)
+      ellipse(ctx, eye + x * 2.6, eyeY, 2, 4, '#22222c')
+      ellipse(ctx, eye - 1 + x * 2.6, eyeY - 1.9, 1, 1.1, '#fffaf3')
+    }
+  }
+  fill(ctx, 'M54 59Q57 57 61 59Q62 61 58 63Q55 62 54 59Z', '#925267')
+  stroke(ctx, 'M58 62V65Q54 69 51 65M58 65Q62 69 65 65', ink, 1.35)
+  const whiskers = marks === 'blaze' || marks === 'patches' ? '#e2b9a4' : '#725965'
+  stroke(ctx, 'M36 61L22 57M35 65L23 66M80 61L94 57M81 65L93 66', whiskers, 1.6)
+  ctx.restore()
+
+  if (sleeping) {
+    stroke(ctx, tail, ink, 13)
+    stroke(ctx, tail, shade, 8.5)
+  }
+  if (notification) {
+    fill(ctx, 'M93 12H111V25H93Z', accent, true)
+    stroke(ctx, 'M95 15L102 20L109 15', '#ffffff', 2.1)
+  }
+  ctx.restore()
+}

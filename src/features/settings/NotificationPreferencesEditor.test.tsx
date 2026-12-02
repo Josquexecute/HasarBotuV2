@@ -13,7 +13,7 @@ it('saves account-scoped popup, sound and assistant preferences and reports fail
   vi.stubGlobal('fetch',fetchImpl)
   const session = { mode: 'api',status: 'authenticated',user: { id },reportUnauthorized: vi.fn() } as unknown as SessionContextValue
   render(<SessionContext.Provider value={session}><NotificationPreferencesEditor /></SessionContext.Provider>)
-  for (const label of ['Bildirim pencerelerini göster','Bildirim sesini aç','Touch bildirim tepkilerini göster']) fireEvent.click(await screen.findByLabelText(label))
+  for (const label of ['Bildirim pencerelerini göster','Bildirim sesini aç','Asistan bildirim tepkilerini göster']) fireEvent.click(await screen.findByLabelText(label))
   fireEvent.click(screen.getByRole('button',{ name: 'Bildirim tercihlerini kaydet' }))
   expect(await screen.findByText('Bildirim tercihleriniz kaydedildi.')).toBeInTheDocument()
   expect(JSON.parse(fetchImpl.mock.calls[1]![1].body)).toEqual({ expectedUserId: id,expectedVersion: 0,preferences: { showPopups: false,playSound: false,assistantReaction: false } })

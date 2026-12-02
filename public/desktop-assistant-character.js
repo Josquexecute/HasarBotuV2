@@ -1,6 +1,8 @@
 import { AssistantSkinEngine as BotEngine } from './desktop-assistant-appearance.js'
 import { AssistantMotion } from './desktop-assistant-motion.js'
 import { drawAssistantAppearance, assistantEyeColor } from './desktop-assistant-appearance.js'
+import { drawAssistantCat } from './desktop-assistant-cat.js'
+import { AssistantCatMotion } from './desktop-assistant-cat-motion.js'
 
 const button = document.querySelector('#assistant')
 const canvas = document.querySelector('#mochi')
@@ -27,6 +29,8 @@ if (assistant && context) {
   let customImage
   let customImageSource
   let imageGeneration = 0
+  let cat
+  let catCoat
   const defaultTitle = button.title
   const defaultLabel = button.getAttribute('aria-label') || 'HasarBotu yardımcı menüsünü aç'
   let size = canvas.clientWidth
@@ -48,13 +52,18 @@ if (assistant && context) {
     }
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     context.clearRect(0, 0, size, size)
+    button.dataset.reducedMotion = String(reduced())
+    if (cat) {
+      button.dataset.sleeping = String(cat.pose.sleeping)
+      drawAssistantCat(context, size, catCoat, { ...cat.pose, reduced: reduced(), accent })
+      return
+    }
     const pose = still() ? neutral : bot
     if (still()) {
       neutral.eyeOverride = gestures.sleeping ? 'closed' : null
       neutral.eyeOverrideUntil = gestures.sleeping ? Infinity : 0
     }
     button.dataset.sleeping = String(gestures.sleeping)
-    button.dataset.reducedMotion = String(reduced())
     drawAssistantAppearance(context, size, pose, accent, customImage)
     if (still()) pose.draw(context, size, size)
     else gestures.draw(context, size, size)
@@ -110,6 +119,11 @@ if (assistant && context) {
     gestures.play.setReduced(reduced())
     pause()
     if (disposed || document.hidden) return
+    if (cat) {
+      cat.configure(reduced())
+      cat.resume()
+      return
+    }
     previousTime = performance.now()
     lastDraw = 0
     if (still()) {
@@ -122,21 +136,25 @@ if (assistant && context) {
     wake()
   }
   const unsubscribe = assistant.onGaze(({ x, y }) => {
-    if (disposed) return
+    if (disposed || document.hidden) return
+    if (cat) { cat.gaze(x, y); return }
     // Screen Y grows downwards; the engine's pitch draws positive Y upwards.
     gestures.gaze(x, -y)
     if (still() || document.hidden || gestures.sleeping) return
     wake()
   })
   const greetOnHover = () => {
+    if (cat) { if (!document.hidden) cat.activity(); return }
     if (still() || disposed || document.hidden || gestures.sleeping) return
     gestures.hovered = true
     gestures.activity()
     window.clearTimeout(hoverTimer)
     hoverTimer = window.setTimeout(() => { gestures.curious(); wake() }, 650)
   }
-  const leave = () => { window.clearTimeout(hoverTimer); gestures.hovered = false }
+  const leave = () => { window.clearTimeout(hoverTimer); gestures.hovered = false; cat?.leave() }
+  const pet = event => { if (!document.hidden) cat?.pointer(event) }
   const press = (event) => {
+    if (cat) { if (event.button === 0 && !document.hidden) cat.activity(); return }
     if (event.button === 0 && still() && !disposed && !document.hidden) {
       gestures.activity(true)
       gestures.reset()
@@ -152,6 +170,7 @@ if (assistant && context) {
   }
   const activate = (event) => {
     if (event.detail !== 0 || disposed || document.hidden) return
+    if (cat) { cat.activity(); return }
     if (still()) { gestures.activity(true); gestures.reset(); draw(); return }
     gestures.press()
     button.dataset.sleeping = 'false'
@@ -165,6 +184,10 @@ if (assistant && context) {
       button.title = value.active ? 'Son işlem tamamlanamadı · Açıklama için tıkla' : defaultTitle
       button.setAttribute('aria-label', value.active ? 'Son işlem hatasının açıklamasını aç' : defaultLabel)
     }
+    if (cat) {
+      if (!document.hidden && value.type === 'notification') cat.notify()
+      return
+    }
     if (still() || disposed || document.hidden) return
     if (value.type === 'drag') gestures.drag(value.x, value)
     else if (value.type === 'release') gestures.release()
@@ -176,16 +199,27 @@ if (assistant && context) {
     wake()
   })
   const unsubscribePlay = assistant.onPlay(command => {
-    if (disposed) return
+    if (disposed || cat) return
     gestures.play.setReduced(reduced())
     if (gestures.control(command)) { draw(); resume() }
   })
   const onVisibility = () => {
-    if (document.hidden) { pause(); gestures.reset(true) }
+    if (document.hidden) { pause(); cat?.pause(); gestures.reset(true) }
     else resume()
   }
-  const unsubscribeAppearance = assistant.onAppearance(({ accentColor, characterColor, eyeColor, reduceMotion, customImage: imageSource }) => {
+  const unsubscribeAppearance = assistant.onAppearance(({ accentColor, characterColor, eyeColor, reduceMotion, customImage: imageSource, character, catCoat: coat }) => {
     accent = accentColor
+    catCoat = coat
+    const useCat = character === 'cat'
+    if (useCat && !cat) {
+      gestures.reset()
+      cat = new AssistantCatMotion(button, draw)
+    } else if (!useCat && cat) {
+      cat.pause()
+      cat = undefined
+      gestures.activity()
+    }
+    button.dataset.character = useCat ? 'cat' : 'touch'
     if (imageSource !== customImageSource) {
       customImageSource = imageSource
       const generation = ++imageGeneration
@@ -213,12 +247,14 @@ if (assistant && context) {
   const dispose = () => {
     disposed = true
     pause()
+    cat?.pause()
     unsubscribe()
     unsubscribeAppearance()
     unsubscribeMotion()
     unsubscribePlay()
     button.removeEventListener('pointerenter', greetOnHover)
     button.removeEventListener('pointerleave', leave)
+    button.removeEventListener('pointermove', pet)
     button.removeEventListener('pointerdown', press)
     button.removeEventListener('click', activate)
     document.removeEventListener('visibilitychange', onVisibility)
@@ -236,6 +272,7 @@ if (assistant && context) {
   if (!motion.matches) bot.greet()
   button.addEventListener('pointerenter', greetOnHover)
   button.addEventListener('pointerleave', leave)
+  button.addEventListener('pointermove', pet)
   button.addEventListener('pointerdown', press)
   button.addEventListener('click', activate)
   document.addEventListener('visibilitychange', onVisibility)

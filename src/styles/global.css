@@ -1843,6 +1843,28 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; b
 
 .prototype-toast svg:last-child { margin-left: auto; color: var(--text-tertiary); }
 
+.case-folder-notice {
+  position: fixed;
+  z-index: 90;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 24px));
+  padding: 10px;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-panel);
+}
+
+.case-folder-notice__actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+
 .module-table-scroll { max-height: 340px; border: 1px solid var(--border); }
 .module-table { min-width: 620px; }
 .decision-columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

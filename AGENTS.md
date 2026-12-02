@@ -16,6 +16,12 @@ Deliver the requested outcome with the least total work and context consistent w
 - Preserve existing user changes, behavior outside scope, data, permissions and public contracts. Handle boundary cases and failure paths relevant to the change. Do not hardcode secrets, weaken security, or bypass approval policies. Keep secrets and personal data out of logs, prompts and commits.
 - Make local, reversible changes autonomously within scope. Do not create extra branches, push, publish, modify production, delete persistent data, or incur charges unless authorized by the user or an applicable workflow. Before risky authorized operations, verify targets, dependencies, backup/rollback and access. Never treat missing access as success.
 
+## Office server access
+- From the configured home development PC, connect to the Windows office server through NetBird and OpenSSH using the existing passwordless `ssh hasarbotu-server` alias. Verify the target with `ssh hasarbotu-server hostname` before starting server work. For automated remote PowerShell, run `ssh -o BatchMode=yes hasarbotu-server powershell.exe -NoProfile -NonInteractive -EncodedCommand <payload>` with a UTF-16LE Base64 payload.
+- Discover the running `hasarbotu-*` services and their WinSW working directories with read-only checks. Recheck the active service paths before any deployment. Existing SSH access does not grant permission to change production.
+- Preserve the existing SSH, NetBird and Tailscale configurations. Keep private keys, credentials and sensitive connection details out of the repository and GitHub.
+- Before a critical server change, make and verify a backup and establish the rollback path. Obtain explicit approval before deleting data, interrupting services or taking irreversible actions.
+
 ## Desktop releases
 - For each HasarBotu desktop update intended for release, bump the desktop version before pushing to `main`. Use `npm version patch --workspace @hasarbotu/desktop --no-git-tag-version` for routine updates and include both the desktop package manifest and root lockfile in the same commit. Use the next unused version above the latest published or reserved version.
 - Push the versioned change to `main` when authorized. Wait for `.github/workflows/desktop-release.yml` to pass for that exact commit. It stores verified release notes as an Actions artifact.

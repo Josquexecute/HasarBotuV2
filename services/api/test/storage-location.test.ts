@@ -289,4 +289,22 @@ describeDb('Depolama referansı ve vaka konumu (gerçek veritabanı)', () => {
     )
     await expect(pool.query('DELETE FROM case_location_history WHERE id = $1', [id])).rejects.toThrow(/append-only/)
   })
+
+  it('masaüstü isteğine yalnız yetkili dosyanın kayıtlı klasör kimliğini döner', async () => {
+    const caseId = await createCase(cookieA, '34 KIM 905')
+    const path = '2026/34KIM905'
+    const url = locationRoute(caseId)
+    await pool.query(`INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status)
+      VALUES($1,$2,$3,'office-primary',$4,'verified')`, [uuidv7(), orgA, caseId, path])
+    const requestIdentity = (cookie: string) => app.inject({ method: 'GET', url: `${url}?folderIdentity=true`, headers: { cookie } })
+    expect(caseLocationResponseSchema.parse((await requestIdentity(cookieA)).json()).location.folderIdentity).toBeNull()
+
+    const workspaceId = uuidv7()
+    await pool.query(`INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status)
+      VALUES($1,$2,$3,'office-primary',$4,'ready')`, [workspaceId, orgA, caseId, path])
+    expect(caseLocationResponseSchema.parse((await requestIdentity(cookieA)).json()).location.folderIdentity).toEqual({ kind: 'workspace', workspaceId })
+    expect((await requestIdentity(cookieB)).statusCode).toBe(404)
+    const legacyResponse = await app.inject({ method: 'GET', url, headers: { cookie: cookieA } })
+    expect(legacyResponse.json().location).not.toHaveProperty('folderIdentity')
+  })
 })

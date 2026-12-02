@@ -99,12 +99,12 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   let playVersion = 0
   const feedback = new AssistantFeedbackState()
   const sendMotion = (value: AssistantMotionEvent) => {
-    if (!disposed && !window.isDestroyed() && window.isVisible() && (!appearance.reduceMotion || value.type === 'working' || value.type === 'error')) {
+    if (!disposed && !window.isDestroyed() && window.isVisible() && (!appearance.reduceMotion || value.type === 'working' || value.type === 'error' || appearance.character === 'cat' && value.type === 'notification')) {
       window.webContents.send('hasarbotu:assistant-motion', value)
     }
   }
   const { start: startGaze, stop: stopGaze } = createAssistantGazeTracker({
-    enabled: () => !disposed && !window.isDestroyed() && window.isVisible() && !appearance.reduceMotion && !playState?.paused && !playState?.reducedMotion,
+    enabled: () => !disposed && !window.isDestroyed() && window.isVisible() && !appearance.reduceMotion && !playState?.reducedMotion && (appearance.character === 'cat' || !playState?.paused),
     cursor: () => screen.getCursorScreenPoint(),
     position: () => position,
     send: gaze => window.webContents.send('hasarbotu:assistant-gaze', gaze),
@@ -215,7 +215,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   }
   const handlePlayControl = (event: Electron.IpcMainInvokeEvent, value: unknown) => {
     const command = parseTouchPlayCommand(value)
-    if (!trustedPlayUi(event) || !command || window.isDestroyed() || command.type === 'play' && (appearance.reduceMotion || playState?.reducedMotion)) return false
+    if (!trustedPlayUi(event) || !command || window.isDestroyed() || appearance.character === 'cat' || command.type === 'play' && (appearance.reduceMotion || playState?.reducedMotion)) return false
     if ((command.type === 'play' || command.type === 'wake') && !window.isVisible()) show()
     window.webContents.send('hasarbotu:touch-control', command)
     return true
@@ -226,7 +226,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (!parsed) return
     if (playState && Object.entries(parsed).every(([key, entry]) => playState?.[key as keyof TouchPlayState] === entry)) return
     playState = { ...parsed, version: ++playVersion }
-    if (parsed.paused || parsed.reducedMotion) stopGaze()
+    if (parsed.reducedMotion || parsed.paused && appearance.character !== 'cat') stopGaze()
     else if (window.isVisible()) startGaze()
     for (const contents of [mainContents, menuWindow.webContents]) {
       if (!contents.isDestroyed() && contents.getURL()) contents.send('hasarbotu:touch-state', playState)
@@ -240,9 +240,9 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     // republish saved preferences over an unsaved palette selection.
     if (disposed || !trustedMain || !parsed.success) return false
     appearance = parsed.data
+    window.webContents.send('hasarbotu:assistant-appearance', appearance)
     if (appearance.reduceMotion) stopGaze()
     else if (window.isVisible()) startGaze()
-    window.webContents.send('hasarbotu:assistant-appearance', appearance)
     sendMotion({ type: 'working', active: feedback.working })
     sendMotion({ type: 'error', active: Boolean(feedback.error) })
     return true

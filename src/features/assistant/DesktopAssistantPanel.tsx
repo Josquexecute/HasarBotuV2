@@ -257,13 +257,13 @@ export function DesktopAssistantPanel() {
     return () => document.removeEventListener('keydown', keydown)
   }, [])
   return <main className="desktop-assistant-panel" style={appearanceStyle(appearance.appearance, appearance.systemDark)} aria-label="HasarBotu hızlı işlemler">
-    <header><div><strong>HasarBotu Touch</strong><small>{session.user?.displayName ?? 'Hızlı işlemler'}</small></div><button disabled={!native} onClick={() => choose('close')} aria-label="Menüyü kapat">×</button></header>
+    <header><div><strong>HasarBotu {appearance.appearance.character === 'cat' ? 'Kedi' : 'Touch'}</strong><small>{session.user?.displayName ?? 'Hızlı işlemler'}</small></div><button disabled={!native} onClick={() => choose('close')} aria-label="Menüyü kapat">×</button></header>
     <div className="assistant-content">
       {session.status === 'bootstrapping' ? <p role="status">Oturum doğrulanıyor…</p> : session.status !== 'authenticated' ? <p role="status">Dosyaları görmek için hesabınızla giriş yapın. {session.notice}</p> : <>
         <AssistantCaseSearch key={session.user!.id} />
       </>}
     </div>
-    <TouchPlayControls />
+    {appearance.appearance.character !== 'cat' && <TouchPlayControls />}
     <nav className="assistant-native-actions" aria-label="Kısayollar"><button disabled={!native} onClick={() => choose('open', session.status === 'authenticated' ? selectedCaseId ?? undefined : undefined)}>{session.status === 'authenticated' ? 'Uygulamayı aç' : 'Giriş yap'}</button><button disabled={!native} onClick={() => choose('notifications', session.status === 'authenticated' ? selectedCaseId ?? undefined : undefined)}>Bildirimler</button><button disabled={!native} onClick={() => choose('settings')}>Ayarlar</button></nav>
     <footer><button disabled={!native} onClick={() => choose('hide')}>Gizle</button><button disabled={!native} onClick={() => choose('reset')}>Konumu sıfırla</button></footer>
   </main>

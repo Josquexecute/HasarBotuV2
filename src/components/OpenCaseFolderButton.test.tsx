@@ -34,3 +34,24 @@ it('opens the updated registered path when the folder moved during the first ope
     expect(screen.queryByRole('alert')).toBeNull()
   } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })
+
+it.each([
+  [undefined, 'Sunucu klasör kimliği göndermedi.'],
+  [null, 'Bu dosyanın doğrulanmış klasör kimliği yok.'],
+])('keeps a missing folder identity out of the case row (%s)', async (identity, message) => {
+  const open = vi.fn()
+  const openRow = vi.fn()
+  window.hasarbotuFolders = { open }
+  const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ location: { ...location, folderIdentity: identity } }))
+  try {
+    render(<div data-testid="case-row" onClick={openRow}><OpenCaseFolderButton caseId={caseId} compact /></div>)
+    fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByTestId('case-row')).not.toContainElement(screen.getByRole('alert'))
+    expect(screen.getByRole('link', { name: 'Evrak sekmesine git' })).toHaveAttribute('href', `/dosyalar/${caseId}?tab=documents`)
+    fireEvent.click(screen.getByRole('button', { name: 'Bildirimi kapat' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    expect(openRow).not.toHaveBeenCalled()
+  } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
+})

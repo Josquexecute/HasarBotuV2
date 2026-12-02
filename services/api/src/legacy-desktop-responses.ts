@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { ASSISTANT_CHARACTER_HEADER } from '@hasarbotu/contracts'
 
 /** Packaged Electron supplies the product/version token; this is wire negotiation,
  * never authentication. Browsers and clients without a known version keep v1 data.
@@ -22,6 +23,11 @@ function omit(value: unknown, field: string): unknown {
 }
 function legacyLifecycle(value: unknown): unknown {
   return object(value) ? { ...value, linkedFileOperation: omit(value.linkedFileOperation, 'fileLock') } : value
+}
+
+function varyBy(reply: { getHeader(name: string): unknown; header(name: string, value: string): unknown }, field: string) {
+  const vary = String(reply.getHeader('vary') ?? '').split(',').map(value => value.trim()).filter(Boolean)
+  if (!vary.includes('*') && !vary.some(value => value.toLowerCase() === field.toLowerCase())) reply.header('Vary', [...vary, field].join(', '))
 }
 
 /** Only new fields at their DTO paths are removed; arbitrary audit/user data stays intact. */
@@ -48,16 +54,19 @@ export function registerLegacyDesktopResponses(app: FastifyInstance): void {
   app.addHook('preSerialization', async (request, reply, payload) => {
     const route = request.routeOptions.url ?? ''
     if (reply.statusCode >= 400 || !(route.startsWith('/api/v1/cases') || route.startsWith('/api/v1/eksist') || route === '/api/v1/me/assistant-appearance')) return payload
-    if (route === '/api/v1/me/assistant-appearance' && object(payload) && object(payload.appearance) && Object.hasOwn(payload.appearance, 'eyeColor')) {
-      const vary = String(reply.getHeader('vary') ?? '').split(',').map(value => value.trim()).filter(Boolean)
-      if (!vary.some(value => value.toLowerCase() === 'user-agent')) reply.header('Vary', [...vary, 'User-Agent'].join(', '))
-      if (isLegacyDesktop(request.headers['user-agent'], 76)) payload = { ...payload, appearance: omit(payload.appearance, 'eyeColor') }
+    if (route === '/api/v1/me/assistant-appearance' && object(payload) && object(payload.appearance)) {
+      let appearance: unknown = payload.appearance
+      varyBy(reply, ASSISTANT_CHARACTER_HEADER)
+      if (request.headers[ASSISTANT_CHARACTER_HEADER] !== '1') appearance = omit(omit(appearance, 'character'), 'catCoat')
+      if (Object.hasOwn(payload.appearance, 'eyeColor')) {
+        varyBy(reply, 'User-Agent')
+        if (isLegacyDesktop(request.headers['user-agent'], 76)) appearance = omit(appearance, 'eyeColor')
+      }
+      payload = { ...payload, appearance }
     }
     const legacy = legacyDesktopResponse(route, payload)
     if (legacy === payload) return payload
-    const existing = reply.getHeader('vary')
-    const vary = existing === undefined ? [] : String(existing).split(',').map(value => value.trim())
-    if (!vary.some(value => value.toLowerCase() === 'user-agent')) reply.header('Vary', [...vary, 'User-Agent'].join(', '))
+    varyBy(reply, 'User-Agent')
     return isLegacyDesktop(request.headers['user-agent']) ? legacy : payload
   })
 }

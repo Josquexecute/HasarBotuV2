@@ -31,6 +31,9 @@ export function registerAssistantAppearanceRoutes(app: FastifyInstance, { pool }
     const saved = await withTransaction(pool, async (db) => {
       const current = (await db.query('SELECT appearance,version FROM user_assistant_preferences WHERE organization_id=$1 AND user_id=$2 FOR UPDATE', [session.user.organizationId, session.user.id])).rows[0]
       if ((current?.version ?? 0) !== input.expectedVersion) return undefined
+      // Clients that edit only Touch settings keep their account's saved cat choice.
+      input.appearance.character ??= current?.appearance?.character
+      input.appearance.catCoat ??= current?.appearance?.catCoat
       // Older clients omit this field; only explicit null resets automatic eyes.
       if (!Object.hasOwn(input.appearance, 'eyeColor') && current?.appearance?.eyeColor !== undefined) {
         input.appearance.eyeColor = current.appearance.eyeColor

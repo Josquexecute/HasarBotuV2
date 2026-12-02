@@ -27,6 +27,11 @@ const until = async (code) => {
   }
 }
 const click = async (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+const select = async (name, value) => evaluate(`(() => {
+  const input = document.querySelector('select[name="${name}"]')
+  input.value = ${JSON.stringify(value)}
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+})()`)
 const fill = async (selector, value, textarea = false) => evaluate(`(() => {
   const el = document.querySelector(${JSON.stringify(selector)})
   Object.getOwnPropertyDescriptor(${textarea ? 'HTMLTextAreaElement' : 'HTMLInputElement'}.prototype, 'value').set.call(el, ${JSON.stringify(value)})
@@ -77,6 +82,105 @@ async function saveNote(text) {
   await helper.window.webContents.executeJavaScript('window.savedFeedbackOff(); undefined')
   helper.window.hide()
   await click('[aria-label="Hızlı notu kapat"]')
+}
+
+async function checkCat() {
+  const character = code => helper.window.webContents.executeJavaScript(code)
+  const eventually = async (condition, message) => {
+    const deadline = Date.now() + 10_000
+    while (!await condition()) {
+      if (Date.now() > deadline) throw new Error(message)
+      await delay(35)
+    }
+    check(message, true)
+  }
+  const canvas = selector => `document.querySelector(${JSON.stringify(selector)}).toDataURL()`
+  const binding = 'document.querySelector("#assistant").dataset'
+  const catImage = () => character(canvas('#mochi'))
+  await navigate('/ayarlar')
+  await until('document.querySelector("select[name=character]")?.value === "touch"')
+  await evaluate('document.querySelector(".assistant-appearance-motion input").checked || document.querySelector(".assistant-appearance-motion input").click()')
+  helper.show()
+  const touch = await catImage()
+  await select('character', 'cat')
+  await eventually(() => character(`${binding}.character === "cat" && ${binding}.reducedMotion === "true"`), 'Kedi replaces Touch in the same real window')
+  const pixels = new Set()
+  for (const coat of ['tuxedo', 'orange-tabby', 'brown-tabby', 'calico', 'white', 'blue-gray']) {
+    await select('catCoat', coat)
+    await eventually(async () => {
+      const native = await catImage()
+      const preview = await evaluate(canvas('.assistant-skin-preview'))
+      if (native !== preview || native === touch || pixels.has(native)) return false
+      pixels.add(native)
+      return true
+    }, `Kedi ${coat} matches the settings preview and has distinct pixels`)
+    await screenshot(`kedi-${coat}`, helper.window.webContents)
+  }
+  await select('character', 'touch')
+  await eventually(() => character(`${binding}.character === "touch"`), 'Switching from Kedi back to Touch restores Touch')
+  await select('character', 'cat')
+  await evaluate('document.querySelector(".assistant-appearance-editor").requestSubmit()')
+  await until('document.body.textContent.includes("Kedi görünümünüz hesabınıza kaydedildi.")')
+  await shell.close()
+  await boot()
+  await navigate('/ayarlar')
+  helper.show()
+  await until('document.querySelector("select[name=character]")?.value === "cat" && document.querySelector("select[name=catCoat]")?.value === "blue-gray"')
+  await eventually(async () => await catImage() === await evaluate(canvas('.assistant-skin-preview')), 'Kedi and its coat reload from the account after closing and recreating the Electron windows')
+
+  const still = await catImage()
+  helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
+  await delay(150)
+  check('Kedi honors account reduced motion by keeping its gaze still', (await catImage()) === still)
+  await click('.assistant-appearance-motion input')
+  await eventually(() => character(`${binding}.reducedMotion === "false"`), 'Kedi resumes motion when the account setting is cleared')
+  helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
+  await eventually(async () => await catImage() !== still, 'Kedi visibly follows the relative cursor gaze')
+
+  // Check the visible pet frame and shorten only the two-minute idle timer.
+  await character(`(() => {
+    const button = document.querySelector('#assistant')
+    const move = (x, y) => {
+      const rect = button.getBoundingClientRect()
+      button.dispatchEvent(new PointerEvent('pointermove', {clientX: rect.left + x, clientY: rect.top + y}))
+    }
+    window.kediMove = move
+    move(43, 44)
+    move(67, 44)
+  })()`)
+  const petEyes = `(() => {
+    const canvas = document.querySelector('#mochi')
+    const s = canvas.width / 120
+    const p = canvas.getContext('2d').getImageData(34 * s, 46 * s, 45 * s, 14 * s).data
+    for (let i = 0; i < p.length; i += 4) if (p[i] === 220 && p[i + 1] === 185 && p[i + 2] === 103) return false
+    return true
+  })()`
+  await eventually(() => character(petEyes), 'Moving across the Kedi head visibly changes its expression')
+  await character(`(() => {
+    const timeout = window.setTimeout
+    window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 120_000 ? 150 : ms, ...args)
+    window.kediMove(60, 90)
+    window.setTimeout = timeout
+  })()`)
+  await eventually(() => character(`${binding}.sleeping === "true"`), 'Kedi curls up and sleeps after the idle timer')
+  const asleep = await catImage()
+  await character('window.kediMove(58, 60)')
+  await eventually(async () => await character(`${binding}.sleeping === "false"`) && await catImage() !== asleep, 'Pointer interaction wakes Kedi and restores its seated pose')
+
+  check('isolated API creates an ordinary case notification', (await fetch(new URL('/test/cat-notification', process.env.HB_TOUCH_API), { method: 'POST' })).ok)
+  await evaluate('window.dispatchEvent(new Event("tracking-updated"))')
+  await until('document.querySelector(".tracking-popup")?.textContent.includes("Kedi evrak bildirimi")')
+  await eventually(() => character(`(() => {
+    const canvas = document.querySelector('#mochi')
+    return canvas.getContext('2d').getImageData(Math.round(canvas.width * 103 / 120), Math.round(canvas.height * 17 / 120), 1, 1).data[3] > 200
+  })()`), 'A real case notification reaches Kedi through the production feedback IPC')
+  await character('document.querySelector("#assistant").click()')
+  await eventually(() => helper.menuWindow.isVisible(), 'Kedi opens the same native shortcut window')
+  const menu = code => helper.menuWindow.webContents.executeJavaScript(code)
+  await eventually(() => menu('document.querySelector("header strong")?.textContent === "HasarBotu Kedi"'), 'Kedi uses the authenticated shortcut menu')
+  await menu('[...document.querySelectorAll("nav button")].find(button => button.textContent === "Bildirimler").click()')
+  await until('location.pathname === "/bildirimler" && document.body.textContent.includes("Kedi evrak bildirimi")')
+  check('Kedi menu opens the existing case notification feed', true)
 }
 app.disableHardwareAcceleration()
 app.enableSandbox()
@@ -403,6 +507,7 @@ void app.whenReady().then(async () => {
     await until('document.querySelector(".case-operations__notes")?.textContent.includes("Dokunmatik kalıcı not.")')
     check('recreated shell reloads committed note from API', true)
     await screenshot('note-after-restart')
+    await checkCat()
   } catch (error) {
     checks.push({ name: error instanceof Error ? error.message : 'Unexpected failure', pass: false })
     if (shell && !shell.window.isDestroyed()) await screenshot('failure')
