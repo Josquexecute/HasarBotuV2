@@ -96,7 +96,8 @@ describe('checkCaseFreshness (real spawn of pcloud-session0-freshness-gate.mjs)'
     return { toolPath, pcloudLocalDatabasePath: databasePath, topLevelFolderName, attestationStoreDirectory }
   }
 
-  it('gercek attest edilmis, degismemis bir vaka icin ready=true doner', async () => {
+  // Leave time for the real child process's 30-second deadline and fixture setup.
+  it('gercek attest edilmis, degismemis bir vaka icin ready=true doner', { timeout: 40_000 }, async () => {
     const bytes = 'gercek-uctan-uca-icerik'
     await buildCaseFixture('00AAA000', 8001, 111, bytes)
     await writeAttestation(8001, 111, '00AAA000', bytes)
