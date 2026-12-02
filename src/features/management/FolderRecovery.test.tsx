@@ -105,6 +105,30 @@ describe('operator folder recovery', () => {
     expect(screen.getByText('2026/864', { selector: 'td' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Otomatik tarama geri getirmez')
   })
+  it('starts an office scan after confirming a missing folder and displays the repaired path', async () => {
+    const repairedPath = '2026 OFİS/Aralık 2026/72ACJ327'
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ items: [row], latestCheck: null }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(response(check, 202))
+      .mockResolvedValueOnce(response({
+        items: [{ ...row, relativePath: repairedPath, status: 'verified' }],
+        latestCheck: { ...check, completedAt: '2026-11-11T10:00:30.000Z', repaired: 1, remaining: 0 },
+      }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<FolderRecovery />)
+    fireEvent.change(screen.getByLabelText('Plaka'), { target: { value: '72ACJ327' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bul' })) })
+    fireEvent.click(screen.getByText('Ayrıntılar ve işlemler · 2026/863'))
+    fireEvent.click(screen.getByRole('button', { name: 'Kayıtlı klasörü yeniden doğrula' }))
+    fireEvent.change(screen.getByLabelText('Neden'), { target: { value: 'missing_folder' } })
+    fireEvent.change(screen.getByLabelText('Açıklama'), { target: { value: 'Kayıtlı yolda bulunamadı' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /karşılaştırdım/ }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'İşlemi onayla' })) })
+    expect(JSON.parse(fetcher.mock.calls[1]?.[1].body)).toMatchObject({ action: 'dispute', reason: 'missing_folder' })
+    expect(fetcher.mock.calls[2]?.[0]).toBe('/api/v1/administration/folder-recovery/check')
+    expect(screen.getByText(repairedPath, { selector: 'td' })).toBeInTheDocument()
+    expect(screen.getByText('Bağlantı doğrulanmış')).toBeInTheDocument()
+  })
   it('shows removed records on request and never claims they have been restored before verification', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ items: [{ ...row, archived: true, disposition: 'removed' }], latestCheck: null }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))

@@ -46,6 +46,24 @@ export function FolderRecovery() {
   const load = async (plate: string, signal: AbortSignal, audit = archiveAudit, after?: string) => folderManagementResponseSchema.parse(await trackingRequest(
     'administration/folder-management?' + new URLSearchParams(audit ? { archiveAudit: 'true', ...(after ? { after } : {}) } : { search: plate, includeRemoved: String(includeRemoved) }), undefined, signal))
 
+  async function scan(plate: string, audit: boolean, signal: AbortSignal) {
+    const requested = folderCheckSchema.parse(await trackingRequest('administration/folder-recovery/check', {}, signal))
+    if (signal.aborted) return
+    setNotice('Ofis klasörleri kontrol ediliyor…')
+    const deadline = Date.now() + 90_000
+    while (Date.now() < deadline) {
+      const response = await load(plate, signal, audit)
+      if (signal.aborted) return
+      setData(response)
+      if (response.latestCheck?.id === requested.id && response.latestCheck.completedAt) {
+        setNotice(scanResult(response, false, audit))
+        return
+      }
+      await pause(signal)
+    }
+    setNotice('Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.')
+  }
+
   async function run(check: boolean, audit = archiveAudit, after?: string) {
     const plate = search.trim()
     if ((!audit && !plate) || controller.current) return
@@ -59,25 +77,7 @@ export function FolderRecovery() {
           const updated = after && data ? { ...response, items: [...data.items, ...response.items] } : response
           setArchiveAudit(audit); setData(updated); setNotice(scanResult(updated, true, audit))
         }
-      }
-      else {
-        const requested = folderCheckSchema.parse(await trackingRequest('administration/folder-recovery/check', {}, current.signal))
-        setNotice('Ofis klasörleri kontrol ediliyor…')
-        const deadline = Date.now() + 90_000
-        let completed = false
-        while (Date.now() < deadline) {
-          const response = await load(plate, current.signal)
-          if (current.signal.aborted) return
-          setData(response)
-          if (response.latestCheck?.id === requested.id && response.latestCheck.completedAt) {
-            setNotice(scanResult(response, false, audit))
-            completed = true
-            break
-          }
-          await pause(current.signal)
-        }
-        if (!completed) setNotice('Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.')
-      }
+      } else await scan(plate, audit, current.signal)
     } catch (cause) {
       if (!current.signal.aborted) { setNotice(''); setError(cause instanceof Error ? cause.message : 'Klasör kontrolü yapılamadı.') }
     } finally {
@@ -100,6 +100,7 @@ export function FolderRecovery() {
 
   async function saveDecision() {
     if (!decision || !acknowledged || explanation.trim().length < 3 || controller.current) return
+    const scanForMissingFolder = decision.action === 'dispute' && reason === 'missing_folder'
     const current = new AbortController()
     controller.current = current
     setBusy(true); setDecisionError(''); setError(''); setNotice('')
@@ -110,6 +111,11 @@ export function FolderRecovery() {
       } satisfies FolderManagementDecision, current.signal)
       saved = true
       setDecision(null); setData(null)
+      if (scanForMissingFolder) {
+        setChecking(true)
+        await scan(search.trim(), archiveAudit, current.signal)
+        return
+      }
       setNotice(decision.action === 'remove'
         ? 'Kayıt bottan kaldırıldı. Otomatik tarama geri getirmez. Geri almak için “Kaldırılanları da göster” seçeneğini kullanın. Diskteki klasörler ve kayıt geçmişi korundu.'
         : decision.action === 'recover'
@@ -119,11 +125,14 @@ export function FolderRecovery() {
     } catch (cause) {
       if (!current.signal.aborted) {
         const message = cause instanceof Error ? cause.message : 'İşlem yapılamadı.'
-        if (saved) setError('Karar kaydedildi, liste yenilenemedi. Bul ile yenileyin. ' + message)
+        if (saved && scanForMissingFolder) {
+          setNotice('')
+          setError('Yeniden doğrulama kaydedildi, ofis taraması tamamlanamadı. Kontrol et ve düzelt ile yeniden deneyin. ' + message)
+        } else if (saved) setError('Karar kaydedildi, liste yenilenemedi. Bul ile yenileyin. ' + message)
         else setDecisionError(message)
       }
     } finally {
-      if (!current.signal.aborted) setBusy(false)
+      if (!current.signal.aborted) { setBusy(false); setChecking(false) }
       if (controller.current === current) controller.current = null
     }
   }
@@ -187,7 +196,9 @@ export function FolderRecovery() {
           <p><strong>{decision.item.plate} · {decision.item.officeNumber}</strong><br />{decision.item.relativePath ?? 'Klasör bağlantısı yok'}</p>
           <p>{decision.action === 'remove' ? 'Yalnız bu kayıt tüm normal bot listelerinden kaldırılır ve tarama ile kendiliğinden geri gelmez. Diskteki klasörler, belgeler, notlar ve denetim geçmişi korunur. Kaldırılanları göstererek geri alabilirsiniz.'
             : decision.action === 'recover' ? 'Kayıt, klasör kimliği doğrulanana kadar arşivde kalır. Ardından Kontrol et ve düzelt işlemini çalıştırın. Kapalı dosyanın iş durumu bu izinle değiştirilmez.'
-              : 'Bu bağlantıyla klasöre yeni yazma işlemleri doğrulama bekler. Arka planda kayıtlı dizinin varlığı denetlenir; yol veya dosya sahipliği değiştirilmez. Taşınan klasörleri bulmak için ayrıca Kontrol et ve düzelt işlemini kullanın.'}</p>
+              : reason === 'missing_folder'
+                ? 'Kayıtlı yol yeniden doğrulanır ve taşınmış klasörü bulmak için ofis taraması başlatılır. Bağlantı, klasör kimliği kanıtlandığında onarılır.'
+                : 'Bu bağlantıyla klasöre yeni yazma işlemleri doğrulama bekler. Arka planda kayıtlı dizinin varlığı denetlenir; yol veya dosya sahipliği değiştirilmez. Taşınan klasörleri bulmak için ayrıca Kontrol et ve düzelt işlemini kullanın.'}</p>
           <label>Neden<select value={reason} disabled={busy} onChange={event => setReason(event.target.value as FolderManagementDecision['reason'])}>
             <option value="missing_folder">Klasör bulunamıyor / silinmiş</option><option value="duplicate">Mükerrer kayıt</option><option value="wrong_link">Yanlış klasör bağlantısı</option><option value="other">Diğer / geri getirme</option>
           </select></label>
