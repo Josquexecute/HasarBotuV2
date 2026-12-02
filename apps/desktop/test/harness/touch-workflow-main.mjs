@@ -99,7 +99,7 @@ async function checkCat() {
   const catImage = () => character(canvas('#mochi'))
   await navigate('/ayarlar')
   await until('document.querySelector("select[name=character]")?.value === "touch"')
-  await evaluate('document.querySelector(".assistant-appearance-motion input").checked || document.querySelector(".assistant-appearance-motion input").click()')
+  await evaluate('document.querySelector("input[name=reduceMotion]").checked || document.querySelector("input[name=reduceMotion]").click()')
   helper.show()
   const touch = await catImage()
   await select('character', 'cat')
@@ -132,7 +132,7 @@ async function checkCat() {
   helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
   await delay(150)
   check('Kedi honors account reduced motion by keeping its gaze still', (await catImage()) === still)
-  await click('.assistant-appearance-motion input')
+  await click('input[name=reduceMotion]')
   await eventually(() => character(`${binding}.reducedMotion === "false"`), 'Kedi resumes motion when the account setting is cleared')
   helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
   await eventually(async () => await catImage() !== still, 'Kedi visibly follows the relative cursor gaze')
@@ -310,7 +310,7 @@ void app.whenReady().then(async () => {
     check('personal palette changes actual panel styles after API save', await menuEval('document.querySelector(".desktop-assistant-panel").style.getPropertyValue("--accent") === "#15803d"'))
     const mainSessionResponse = await shell.window.webContents.session.fetch(`${shell.origin}/api/v1/me/assistant-appearance`, { credentials: 'include', redirect: 'error' })
     check('main-process update transport retains the authenticated HttpOnly session', mainSessionResponse.ok && (await mainSessionResponse.json()).appearance.accentColor === '#15803d')
-    await click('.assistant-appearance-motion input')
+    await click('input[name=reduceMotion]')
     const skinCases = [
       { name: 'transparent padded PNG', type: 'image/png', width: 320, height: 160, manual: true },
       { name: 'black-backed round emblem', type: 'image/jpeg', width: 500, height: 350, backdrop: '#000', round: true },
@@ -439,7 +439,7 @@ void app.whenReady().then(async () => {
     }
     check('saved image reaches the actual isolated Touch window through the authenticated preference flow', true)
     await evaluate('[...document.querySelectorAll(".assistant-appearance-editor button")].find(button=>button.textContent === "Varsayılan Touch\'a dön").click()')
-    await click('.assistant-appearance-motion input')
+    await click('input[name=reduceMotion]')
     await evaluate('document.querySelector(".assistant-appearance-editor").requestSubmit()')
     await until('document.body.textContent.includes("Touch görünümünüz hesabınıza kaydedildi.")')
     check('default Touch can be restored and persisted after personal image upload', !await evaluate('!!document.querySelector(".assistant-appearance-editor input[type=range]")'))

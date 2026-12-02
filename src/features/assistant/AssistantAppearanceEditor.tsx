@@ -113,7 +113,7 @@ export function AssistantAppearanceEditor({ appearance, systemDark, onSave, onRe
       <button type="button" disabled={!draft.eyeColor} onClick={() => set({ eyeColor: null })}>Otomatik göz rengi</button></>}
       <label>Tema <select value={draft.scheme} onChange={e => set({ scheme: e.target.value as AssistantAppearance['scheme'] })}><option value="system">Sisteme göre</option><option value="light">Açık</option><option value="dark">Koyu</option></select></label>
       <label>Yazı boyutu <select value={draft.textSize} onChange={e => set({ textSize: e.target.value as AssistantAppearance['textSize'] })}><option value="normal">Normal</option><option value="large">Büyük</option></select></label>
-      <label className="assistant-appearance-motion"><span>Animasyonları azalt</span><input type="checkbox" checked={draft.reduceMotion} onChange={e => set({ reduceMotion: e.target.checked })} /></label>
+      <label className="assistant-appearance-motion"><span>Animasyonları azalt</span><input type="checkbox" name="reduceMotion" checked={draft.reduceMotion} onChange={e => set({ reduceMotion: e.target.checked })} /></label>
     </fieldset>
     {!cat && <fieldset disabled={busy || imageBusy}><legend>Karakter görseli</legend>
       <label>Görsel seç / değiştir <input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { void chooseImage(event.target.files?.[0]); event.target.value = '' }} /></label>
