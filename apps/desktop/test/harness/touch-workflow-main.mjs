@@ -19,7 +19,7 @@ const until = async (code) => {
       const appearance = await evaluate(`(() => {
         const c = document.querySelector('.assistant-skin-preview'), colors = {}
         if (c) { const p = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i=0;i<p.length;i+=4) { const key=[...p.slice(i,i+4)].join(','); colors[key]=(colors[key]||0)+1 } }
-        return { notice: document.querySelector('.assistant-appearance-editor > [role=status]')?.textContent, sliders: document.querySelectorAll('.assistant-appearance-editor input[type=range]').length, colors: Object.entries(colors).sort((a,b)=>b[1]-a[1]).slice(0,8) }
+        return { route: location.pathname, readyState: document.readyState, visibility: document.visibilityState, rootMounted: Boolean(document.querySelector('#root > *')), sessionLoading: Boolean(document.querySelector('.login-screen:not(:has(.login-card))')), notice: document.querySelector('.assistant-appearance-editor > [role=status]')?.textContent, sliders: document.querySelectorAll('.assistant-appearance-editor input[type=range]').length, colors: Object.entries(colors).sort((a,b)=>b[1]-a[1]).slice(0,8) }
       })()`)
       throw new Error(`UI condition timed out: ${code}; ${JSON.stringify(appearance)}`)
     }
@@ -44,7 +44,8 @@ const screenshot = async (name, contents = shell.window.webContents) => {
   await writeFile(join(output, `${name}.png`), (await contents.capturePage()).toPNG())
 }
 async function boot() {
-  shell = await startDesktopShell({ apiOrigin: process.env.HB_TOUCH_API, assetRoot: process.env.HB_TOUCH_ASSETS, userDataPath: app.getPath('userData'), show: false })
+  // Exercise startup in a visible window, as in the normal desktop launch.
+  shell = await startDesktopShell({ apiOrigin: process.env.HB_TOUCH_API, assetRoot: process.env.HB_TOUCH_ASSETS, userDataPath: app.getPath('userData') })
   hideToTrayOnClose(app, shell.window)
   seedTestAssistantPosition()
   helper = await startDesktopAssistant({ shell, assetRoot: process.env.HB_TOUCH_ASSETS, userDataPath: app.getPath('userData'), quit: () => app.quit() })
@@ -188,7 +189,6 @@ app.on('window-all-closed', () => { /* The test recreates the shell in the same 
 void app.whenReady().then(async () => {
   try {
     await boot()
-    shell.window.show()
     const initialRoute = await evaluate('location.href')
     shell.window.close()
     await delay(100)
