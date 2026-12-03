@@ -179,6 +179,11 @@ Write-Output "`n=== TEST 6: store folder ALREADY exists with 2 existing attestat
 $f6 = New-SyntheticFixtureRoot -PreCreateStore $true -ExistingFileCount 2
 $preview6 = Invoke-RealPreview -StorePath $f6.StorePath
 Assert-True ($preview6.OverallStatus -eq 'grant_required') "TEST6: preview shows grant_required for an already-existing, not-yet-granted store folder (got: $($preview6.OverallStatus))"
+$beforeAcls6 = @{}
+foreach ($path in (Get-AllTouchedAncestorPaths $preview6)) {
+    $realPath = if ($path -match '^[A-Za-z]:$') { "$path\" } else { $path }
+    $beforeAcls6[$realPath] = (Get-Acl -LiteralPath $realPath).Sddl
+}
 $applyOut6 = & $applyScriptPath -PreviewReportPath (Join-Path $adminOnlyDir $preview6.Report.FileName) -PreviewReportSha256 $preview6.Report.Sha256 -ServiceAccountName $targetAccountName -Apply 2>&1
 $applyJson6 = $applyOut6 | Out-String | ConvertFrom-Json
 Assert-True ($applyJson6.OverallStatus -eq 'applied') "TEST6: Apply succeeds against an already-existing store folder (got: $($applyJson6.OverallStatus))"
@@ -187,6 +192,12 @@ $fullApplyReport6 = Get-Content -Raw -LiteralPath (Join-Path $adminOnlyDir $appl
 foreach ($fileResult in $fullApplyReport6.ExistingAttestationFileEffectiveAccessSimulation) {
     Assert-True ($fileResult.ReadGranted -eq $true) "TEST6: existing file $($fileResult.Path) shows Read=granted after Apply (propagates to pre-existing children, not just future ones)"
     Assert-True ($fileResult.ForbiddenAccessGranted -eq $false) "TEST6: existing file $($fileResult.Path) shows Write/Delete/Ownership=NOT granted after Apply"
+}
+$rollbackOut6 = & $applyScriptPath -Rollback -ApplyEvidenceReportPath (Join-Path $adminOnlyDir $applyJson6.Report.FileName) -ApplyEvidenceReportSha256 $applyJson6.Report.Sha256 2>&1
+$rollbackJson6 = $rollbackOut6 | Out-String | ConvertFrom-Json
+Assert-True ($rollbackJson6.AllNodesRestoredExactly -eq $true) 'TEST6: rollback reports exact restoration'
+foreach ($realPath in $beforeAcls6.Keys) {
+    Assert-True ((Get-Acl -LiteralPath $realPath).Sddl -ceq $beforeAcls6[$realPath]) 'TEST6: restored the pre-apply ACL exactly'
 }
 Remove-Item $f6.Root -Recurse -Force -ErrorAction SilentlyContinue
 
