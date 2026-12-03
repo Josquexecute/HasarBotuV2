@@ -33,3 +33,10 @@ Deliver the requested outcome with the least total work and context consistent w
 - Inspect the final diff and relevant results. Fix root causes, not symptoms; do not weaken tests, suppress errors, or mark skipped checks as passed. Rerun invalidated checks only; investigate recurring failures rather than looping blindly. Preserve mandatory release gates.
 - Finish when the requested acceptance criteria are met with evidence, or report a concrete blocker and safe next step. Do not perform optional audits, extra builds or releases just to appear thorough.
 - Final report: concise changes, verification (actual pass/fail/skipped/not run), remaining risks/blockers and required next action. Include precise references when useful; avoid repeated summaries and unsupported guarantees.
+
+## Migration preparation
+
+- Continue independent preparation and verification when one dependency is blocked. Keep the migration handoff current with the commit, environment, evidence, rollback boundary, outstanding blockers, and the next executable step. Keep sensitive evidence and host-specific details in access-controlled local storage.
+- Separate production inventory, isolated rehearsals, and production acceptance. A matching backup digest confirms integrity. Verify recovery with a restore and establish that the disaster recovery copy is encrypted and physically independent.
+- Obtain explicit approval before production service interruption, database or connection changes, network changes, main integration, stable publication, client distribution, publication automation activation, or retiring rollback assets. When preparation is complete, submit one maintenance plan with the requested approval scope.
+- At PostgreSQL cutover, track all writers and the first production write, including startup migrations and background jobs. Retain the original database and runtime. Once the target accepts production writes, returning to the old database requires independently verified reconciliation and separate approval.
