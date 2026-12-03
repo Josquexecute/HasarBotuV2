@@ -76,6 +76,15 @@ jobs:
         run: node scripts/test-field-browsers.mjs
       - name: Windows x64 kurulumunu oluştur
         run: npm run package:win --workspace @hasarbotu/desktop -- --publish never
+      - name: NSIS sertifika kancasını yalıtılmış kurucu ile doğrula
+        run: |
+          $cache = Join-Path $env:LOCALAPPDATA 'electron-builder\Cache\nsis-3.0.4.1'
+          $compiler = @(Get-ChildItem -LiteralPath $cache -Filter makensis.exe -File -Recurse |
+            Where-Object { $_.Directory.Name -eq 'Bin' })
+          if ($compiler.Count -ne 1) { throw 'Expected one electron-builder NSIS compiler.' }
+          $env:HASARBOTU_TEST_MAKENSIS = $compiler[0].FullName
+          $env:NSISDIR = $compiler[0].Directory.Parent.FullName
+          node --test scripts/desktop-certificate-transition.test.mjs
       - name: Gerçek paket açılışını ve ofis profilini doğrula
         run: node scripts/smoke-desktop-package.mjs
       - name: Ofis aktarımını gerçek Windows yayınlayıcısıyla doğrula
