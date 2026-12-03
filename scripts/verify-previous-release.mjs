@@ -5,7 +5,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { validatePublishedRelease } from './published-release.mjs'
-import { assertPreviousVerification, publisherForPublishedTag } from './release-signing-policy.mjs'
+import { assertPreviousVerification, publisherForPublishedTag, usesPinnedLegacyInstaller } from './release-signing-policy.mjs'
 
 export function verifySignature(file, publisher) {
   const signTool = process.env.HASARBOTU_SIGNTOOL_PATH
@@ -16,12 +16,14 @@ export function verifySignature(file, publisher) {
   { env: { ...process.env, HB_VERIFY_FILE: resolve(file), HB_VERIFY_PUBLISHER: publisher }, windowsHide: true, timeout: 60_000 })
 }
 
-export async function verifyPreviousRelease({ repository, api, run }) {
+export async function verifyPreviousRelease({ repository, api, run, candidateTag, transitionApproval }) {
   const latest = api('releases/latest')
   const publisher = publisherForPublishedTag(latest.tag_name)
   const tag = latest.tag_name
   const sha = api('commits/' + tag).sha
   const approved = validatePublishedRelease(latest, sha)
+  const previous = { id: latest.id, tag, sha, ...approved }
+  const pinnedLegacy = usesPinnedLegacyInstaller(previous, candidateTag, transitionApproval)
   const [verification] = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', 'verify-release.yml',
     '--event', 'release', '--branch', tag, '--commit', sha, '--limit', '1', '--json', 'databaseId']))
   if (!Number.isSafeInteger(verification?.databaseId)) assertPreviousVerification(undefined, tag, sha)
@@ -46,9 +48,10 @@ export async function verifyPreviousRelease({ repository, api, run }) {
     if ((await stat(installer)).size !== approved.size || hash.digest('hex') !== approved.sha256) {
       throw new Error('Previous public installer SHA-256 or size mismatch.')
     }
-    verifySignature(installer, publisher)
+    if (!pinnedLegacy) verifySignature(installer, publisher)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
-  return { id: latest.id, tag, sha, ...approved, verificationRun: workflow.id, attempt: workflow.run_attempt }
+  return { ...previous, verificationRun: workflow.id, attempt: workflow.run_attempt,
+    verificationBasis: pinnedLegacy ? 'pinned-legacy-installer' : 'windows-authenticode' }
 }

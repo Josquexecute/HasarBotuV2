@@ -17,8 +17,15 @@ if ((mode !== undefined && mode !== '--check-previous') || extra.length) throw n
 const repository = 'Josquexecute/HasarBotuV2'
 const run = (name, args) => execFileSync(name, args, { encoding: 'utf8', windowsHide: true, timeout: 330_000 }).trim()
 const api = route => JSON.parse(run('gh', ['api', 'repos/' + repository + '/' + route]))
+const transitionApproval = process.env.HASARBOTU_APPROVE_SIGNER_TRANSITION
+async function candidateTag() {
+  const manifest = JSON.parse(await readFile(new URL('../apps/desktop/package.json', import.meta.url), 'utf8'))
+  return 'v' + parseReleaseVersion(manifest.version)
+}
+
 if (mode === '--check-previous') {
-  console.log(await verifyPreviousRelease({ repository, api, run }))
+  console.log(await verifyPreviousRelease({ repository, api, run, transitionApproval,
+    candidateTag: transitionApproval ? await candidateTag() : undefined }))
 } else {
   if (process.env.HASARBOTU_SIGNING_CERT_SHA1?.toUpperCase() !== activePublisher
     || process.env.HASARBOTU_SIGNING_TIMESTAMP_URL !== timestampUrl) {
@@ -36,16 +43,17 @@ if (mode === '--check-previous') {
 }
 
 async function finalize() {
-  const version = parseReleaseVersion(JSON.parse(await readFile('apps/desktop/package.json', 'utf8')).version)
-  const tag = 'v' + version
+  const tag = await candidateTag()
+  const version = tag.slice(1)
   const sha = run('git', ['rev-parse', 'HEAD'])
   if (run('git', ['status', '--porcelain', '--untracked-files=normal']) || api('commits/main').sha !== sha) {
     throw new Error('The signed candidate must be built from the clean current main commit.')
   }
   if (compareReleaseVersions(version, lastLegacyVersion) <= 0) throw new Error('A new publisher version is required.')
-  const previous = await verifyPreviousRelease({ repository, api, run })
+  const verificationOptions = { repository, api, run, candidateTag: tag, transitionApproval }
+  const previous = await verifyPreviousRelease(verificationOptions)
   if (compareReleaseVersions(previous.tag, lastLegacyVersion) <= 0
-    && process.env.HASARBOTU_APPROVE_SIGNER_TRANSITION !== tag) {
+    && transitionApproval !== tag) {
     throw new Error(`Explicit first-release signer transition approval is required for ${tag}.`)
   }
   const [{ databaseId: runId } = {}] = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', 'desktop-release.yml',
@@ -130,7 +138,7 @@ async function finalize() {
   const body = mergeReleaseNotes(candidate.body, approvedNotes)
   validatePublishedRelease({ ...candidate, draft: false, prerelease: false, body }, sha)
   ensureTagMatches()
-  const currentPrevious = await verifyPreviousRelease({ repository, api, run })
+  const currentPrevious = await verifyPreviousRelease(verificationOptions)
   if (JSON.stringify(currentPrevious) !== JSON.stringify(previous)) throw new Error('Previous stable release verification changed during signing.')
   ensureCurrentMain()
   ensureCurrentVersion(listReleases())
