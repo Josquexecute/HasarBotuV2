@@ -57,6 +57,7 @@ function setup() {
   const unsubscribe = vi.fn()
   const frames = new Map<number, FrameRequestCallback>()
   let nextFrame = 0, now = 0
+  let clockOffset = 0
   const motion = Object.assign(new EventTarget(), { matches: false })
   const target = Object.assign(new EventTarget(), {
     hasarbotuAssistant: {
@@ -78,7 +79,7 @@ function setup() {
     disconnect = vi.fn()
     constructor(callback: ResizeObserverCallback) { resize = callback }
   }
-  const timing = { now: () => now }
+  const timing = { now: () => now + clockOffset }
   const Motion = new Function('performance', 'AssistantPlay', 'ShuffleBag', 'TOUCH_REACTIONS', motionSource + '; return AssistantMotion')(timing, Play, ShuffleBag, TOUCH_REACTIONS)
   const drawAppearance = new Function('BotEngine', appearanceSource + '; return drawAssistantAppearance')(Engine)
   const eyeColor = new Function('BotEngine', appearanceSource + '; return assistantEyeColor')(Engine)
@@ -91,6 +92,7 @@ function setup() {
   }
   const setAppearance = (reduceMotion: boolean, customImage?: string, eyeColor?: string | null) => appearance({ characterColor: '#ffffff', accentColor: '#2563eb', reduceMotion, ...(customImage ? { customImage } : {}), ...(eyeColor !== undefined ? { eyeColor } : {}) })
   return { doc, canvas, context, measure, engines, target, frames, step, gaze: (x: number, y: number) => gaze({ x, y }), setAppearance, unsubscribe, motionEvent, playState, playControl: (type: string, id?: string) => playControl({ type, ...(id ? { id } : {}) }),
+    setClockOffset: (offset: number) => { clockOffset = offset },
     hide: (value: boolean) => { hidden = value; doc.dispatchEvent(new Event('visibilitychange')) },
     resize: () => resize([], {} as ResizeObserver),
   }
@@ -121,6 +123,20 @@ it('excludes the idle probe gap from the first resumed interpolation frame', () 
   expect(ui.frames.size).toBe(1)
   ui.gaze(-.9, .7)
   ui.step(20)
+  expect(ui.engines[0].update).toHaveBeenLastCalledWith(.02)
+  ui.target.dispatchEvent(new Event('pagehide'))
+})
+
+it('keeps interpolation finite when an idle wake is ahead of the next frame timestamp', () => {
+  const ui = setup()
+  ui.step()
+  expect(ui.frames.size).toBe(0)
+  ui.setClockOffset(130_000)
+  ui.gaze(.8, -.6)
+  ui.setClockOffset(0)
+  ui.step()
+  expect(ui.engines[0].update).toHaveBeenLastCalledWith(0)
+  ui.step()
   expect(ui.engines[0].update).toHaveBeenLastCalledWith(.02)
   ui.target.dispatchEvent(new Event('pagehide'))
 })
