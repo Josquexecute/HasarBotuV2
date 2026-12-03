@@ -9,6 +9,8 @@ import { compareReleaseVersions, mergeReleaseNotes, parseReleaseVersion } from '
 const repository = 'Josquexecute/HasarBotuV2'
 const version = parseReleaseVersion(JSON.parse(await readFile('apps/desktop/package.json', 'utf8')).version)
 const tag = 'v' + version
+const certificate = '7DFD74E020F8AAAA36FDF0C7F65115029C837793'
+const signerMarker = `<!-- hasarbotu-signer:${certificate} -->`
 const run = (name, args) => execFileSync(name, args, { encoding: 'utf8', windowsHide: true }).trim()
 const api = route => JSON.parse(run('gh', ['api', 'repos/' + repository + '/' + route]))
 const sha = run('git', ['rev-parse', 'HEAD'])
@@ -28,8 +30,13 @@ const notes = (await readFile(join(stage, 'hasarbotu-release-notes.md'), 'utf8')
 if (!notes.startsWith(`## HasarBotu ${version}\n`) || !notes.includes(workflow.html_url)
   || !notes.endsWith(`<!-- hasarbotu-source:${sha} -->`)) throw new Error('CI release notes do not match the tested version and commit.')
 function ensureCurrentVersion(releases) {
-  if (releases.some(item => !item.draft && !item.prerelease && compareReleaseVersions(item.tag_name, version) >= 0)) {
+  const stable = releases.filter(item => !item.draft && !item.prerelease)
+  if (stable.some(item => compareReleaseVersions(item.tag_name, version) >= 0)) {
     throw new Error('The signed release version must be newer than every published stable desktop version.')
+  }
+  if (!stable.some(item => item.body?.split(/\r?\n/).includes(signerMarker))
+    && process.env.HASARBOTU_APPROVE_SIGNER_TRANSITION !== tag) {
+    throw new Error(`Explicit first-release signer transition approval is required for ${tag}.`)
   }
 }
 const listReleases = () => JSON.parse(run('gh', ['api', '--paginate', '--slurp', 'repos/' + repository + '/releases?per_page=100'])).flat()
@@ -43,7 +50,6 @@ function ensureTagMatches() {
 }
 ensureTagMatches()
 
-const certificate = '3A7E1AD05603F5870DB74ED835A05D38D3112B31'
 function verifySignature(file) {
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     "$s=Get-AuthenticodeSignature -LiteralPath $env:HB_VERIFY_FILE; if($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate -or $s.SignerCertificate.Thumbprint -cne $env:HB_VERIFY_PUBLISHER){exit 1}"],
@@ -71,7 +77,7 @@ const provenance = `<!-- hasarbotu-source:${sha} -->\n<!-- hasarbotu-artifact:${
 if (uploadedInstaller && (uploadedInstaller.digest !== 'sha256:' + asset.sha256 || !initialDraft.body.includes(provenance))) {
   throw new Error('The uploaded signed installer does not match the verified draft.')
 }
-const approvedNotes = [notes, desktopUpdateChannel, '<!-- hasarbotu-artifact:' + asset.sha256 + ':' + asset.size + ' -->'].join('\n')
+const approvedNotes = [notes, desktopUpdateChannel, signerMarker, '<!-- hasarbotu-artifact:' + asset.sha256 + ':' + asset.size + ' -->'].join('\n')
 function ensureCurrentMain() {
   if (run('git', ['status', '--porcelain']) || run('git', ['rev-parse', 'HEAD']) !== sha || api('commits/main').sha !== sha) {
     throw new Error('Main changed after CI or signing.')

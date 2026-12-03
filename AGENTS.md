@@ -25,7 +25,7 @@ Deliver the requested outcome with the least total work and context consistent w
 ## Desktop releases
 - For each HasarBotu desktop update intended for release, bump the desktop version before pushing to `main`. Use `npm version patch --workspace @hasarbotu/desktop --no-git-tag-version` for routine updates and include both the desktop package manifest and root lockfile in the same commit. Use the next unused version above the latest published or reserved version.
 - Push the versioned change to `main` when authorized. Wait for `.github/workflows/desktop-release.yml` to pass for that exact commit. It stores verified release notes as an Actions artifact.
-- For an authorized stable release, open the same clean `main` commit on the Windows signing machine and run `node scripts/finalize-signed-release.mjs` from the repository root with Node.js 24, the existing signing configuration, and the verified office distribution profile. Use this command for publication. The GitHub **Publish release** button bypasses the signing step and can block in-app updates. See [Ofis güncellemesi yayınlama](apps/desktop/README.md#ofis-güncellemesi-yayınlama) for setup.
+- For an authorized stable release, open the same clean `main` commit on the Windows signing machine and run `node scripts/finalize-signed-release.mjs` from the repository root with Node.js 26 LTS, the existing signing configuration, and the verified office distribution profile. Use this command for publication. The GitHub **Publish release** button bypasses the signing step and can block in-app updates. See [Ofis güncellemesi yayınlama](apps/desktop/README.md#ofis-güncellemesi-yayınlama) for setup.
 - After publication, wait for `.github/workflows/verify-release.yml` to pass. Check that the unauthenticated GitHub `releases/latest` endpoint serves the new stable tag with the `hasarbotu-channel:win32-x64-api-v1` marker. Verify the public installer download against its SHA-256 digest, expected Windows publisher signature, and timestamp before reporting the update as available.
 
 ## Validation and stopping
@@ -33,3 +33,12 @@ Deliver the requested outcome with the least total work and context consistent w
 - Inspect the final diff and relevant results. Fix root causes, not symptoms; do not weaken tests, suppress errors, or mark skipped checks as passed. Rerun invalidated checks only; investigate recurring failures rather than looping blindly. Preserve mandatory release gates.
 - Finish when the requested acceptance criteria are met with evidence, or report a concrete blocker and safe next step. Do not perform optional audits, extra builds or releases just to appear thorough.
 - Final report: concise changes, verification (actual pass/fail/skipped/not run), remaining risks/blockers and required next action. Include precise references when useful; avoid repeated summaries and unsupported guarantees.
+
+## HasarBotuV2 migrasyon kabulü
+
+- 2026-12-03 15:43:32 UTC etiketli prova arşivinin PostgreSQL eşdeğerlik kanıtı kabul edildi. Aynı girdilerle testi tekrar etme. Nihai yazma dondurmasından sonraki nesil kendi bütünlük kanıtını gerektirir.
+- Önceki toplu yetki yürürlükte. Geçiş yedeklerini fiilen değişecek bileşenlerle sınırla. Üretim yazma kapısı, geri dönüş ve bağımsız nihai yedek doğrulanınca kesimi başlat.
+
+SSH başlangıç düzenlemesini canlı erişimi koruyarak ayrı bakımda değerlendir. Mevcut Node/PostgreSQL geçişi için sshd veya Windows yeniden başlatması gerekmez.
+
+Ofis üretimi PG19.0 ve Node 26.14.0 kullanıyor. PG17 önceki nesil olarak durduruldu. PG19 açılışından sonraki yazımlar korunmadan PG17’ye dönme.

@@ -1233,6 +1233,10 @@ ayrı animasyon zamanlayıcıları oluşturmaz ve dosya/not işlemlerini değiş
 
 ## Ofis güncellemesi yayınlama
 
+İlk kurulum ve yeni imza sertifikasına tek seferlik geçiş için
+[sertifika geçişi ve SHA-256 doğrulama prosedürünü](../../migrasyon-devir.md#ilk-kurulum-ve-mevcut-kurulumu-geçirme)
+izle.
+
 Başlangıçta bağlantı ve TLS kimliği denetimi ayrı, scriptsiz bir durum penceresinde gösterilir; bağlantı hataları ve zaman aşımı kullanıcıya açıklanır. Yardımcı konumu 200 ms içinde birleştirilerek asenkron ve atomik kaydedilir; çıkış son kaydı bekler. İmleç karakterden dört karakter genişliğinden uzaktaysa göz takibi 320 ms, yakındaysa 80 ms aralıkla çalışır; gizleme ve azaltılmış hareket sorgulamayı durdurur. API uyumu masaüstü paket sürümünden bağımsız olarak desteklenen `0.0.x` sözleşmesini korur.
 
 Kullanıcıya yansıyan tamamlanmış değişiklikler doğrulandıktan sonra masaüstü sürümünü artır,
