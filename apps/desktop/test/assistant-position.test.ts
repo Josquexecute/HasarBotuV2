@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, open, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,11 +7,12 @@ import { createAssistantPositionStore } from '../src/main/assistant-position.js'
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, rename: vi.fn(actual.rename), writeFile: vi.fn(actual.writeFile) }
 })
 const directories: string[] = []
 afterEach(async () => {
   vi.useRealTimers()
+  vi.mocked(rename).mockRestore()
   vi.mocked(writeFile).mockRestore()
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
 })
@@ -61,6 +62,35 @@ it('flushes the last movement immediately without waiting for the debounce timer
   await store.flush()
   expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ x: -100, y: 99 })
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it.skipIf(process.platform !== 'win32')('persists after a real Windows reader briefly blocks atomic replacement', async () => {
+  const { file, directory } = await fixture()
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const failed = vi.fn()
+  const store = createAssistantPositionStore(file, failed)
+  store.save({ x: 1, y: 1 })
+  await store.flush()
+
+  const reader = await open(file, 'r')
+  let firstRenameError: unknown
+  vi.mocked(rename).mockImplementationOnce(async (...args) => {
+    try {
+      await actual.rename(...args)
+    } catch (error) {
+      firstRenameError = error
+      throw error
+    } finally {
+      await reader.close()
+    }
+  })
+
+  store.save({ x: 2, y: 3 })
+  await expect(store.flush()).resolves.toBeUndefined()
+  expect(firstRenameError).toMatchObject({ code: 'EPERM' })
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ x: 2, y: 3 })
+  expect(await readdir(directory)).toEqual(['position.json'])
+  expect(failed).not.toHaveBeenCalled()
 })
 
 it('preserves the last good file and reports a failed background write without retrying in a loop', async () => {

@@ -1,6 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { rename, rm, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Point } from './assistant-policy.js'
+
+const windowsRenameRetryMs = [25, 50, 100, 200]
+
+async function replacePositionFile(temporary: string, file: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temporary, file)
+      return
+    } catch (error) {
+      const retryMs = windowsRenameRetryMs[attempt]
+      const code = (error as NodeJS.ErrnoException).code
+      // A reader can temporarily prevent Windows from replacing the destination.
+      if (process.platform !== 'win32' || retryMs === undefined
+        || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error
+      await delay(retryMs)
+    }
+  }
+}
 
 /** Coalesce movement while keeping atomic replacements strictly sequential. */
 export function createAssistantPositionStore(file: string, onError: (error: unknown) => void) {
@@ -20,7 +39,7 @@ export function createAssistantPositionStore(file: string, onError: (error: unkn
         pending = undefined
         try {
           await writeFile(temporary, JSON.stringify(value), { encoding: 'utf8', mode: 0o600 })
-          await rename(temporary, file)
+          await replacePositionFile(temporary, file)
         } catch (error) {
           pending ??= value
           throw error
