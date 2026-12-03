@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$RuntimeDirectory, [string]$CandidateDirectory='C:\HB0191\candidate-ready-20261104\services\api', [string]$WinSwXml, [switch]$RestoreAdmin, [string]$RestoreEvidencePath, [string]$RestoreEvidenceSha256, [switch]$Apply, [switch]$Rollback)
+param([string]$RuntimeDirectory, [string]$CandidateDirectory='C:\HB0191\candidate-ready-20261104\services\api', [string]$WinSwXml, [switch]$RestoreAdmin, [string]$RestoreEvidencePath, [string]$RestoreEvidenceSha256, [switch]$Apply, [switch]$Rollback, [string]$TargetNodeExecutable, [string]$TargetNodeSha256)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $StateDirectory = 'C:\ProgramData\HasarBotu\transition-manager-0191'
@@ -56,6 +56,14 @@ try {
     $stage = 'service_discovery'
     $context = Get-TransitionContext $RuntimeDirectory $CandidateDirectory $StateDirectory $WinSwXml
     if ($RestoreAdmin) { $stage='restore_admin_input'; $credential=Read-TransitionRestoreCredential }
+    Assert-Transition ([bool]$TargetNodeExecutable -eq [bool]$TargetNodeSha256) 'TARGET_NODE_PATH_AND_HASH_REQUIRED'
+    if ($TargetNodeExecutable) {
+        Assert-Transition ($TargetNodeExecutable -match '^[A-Z]:\\' -and $TargetNodeExecutable -notmatch '%' -and $TargetNodeSha256 -match '^[0-9a-f]{64}$') 'TARGET_NODE_PATH_OR_HASH_INVALID'
+        $target = [IO.Path]::GetFullPath($TargetNodeExecutable)
+        Assert-Transition ($target -ine $context.ServiceNode -and -not $target.StartsWith($context.Api+'\',[StringComparison]::OrdinalIgnoreCase)) 'SEPARATE_TARGET_NODE_REQUIRED'
+        $context.Node = $target
+        $context.TargetNodeSha256 = $TargetNodeSha256
+    }
     $context.RestoreAdminCredential = $credential
     if ($RestoreEvidencePath) { $context.RestoreEvidence = @{path=$RestoreEvidencePath;sha256=$RestoreEvidenceSha256} }
     $stage = 'read_only_preflight'

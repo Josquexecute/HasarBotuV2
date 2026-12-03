@@ -1,5 +1,6 @@
 ﻿#Requires -Version 5.1
 #Requires -RunAsAdministrator
+param([string]$NodeExecutable = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'api-transition-secrets.psm1') -Force
 $manager = Import-Module (Join-Path $PSScriptRoot 'api-transition-manager.psm1') -Force -PassThru -DisableNameChecking
@@ -39,7 +40,7 @@ try {
     Assert $failed
     Assert-TransitionApproval 'ONAY exact nonce' 'ONAY exact nonce'; $checks++
     Assert-TransitionPath $xml; $checks++
-    $node = Join-Path (Split-Path (Split-Path $PSScriptRoot)) '.local\tools\node-v24.22.0-win-x64\node.exe'
+    $node = (Get-Item -LiteralPath $NodeExecutable -ErrorAction Stop).FullName
     $probe = Join-Path $root 'argv.mjs'
     [IO.File]::WriteAllText($probe,'console.log(JSON.stringify({status:"PASS",args:process.argv.slice(2)}))')
     $arguments = @('space path','trailing\','embedded"quote','%40%25','backslash\"quote')
@@ -114,7 +115,7 @@ try {
         }
         function script:Get-TransitionHash { return 'hash' }
         function script:Get-TransitionTreeHash { return 'tree' }
-        function script:Invoke-TransitionPreflight { return @{xmlHash='hash';runtimeHash='tree';configHash='config';restoreStrategy=$script:strategy;restoreEvidenceSha256=$(if($script:strategy -eq 'isolated-cluster'){'verified-readiness-proof'}else{''})} }
+        function script:Invoke-TransitionPreflight { return @{xmlHash='hash';runtimeHash='tree';configHash='config';targetNode='';targetNodeHash='';restoreStrategy=$script:strategy;restoreEvidenceSha256=$(if($script:strategy -eq 'isolated-cluster'){'verified-readiness-proof'}else{''})} }
         function script:Set-ApiDesktopOAuth {param($XmlPath) $script:trace.Add($(if($XmlPath -ceq $script:liveFixtureXml){'oauth'}else{'oauth-staged'})) }
         function script:Invoke-TransitionProcess { return [pscustomobject]@{status='PASS';desktopOAuthConfigured=$true;proxyAwareRateLimit=$true} }
         function script:Invoke-TransitionTool { param($Name,$ToolArguments,[switch]$TextResult)
@@ -142,10 +143,13 @@ try {
         if($strategy -eq 'same-cluster' -and $fault -eq 'ValidateBackupNoProof'){continue}
         $state = Join-Path $root ('state-'+[Guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($state) | Out-Null
-        $plan = @{ host=$env:COMPUTERNAME;createdUtc=[DateTime]::UtcNow.ToString('o');xmlHash='hash';runtimeHash='tree';configHash='config';api=$root;candidate=$root;runtime=$root;id='synthetic';restoreStrategy=$strategy;restoreEvidenceSha256=$(if($strategy -eq 'isolated-cluster'){'verified-readiness-proof'}else{''}) }
+        $plan = @{ host=$env:COMPUTERNAME;createdUtc=[DateTime]::UtcNow.ToString('o');xmlHash='hash';runtimeHash='tree';configHash='config';targetNode='';targetNodeHash='';api=$root;candidate=$root;runtime=$root;id='synthetic';restoreStrategy=$strategy;restoreEvidenceSha256=$(if($strategy -eq 'isolated-cluster'){'verified-readiness-proof'}else{''}) }
         & $manager { param($value,$mode) $script:fault=$value;$script:strategy=$mode; $script:trace.Clear() } $fault $strategy
         $caught = $false
-        try { Invoke-TransitionApply $context $plan $state 1>$null 6>$null } catch { $caught=$true }
+        try { Invoke-TransitionApply $context $plan $state 1>$null 6>$null } catch {
+            if (-not ((& $manager { $script:trace.ToArray() }) -contains 'stop')) { throw }
+            $caught = $true
+        }
         $trace = @(& $manager { $script:trace.ToArray() })
         Assert ($trace -contains 'stop')
         if ($fault -eq 'backup') { Assert ($trace -notcontains 'Backup' -and $trace -notcontains 'deploy-service-artifacts.ps1' -and $trace -contains 'start' -and $caught) }
@@ -164,7 +168,7 @@ try {
     }
     & $manager {
         $script:applyCalls = 0
-        function script:Invoke-TransitionPreflight { return @{id='fresh';xmlHash='same';runtimeHash='same'} }
+        function script:Invoke-TransitionPreflight { return @{id='fresh';xmlHash='same';runtimeHash='same';targetNode='';targetNodeHash=''} }
         function script:Invoke-TransitionApply { $script:applyCalls++ }
     }
     $firstState = Join-Path $root 'first-run'

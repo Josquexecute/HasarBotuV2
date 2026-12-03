@@ -42,5 +42,5 @@ if (mode === 'stop') {
   // GitHub intercepts mask commands before logging the generated, runner-only credential.
   console.log('::add-mask::' + password)
   console.log('::add-mask::' + url)
-  await appendFile(process.env.GITHUB_ENV, 'TEST_DATABASE_URL=' + url + '\n')
+  await appendFile(process.env.GITHUB_ENV, 'TEST_DATABASE_URL=' + url + '\nTEST_PG_BIN=' + resolve(bin) + '\n')
 } else throw new Error('Use start or stop.')

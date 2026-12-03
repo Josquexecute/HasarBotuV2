@@ -312,10 +312,14 @@ function Read-TransitionRestoreCredential {
         return [Management.Automation.PSCredential]::new($name,$password)
     } finally { $user.Dispose(); $name=$null }
 }
+function Test-TransitionNodeVersion([string]$Version, [switch]$RequireNode26) {
+    return ($Version -cmatch '^v26\.(1[4-9]|[2-9]\d|\d{3,})\.\d+$' -or
+        (-not $RequireNode26 -and $Version -cmatch '^v24\.(1[5-9]|[2-9]\d|\d{3,})\.\d+$'))
+}
 function Invoke-TransitionDatabase($Context, [string]$Action, [string]$BackupDirectory) {
     Assert-Transition ($Action -in @('Check','Backup','ValidateBackup','RehearseBackup','Migrate','Verify','Quiescent')) 'ACTION_INVALID'
     $version = Invoke-TransitionProcess $Context.Node @('--version') -TextResult
-    Assert-Transition ($version -match '^v24\.(\d+)\.' -and [int]$Matches[1] -ge 15) 'NODE24_REQUIRED'
+    Assert-Transition (Test-TransitionNodeVersion $version) 'SUPPORTED_TRANSITION_NODE_REQUIRED'
     if ($Action -in @('Backup','ValidateBackup','Migrate','Quiescent')) { Assert-Transition ((Get-Service hasarbotu-api).Status -eq 'Stopped') 'STOPPED_API_REQUIRED' }
     $values = Get-ApiResolvedEnvironment -Document (Read-ApiServiceXml $Context.Xml) -XmlPath $Context.Xml
     if ($Action -in @('Backup','RehearseBackup')) {
@@ -380,11 +384,20 @@ function Invoke-TransitionPreflight($Context) {
         Assert-Transition ((Get-TransitionHash (Join-Path $Context.Runtime 'package-manifest.json')) -eq 'd6806fd817d08de80bfe8d406ce38040793026e9faf20e02b39cf2e29c659a47') 'VERIFIED_0191_RUNTIME_REQUIRED'
         Invoke-TransitionTool 'verify-api-transition-package.ps1' @('-Directory',$Context.Runtime) -TextResult | Out-Null
     } | Out-Null
+    $targetNodeHash = ''
+    if ($Context.ContainsKey('TargetNodeSha256')) { $targetNodeHash = $Context.TargetNodeSha256 }
     Invoke-TransitionCheck 'node_versions' 'NODE_EXECUTION_FAILED' {
+        if ($targetNodeHash) {
+            Assert-TransitionPath $Context.Node
+            Assert-Transition ((Get-TransitionHash $Context.Node) -eq $targetNodeHash) 'TARGET_NODE_HASH_MISMATCH'
+        }
         foreach ($node in @($Context.Node,$Context.ServiceNode)) {
             Assert-Transition (Test-Path -LiteralPath $node -PathType Leaf) 'NODE_EXECUTABLE_NOT_FOUND'
             $version = Invoke-TransitionProcess $node @('--version') -TextResult
-            Assert-Transition ($version -match '^v24\.(\d+)\.' -and [int]$Matches[1] -ge 15) 'NODE_24_15_REQUIRED'
+            Assert-Transition (Test-TransitionNodeVersion $version) 'SUPPORTED_TRANSITION_NODE_REQUIRED'
+            if ($node -ieq $Context.Node -and $targetNodeHash) {
+                Assert-Transition (Test-TransitionNodeVersion $version -RequireNode26) 'NODE26_TARGET_REQUIRED'
+            }
             $arch = Invoke-TransitionProcess $node @('-p','process.platform+"/"+process.arch') -TextResult
             Assert-Transition ($arch -eq 'win32/x64') 'WINDOWS_X64_NODE_REQUIRED'
         }
@@ -463,7 +476,7 @@ function Invoke-TransitionPreflight($Context) {
     } | Out-Null
     return @{ id=[Guid]::NewGuid().ToString('N'); createdUtc=[DateTime]::UtcNow.ToString('o'); host=$env:COMPUTERNAME;
         xmlHash=$before.xmlHash; configHash=$before.configHash; runtimeHash=$before.runtimeHash; api=$Context.Api;
-        candidate=$Context.Candidate; runtime=$Context.Runtime; appliedCount=$db.appliedCount; status='PREFLIGHT_PASS';
+        candidate=$Context.Candidate; runtime=$Context.Runtime; targetNode=$Context.Node; targetNodeHash=$targetNodeHash; appliedCount=$db.appliedCount; status='PREFLIGHT_PASS';
         productionChanged=$false; restoreAcceptance='PENDING';restoreStrategy=$db.restoreStrategy;
         restoreEvidenceSha256=$(if ($Context.ContainsKey('RestoreEvidence') -and $Context.RestoreEvidence) { $Context.RestoreEvidence.sha256 } else { '' });
         googleWebLogin='PENDING'; desktopLogin='PENDING'; gmail='PENDING' }
@@ -535,7 +548,9 @@ function Invoke-TransitionApply($Context, $Plan, [string]$StateDirectory) {
         [IO.Directory]::CreateDirectory($run) | Out-Null; Protect-ApiTransitionPath $run ''
         $testXml = Join-Path $run 'candidate.xml'
         [IO.File]::Copy($Context.Xml,$testXml,$false)
-        Set-ApiDesktopOAuth -XmlPath $testXml -ClientId $id -ClientSecret $secret -BackupDirectory (Join-Path $run 'oauth-validation') -ServiceSid $Context.ServiceSid
+        $targetNodeArgs = @{}
+        if ($Plan.targetNodeHash) { $targetNodeArgs.NodeExecutable = $Plan.targetNode }
+        Set-ApiDesktopOAuth -XmlPath $testXml -ClientId $id -ClientSecret $secret -BackupDirectory (Join-Path $run 'oauth-validation') -ServiceSid $Context.ServiceSid @targetNodeArgs
         $candidateValues = Get-ApiResolvedEnvironment -Document (Read-ApiServiceXml $testXml) -XmlPath $Context.Xml
         $probe = Invoke-TransitionProcess $Context.Node @((Join-Path $PSScriptRoot 'api-transition-probe.mjs'),$Context.Candidate) $candidateValues
         Assert-Transition ($probe.status -eq 'PASS' -and $probe.desktopOAuthConfigured -and $probe.proxyAwareRateLimit) 'OAUTH_CANDIDATE_CONFIGURATION_FAILED'
@@ -546,7 +561,7 @@ function Invoke-TransitionApply($Context, $Plan, [string]$StateDirectory) {
         # Recheck all inputs and original config after potentially lengthy prompts.
         Assert-Transition ((Get-TransitionHash $Context.Xml) -eq $Plan.xmlHash -and (Get-TransitionTreeHash $Context.Api) -eq $Plan.runtimeHash) 'PREFLIGHT_DRIFT'
         $fresh = Invoke-TransitionPreflight $Context
-        Assert-Transition ($fresh.xmlHash -eq $Plan.xmlHash -and $fresh.runtimeHash -eq $Plan.runtimeHash -and $fresh.configHash -eq $Plan.configHash -and $fresh.restoreStrategy -ceq $Plan.restoreStrategy -and $fresh.restoreEvidenceSha256 -ceq $Plan.restoreEvidenceSha256) 'PREFLIGHT_DRIFT'
+        Assert-Transition ($fresh.xmlHash -eq $Plan.xmlHash -and $fresh.runtimeHash -eq $Plan.runtimeHash -and $fresh.targetNode -eq $Plan.targetNode -and $fresh.targetNodeHash -eq $Plan.targetNodeHash -and $fresh.configHash -eq $Plan.configHash -and $fresh.restoreStrategy -ceq $Plan.restoreStrategy -and $fresh.restoreEvidenceSha256 -ceq $Plan.restoreEvidenceSha256) 'PREFLIGHT_DRIFT'
         Write-TransitionJson $receiptPath $receipt
         $stopped = $true; Stop-Service hasarbotu-api
         (Get-Service hasarbotu-api).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(45))
@@ -569,7 +584,10 @@ function Invoke-TransitionApply($Context, $Plan, [string]$StateDirectory) {
         $receipt.stage = 'oauth'; Write-TransitionJson $receiptPath $receipt
         $changed = $true
         $receipt.changed = $true; Write-TransitionJson $receiptPath $receipt
-        Set-ApiDesktopOAuth -XmlPath $Context.Xml -ClientId $id -ClientSecret $secret -BackupDirectory (Join-Path $run 'oauth') -ServiceSid $Context.ServiceSid
+        if ($Plan.targetNodeHash) {
+            Assert-Transition ((Get-TransitionHash $Context.Node) -eq $Plan.targetNodeHash) 'TARGET_NODE_HASH_MISMATCH'
+        }
+        Set-ApiDesktopOAuth -XmlPath $Context.Xml -ClientId $id -ClientSecret $secret -BackupDirectory (Join-Path $run 'oauth') -ServiceSid $Context.ServiceSid @targetNodeArgs
         $receipt.stage = 'migration'; Write-TransitionJson $receiptPath $receipt
         Invoke-TransitionDatabase $Context 'Migrate' (Join-Path $run 'database') | Out-Null
         Invoke-TransitionDatabase $Context 'Verify' (Join-Path $run 'database') | Out-Null
@@ -579,7 +597,9 @@ function Invoke-TransitionApply($Context, $Plan, [string]$StateDirectory) {
         $receipt.stage = 'health'; Write-TransitionJson $receiptPath $receipt
         Start-Service hasarbotu-api
         (Get-Service hasarbotu-api).WaitForStatus('Running',[TimeSpan]::FromSeconds(45))
-        Wait-TransitionHealth $Context $true
+        $deployed = $Context.Clone()
+        if ($Plan.targetNodeHash) { $deployed.ServiceNode = $Plan.targetNode }
+        Wait-TransitionHealth $deployed $true
         $receipt.status = 'DEPLOYED_PILOT_PENDING'; $receipt.stage = 'pilot'
         Write-TransitionJson $receiptPath $receipt
         Write-Host 'DEPLOYED_PILOT_PENDING: Web/desktop Google girisi ve mevcut Gmail baglantisi gercek kullaniciyla dogrulanmadi. Feed degismedi.'
@@ -619,7 +639,11 @@ function Invoke-TransitionSession($Context, [string]$StateDirectory, [switch]$Ap
     Write-Host 'PREFLIGHT: salt okunur DB/kaynak/servis kontrolu ve adayin import/config testi. Servis durdurulmaz.'
     $plan = Invoke-TransitionPreflight $Context
     Write-TransitionJson $planPath $plan
-    if ($priorPlan) { Assert-Transition ($priorPlan.xmlHash -eq $plan.xmlHash -and $priorPlan.runtimeHash -eq $plan.runtimeHash) 'PREVIOUS_PREFLIGHT_DRIFT_RUN_AGAIN' }
+    if ($priorPlan) {
+        $priorTargetHash = if ($priorPlan.PSObject.Properties['targetNodeHash']) { $priorPlan.targetNodeHash } else { '' }
+        $sameTarget = $priorTargetHash -eq $plan.targetNodeHash -and (-not $plan.targetNodeHash -or $priorPlan.targetNode -ieq $plan.targetNode)
+        Assert-Transition ($sameTarget -and $priorPlan.xmlHash -eq $plan.xmlHash -and $priorPlan.runtimeHash -eq $plan.runtimeHash) 'PREVIOUS_PREFLIGHT_DRIFT_RUN_AGAIN'
+    }
     Write-Host 'PREFLIGHT_PASS_PRODUCTION_UNCHANGED'
     Write-Host 'Gercek Google Web/Desktop girisi ve Gmail kabul testleri PENDING. Installer/feed degismedi.'
     if (-not $Apply -or -not $priorPlan) {

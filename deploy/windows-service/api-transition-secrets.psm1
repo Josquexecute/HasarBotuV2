@@ -93,7 +93,7 @@ function Convert-ApiSecureValue([Security.SecureString]$Value) {
 
 function Set-ApiDesktopOAuth {
     param([string]$XmlPath, [Security.SecureString]$ClientId, [Security.SecureString]$ClientSecret,
-        [switch]$RemoveDesktopSecret, [string]$BackupDirectory, [string]$ServiceSid)
+        [switch]$RemoveDesktopSecret, [string]$BackupDirectory, [string]$ServiceSid, [string]$NodeExecutable)
     $doc = Read-ApiServiceXml $XmlPath
     $before = Get-ApiServiceEnvironment $doc
     $effective = Get-ApiResolvedEnvironment -Document $doc -XmlPath $XmlPath
@@ -120,6 +120,11 @@ function Set-ApiDesktopOAuth {
     if ($RemoveDesktopSecret) {
         foreach ($node in @($doc.SelectNodes('/service/env') | Where-Object { $_.GetAttribute('name') -eq 'GOOGLE_DESKTOP_CLIENT_SECRET' })) { $doc.DocumentElement.RemoveChild($node) | Out-Null }
     }
+    if ($NodeExecutable) {
+        $nodes = $doc.SelectNodes('/service/executable')
+        if ($nodes.Count -ne 1) { throw 'SERVICE_EXECUTABLE_INVALID' }
+        $nodes[0].InnerText = $NodeExecutable
+    }
     $after = Get-ApiServiceEnvironment $doc
     foreach ($name in $before.Keys) {
         if ($name -notin @('GOOGLE_DESKTOP_CLIENT_ID','GOOGLE_DESKTOP_CLIENT_SECRET','TRUST_LOOPBACK_PROXY') -and $before[$name] -cne $after[$name]) { throw 'EXISTING_ENV_CHANGED' }
@@ -138,7 +143,9 @@ function Set-ApiDesktopOAuth {
         $settings.Encoding = [Text.UTF8Encoding]::new($false)
         $writer = [Xml.XmlWriter]::Create($temp,$settings)
         try { $doc.Save($writer) } finally { $writer.Dispose() }
-        $verified = Get-ApiServiceEnvironment (Read-ApiServiceXml $temp)
+        $verifiedDoc = Read-ApiServiceXml $temp
+        if ($NodeExecutable -and $verifiedDoc.SelectSingleNode('/service/executable').InnerText -cne $NodeExecutable) { throw 'XML_ROUNDTRIP_FAILED' }
+        $verified = Get-ApiServiceEnvironment $verifiedDoc
         foreach ($name in $after.Keys) { if ($verified[$name] -cne $after[$name]) { throw 'XML_ROUNDTRIP_FAILED' } }
         # Restrict the original before ReplaceFile preserves its ACL.
         Protect-ApiTransitionPath $XmlPath $ServiceSid

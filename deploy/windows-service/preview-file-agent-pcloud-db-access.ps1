@@ -4,7 +4,10 @@ param(
 
     [string]$PCloudSyncAccount = "$env:COMPUTERNAME\$env:USERNAME",
 
-    [string]$PCloudLocalDatabasePath
+    [string]$PCloudLocalDatabasePath,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$ReportDirectory = 'C:\ProgramData\HasarBotu\migration-preflight'
 )
 
 Set-StrictMode -Version Latest
@@ -59,7 +62,6 @@ $ErrorActionPreference = 'Stop'
 $AdministratorSidValue = 'S-1-5-32-544'
 $AuthenticatedUsersSidValue = 'S-1-5-11'
 $EveryoneSidValue = 'S-1-1-0'
-$ReportDirectory = 'C:\ProgramData\HasarBotu\migration-preflight'
 $RequiredFilesystemOperationsNote = 'captureDatabaseFiles() in pcloud-maintenance-window-gate.mjs performs statOptional(path.join(directory, name)) for exactly 3 known filenames (data.db, data.db-wal, data.db-shm) and withConsistentPcloudDatabase() copyFile()s the same 3 known filenames -- confirmed by direct source read, never an opendir/readdir of the containing folder. ListDirectory is therefore not structurally required anywhere in this chain.'
 
 function Throw-SafePreviewError {

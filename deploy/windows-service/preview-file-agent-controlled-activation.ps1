@@ -14,7 +14,10 @@ param(
 
     [string]$WinSwExePath = 'C:\Tools\WinSW-x64.exe',
 
-    [string]$FileAgentRepoSourceDir
+    [string]$FileAgentRepoSourceDir,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$ReportDirectory = 'C:\ProgramData\HasarBotu\migration-preflight'
 )
 
 Set-StrictMode -Version Latest
@@ -69,7 +72,6 @@ $ErrorActionPreference = 'Stop'
 # real Windows service today, independent of any ACL/rights work already
 # done -- reported here as `blocked_structural`, not glossed over.
 
-$ReportDirectory = 'C:\ProgramData\HasarBotu\migration-preflight'
 $AdministratorSidValue = 'S-1-5-32-544'
 
 function Throw-SafeActivationPreviewError {
@@ -166,14 +168,14 @@ try {
 
     # --- Precondition 1 + 6: pCloud data.db/-wal/-shm real read-only
     #     access, and absence of write/delete on that side. Re-invokes the
-    #     ORIGINAL, unmodified preview-file-agent-pcloud-db-access.ps1
+    #     preview-file-agent-pcloud-db-access.ps1
     #     fresh, right now (a real subprocess call, not a re-implementation
     #     that could silently diverge from it), then independently
     #     re-derives the forbidden-bit check from the raw ACL snapshots in
     #     its full report rather than just trusting its own OverallStatus.
     $dbPreviewScriptPath = Join-Path $PSScriptRoot 'preview-file-agent-pcloud-db-access.ps1'
     if (-not [System.IO.File]::Exists($dbPreviewScriptPath)) { Throw-SafeActivationPreviewError 'DB_PREVIEW_SCRIPT_NOT_FOUND' }
-    $dbPreviewArgs = @{ ServiceAccountName = $ServiceAccountName; PCloudSyncAccount = $PCloudSyncAccount }
+    $dbPreviewArgs = @{ ServiceAccountName = $ServiceAccountName; PCloudSyncAccount = $PCloudSyncAccount; ReportDirectory = $ReportDirectory }
     if (-not [string]::IsNullOrWhiteSpace($PCloudLocalDatabasePath)) { $dbPreviewArgs['PCloudLocalDatabasePath'] = $PCloudLocalDatabasePath }
     $dbPreviewRaw = & $dbPreviewScriptPath @dbPreviewArgs 2>&1 | Out-String
     $dbPreviewWrapper = $null

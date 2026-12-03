@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createCanvas } from '@napi-rs/canvas'
+import { workspaceMarkerName } from '@hasarbotu/contracts'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
 import { buildApp, hashPassword } from '../dist/index.js'
 import { hashAgentSecret } from '../dist/agent/auth.js'
@@ -31,6 +32,9 @@ export async function startFieldBrowserFixture(databaseUrl, options = {}) {
     await writeFile(join(root,path,'VİTES.jpg'),'Legacy root photo must be preserved')
     await pool.query("INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,plate,plate_normalized,workflow_stage) VALUES($1,$2,2026,$3,$4,$5,$5,'reporting')",[id,org,index+1,`2026/${index+1}`,plate])
     await pool.query("INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status) VALUES($1,$2,$3,'office',$4,'verified')",[uuidv7(),org,id,path])
+    const workspaceId = uuidv7()
+    await pool.query("INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status) VALUES($1,$2,$3,'office',$4,'ready')",[workspaceId,org,id,path])
+    await writeFile(join(root,path,workspaceMarkerName),JSON.stringify({schemaVersion:'hasarbotu-workspace/1',workspaceId}),{flag:'wx'})
     cases.push({id,plate,path,officeNumber:`2026/${index+1}`})
   }
   const app=buildApp({loggerEnabled:false,fieldPhotoDirectory:originals,auth:{pool,cookieSecure:false,loginRateLimit:{limit:100,windowMs:60000}}})

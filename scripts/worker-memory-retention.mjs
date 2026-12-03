@@ -7,8 +7,8 @@ import { summarizeMemory } from './soak-metrics.mjs'
 
 const [mode, countText, output] = process.argv.slice(2)
 const count = Number(countText)
-if (process.platform !== 'win32' || Number(process.versions.node.split('.')[0]) !== 24 || typeof global.gc !== 'function' || !['plain', 'native', 'reuse-native'].includes(mode) ||
-  !Number.isSafeInteger(count) || count < 100 || count > 20000 || !output) throw new Error('Node 24 --expose-gc required: <plain|native|reuse-native> <100..20000 jobs per wave> <new-output.json>')
+if (process.platform !== 'win32' || !/^26\.(?:1[4-9]|[2-9]\d|[1-9]\d{2,})\./u.test(process.versions.node) || typeof global.gc !== 'function' || !['plain', 'native', 'reuse-native'].includes(mode) ||
+  !Number.isSafeInteger(count) || count < 100 || count > 20000 || !output) throw new Error('Node.js 26.14+ --expose-gc required: <plain|native|reuse-native> <100..20000 jobs per wave> <new-output.json>')
 await writeFile(output, '', { flag: 'wx' })
 const source = mode === 'plain' ? '0' : `const {parentPort}=require('node:worker_threads'); const canvas=require('@napi-rs/canvas');
   function work(){const c=canvas.createCanvas(256,256);const ctx=c.getContext('2d');ctx.fillText('SYNTHETIC POLICY',5,50);c.toBuffer('image/png');c.width=1;c.height=1;}

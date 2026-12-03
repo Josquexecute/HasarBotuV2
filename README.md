@@ -115,7 +115,7 @@ HasarBotuV2/
 
 ## 🚀 Geliştirme
 
-Node.js **24.15+ / 24.x** gerekir (`>=24.15 <25`); doğrulanan sürüm **24.22.0**'dır. Kilit dosyasını korumak için temiz
+Node.js **26.14+ / 26.x LTS** gerekir (`>=26.14.0 <27`); doğrulanan sürüm **26.14.0**'dır. Kilit dosyasını korumak için temiz
 kurulumda `npm ci` kullanılır. Bu bilgisayarın hazırlığı ve test aşamasına
 geçiş için [API geliştirme kılavuzuna](./services/api/README.md) bakın.
 
@@ -134,6 +134,14 @@ npm run build
 ```
 
 PostgreSQL, gerçek entegrasyon testleri için `TEST_DATABASE_URL` ortam değişkeni bekler (yalnız `_test` ile biten veritabanı adları kabul edilir — güvenlik kapısı).
+
+Windows’ta PostgreSQL 17.11 → 19.0 mantıksal geçiş provasını çalıştırmak için önce `npm ci` ile çalışma alanını hazırlayın. Ardından iki sürümün `bin` dizinini verin. 19.0 dizininde `pg_dump.exe` ve `pg_restore.exe` bulunmalıdır.
+
+```powershell
+node scripts/test-postgres-upgrade.mjs 'C:/pg17/bin' 'C:/Program Files/PostgreSQL/19/bin'
+```
+
+Prova, dinamik loopback portlarında iki geçici küme açar ve sentetik veri kullanır. Her iki küme çalışma sonunda kapatılır. SQL yedeği ve araç günlükleri komutun yazdırdığı geçici dizinde kalır. GitHub Actions’taki PostgreSQL uyumluluk işi aynı komutu çalıştırır.
 
 `npm run test:field:browsers`, ayrı bir test veritabanıyla Chromium, Firefox ve
 WebKit saha akışlarını doğrular. Ekran görüntüsü yalnız açıkça istendiğinde

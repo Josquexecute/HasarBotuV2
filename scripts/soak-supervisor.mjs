@@ -6,7 +6,7 @@ import { join, resolve, sep } from 'node:path'
 const [directoryText, durationText, ...extra] = process.argv.slice(2)
 const directory = resolve(directoryText ?? '')
 const durationMs = Number(durationText)
-if (Number(process.versions.node.split('.')[0]) !== 24 || extra.length || !directory.startsWith(resolve('.local') + sep) ||
+if (!/^26\.(?:1[4-9]|[2-9]\d|[1-9]\d{2,})\./u.test(process.versions.node) || extra.length || !directory.startsWith(resolve('.local') + sep) ||
   !Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 7 * 86400000) throw new Error('Expected a new project-local .local directory and duration in milliseconds')
 await mkdir(directory) // Refuse to overwrite another run.
 const fingerprint = async path => createHash('sha256').update(await readFile(path)).digest('hex')

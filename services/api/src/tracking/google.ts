@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes, verify, type JsonWebKey } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes, verify, type JsonWebKeyInput } from 'node:crypto'
 import { z } from 'zod'
 
 export interface GoogleConfig {
@@ -89,7 +89,7 @@ export class GoogleProviderError extends Error {
 
 export function createGoogleProvider(config: GoogleConfig, fetchImpl: typeof fetch = fetch) {
   const loginDomain = loginDomainSchema.parse(config.loginDomain)
-  let keys: JsonWebKey[] = []
+  let keys: (Pick<Required<JsonWebKeyInput['key']>, 'kty' | 'n' | 'e'> & { kid: string })[] = []
   let keysExpireAt = 0
   async function json(url: string, init: RequestInit = {}) {
     const response = await fetchImpl(url,{ ...init, redirect: 'error', signal: AbortSignal.timeout(20_000) })

@@ -611,12 +611,27 @@ bu ağlar için yönetilen DNS ve yönetici tarafından sağlanmış erişim ger
 
 ### Bir defalık sunucu kurulumu ve geçiş
 
-Sunucuda Node.js 24, WinSW, Caddy ve OpenSSL gerekir. Yönetici aşağıdaki
+Geliştirme ve Windows CI, depo kökündeki `.node-version` dosyasında sabitlenen
+Node.js sürümünü kullanır. WinSW, her hizmetin XML dosyasındaki
+`<executable>` ve `<workingdirectory>` değerlerini kullanır. Sunucu oturumundaki
+`node --version` çıktısı, hizmetin hangi Node sürümünü kullandığını göstermez.
+
+Node 26 geçişinde yeni runtime ve kilitli bağımlılıkları ayrı bir dizinde
+hazırla. API ve File Agent bağımlılık çözümlemesini, native modülleri ve sağlık
+kontrollerini bu dizinde doğrula. Planlı geçişte WinSW yapılandırmalarını ve
+gerekli veri yedeklerini kaydet, ardından ilgili hizmetleri yeni runtime'a
+yönlendir. Geri dönüş için önceki WinSW yapılandırmalarını ve runtime'ı sakla.
+API, File Agent, saha portalı, klasör keşfi ve ağ keşfinin Node yollarını ayrı
+ayrı kontrol et.
+
+Sunucuda Node.js 26.14+ (26.x LTS), WinSW, Caddy ve OpenSSL gerekir. Yönetici aşağıdaki
 betiği önce `-Apply` olmadan önizler, sonra `-Apply` ile çalıştırır. Yollar,
-sunucudaki gerçek mevcut ikililere verilmelidir:
+sunucudaki gerçek ikilileri göstermelidir. `$node26` değişkenine hazırlanan
+Node 26 yürütülebilir dosyasının mutlak yolunu ver:
 
 ```powershell
 .\install-office-network.ps1 -ApiOrigin https://desktop-efn2g33.tail276cda.ts.net `
+  -NodeExe $node26 `
   -WinSwExe C:\Tools\WinSW-x64.exe -CaddyExe C:\Tools\caddy.exe `
   -OpenSslExe 'C:\Program Files\Git\usr\bin\openssl.exe' -Apply
 ```
@@ -1124,7 +1139,7 @@ yaptıysa onun kendi hash doğrulamalı yedeğini de aynı araçla geri al.
    kimlikli ofis yayın prosedürünü uygula. Kullanıcılara zorla kurulum yapma.
 
 ```powershell
-# $origin mevcut mantıksal origin; $node gerçek Node 24 yolu.
+# $origin mevcut mantıksal origin; $node doğrulanacak Node 26 yürütülebilir dosyasının yolu.
 .\test-office-network-readiness.ps1 -Stage Before -ApiOrigin $origin -NodeExe $node
 .\set-office-service-recovery.ps1                 # önizleme
 .\set-office-service-recovery.ps1 -Apply          # ayrı rollbackReceipt kaydet

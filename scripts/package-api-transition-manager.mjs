@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 
 const output = resolve(process.argv[2] ?? '.local/transition-manager-0191')
-if (process.platform !== 'win32' || process.arch !== 'x64' || !process.version.startsWith('v24.')) throw Error('WINDOWS_X64_NODE24_REQUIRED')
+if (process.platform !== 'win32' || process.arch !== 'x64' || !/^v(?:24\.(?:1[5-9]|[2-9]\d|\d{3,})|26\.(?:1[4-9]|[2-9]\d|\d{3,}))\.\d+$/.test(process.version)) throw Error('WINDOWS_X64_SUPPORTED_TRANSITION_NODE_REQUIRED')
 await mkdir(output) // Never overwrite a previously delivered package.
 const root = join(output,'transition-manager')
 await mkdir(root)
