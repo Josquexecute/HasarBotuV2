@@ -10,7 +10,8 @@ $ProgressPreference = 'SilentlyContinue'
 $repository = 'Josquexecute/HasarBotuV2'
 $version = '0.1.106'
 $sha256 = '16a9cdbbf947486ea81e81d0b262d922f655d8132b4595e9bcb206d724b09208'
-$signer = '3A7E1AD05603F5870DB74ED835A05D38D3112B31'
+# Immutable historical bridge for v0.1.106 only. New releases use the current signing policy.
+$historicalSigner = '3A7E1AD05603F5870DB74ED835A05D38D3112B31'
 $node = Join-Path $Runtime 'runtime\node.exe'
 $publisher = Join-Path $Runtime 'services\api\tools\central-update-0.1.91\publish-desktop-release.mjs'
 $current = Get-Content -LiteralPath (Join-Path $ReleaseDirectory 'latest.json') -Raw | ConvertFrom-Json
@@ -35,7 +36,7 @@ $installer = Join-Path $stage 'installer.exe'
 $notes = Join-Path $stage 'notes.txt'
 Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
 $auth = Get-AuthenticodeSignature -LiteralPath $installer
-if ($auth.Status -ne 'Valid' -or !$auth.TimeStamperCertificate -or $auth.SignerCertificate.Thumbprint -cne $signer -or
+if ($auth.Status -ne 'Valid' -or !$auth.TimeStamperCertificate -or $auth.SignerCertificate.Thumbprint -cne $historicalSigner -or
     (Get-FileHash -LiteralPath $installer).Hash -ine $sha256 -or (Get-Item $installer).Length -ne $assets[0].size) { throw 'Signed bridge verification failed' }
 [IO.File]::WriteAllText($notes, ($release.body -replace '(?s)<!--.*?-->', '').Trim(), [Text.UTF8Encoding]::new($false))
 & $node $publisher $installer $ReleaseDirectory $version $notes

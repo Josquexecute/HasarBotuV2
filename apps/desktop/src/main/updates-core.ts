@@ -92,7 +92,7 @@ export async function downloadVerifiedInstaller(options: {
 
 function psLiteral(value: string): string { return "'" + value.replaceAll("'", "''") + "'" }
 
-const publisherCheck = "$sig = Get-AuthenticodeSignature -LiteralPath $installerPath; if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -cne '3A7E1AD05603F5870DB74ED835A05D38D3112B31') { throw 'Kurulum yayıncı imzası doğrulanamadı.' }"
+const publisherCheck = "$sig = Get-AuthenticodeSignature -LiteralPath $installerPath; if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -cne '7DFD74E020F8AAAA36FDF0C7F65115029C837793') { throw 'Kurulum yayıncı imzası doğrulanamadı.' }"
 
 export async function verifyInstallerVersion(installer: string, expectedVersion: string): Promise<void> {
   const actual = await new Promise<string>((resolve, reject) => {

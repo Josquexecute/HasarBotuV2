@@ -12,14 +12,17 @@ test('signed configuration preserves distribution settings and rejects unsafe ov
   try {
     for (const key of ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_IDENTITY_AUTO_DISCOVERY', 'ELECTRON_BUILDER_OFFLINE', 'HASARBOTU_SIGNING_CERT_SHA1']) delete process.env[key]
     assert.throws(load, /certificate/)
-    // An inert test identifier; no certificate is created or used to sign anything.
-    process.env.HASARBOTU_SIGNING_CERT_SHA1 = 'a'.repeat(40)
     process.env.HASARBOTU_SIGNING_PUBLISHER = 'CN=TEST ONLY'
     process.env.HASARBOTU_SIGNING_TIMESTAMP_URL = 'https://timestamp.example.invalid'
+    process.env.HASARBOTU_SIGNING_CERT_SHA1 = '3A7E1AD05603F5870DB74ED835A05D38D3112B31'
+    assert.throws(load, /pinned office signing certificate/)
+    process.env.HASARBOTU_SIGNING_CERT_SHA1 = '7DFD74E020F8AAAA36FDF0C7F65115029C837793'
     const config = load(), base = require('../apps/desktop/package.json').build
     assert.equal(config.forceCodeSigning, true)
     assert.deepEqual(config.extraResources, base.extraResources)
-    assert.deepEqual(config.nsis, base.nsis)
+    const { include, ...nsis } = config.nsis
+    assert.match(include, /[\\/]office-trust\.nsh$/)
+    assert.deepEqual(nsis, base.nsis)
     assert.deepEqual(config.win.signtoolOptions.signingHashAlgorithms, ['sha256'])
     assert.equal(config.win.signtoolOptions.sign, '../../scripts/sign-desktop.cjs')
     assert.equal(config.directories.output, 'release/signed')
