@@ -1,7 +1,11 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:net'
+import { workspaceMarkerName } from '@hasarbotu/contracts'
+import { startCaseFileServer } from '../services/file-agent/dist/case-file-server.js'
 import { createServer as createViteServer } from 'vite'
 import {
   assertTestDatabaseUrl,
@@ -38,7 +42,11 @@ const chromeExecutable = [
 if (chromeExecutable === undefined) throw new Error('CHROME_OR_EDGE_NOT_FOUND')
 
 const pool = createDatabasePool({ config: databaseConfig })
-const chromeProfile = mkdtempSync(join(tmpdir(), 'hasarbotu-router-chrome-'))
+const workDirectory = mkdtempSync(join(tmpdir(), 'hasarbotu-router-'))
+const chromeProfile = join(workDirectory, 'chrome')
+const storageRoot = join(workDirectory, 'storage')
+const caseFolder = 'case-4207'
+let stopCaseFileServer
 let app
 let vite
 let chrome
@@ -110,7 +118,7 @@ async function evaluate(expression) {
 async function waitFor(expression, timeoutMs = 25_000) {
   return retry(async () => {
     const value = await evaluate(expression)
-    if (!value) throw new Error('browser_condition_pending')
+    if (!value) throw new Error(`Browser condition pending: ${expression}`)
     return value
   }, timeoutMs)
 }
@@ -201,7 +209,7 @@ const NAVIGATION = [
   { to: '/', label: 'Durum Panosu', expect: 'Operasyon Durumu' },
   { to: '/dosyalar', label: 'Dosyalar', expect: 'Tüm Dosyalar' },
   { to: '/kapanan-dosyalar', label: 'Kapanan Dosyalar', expect: 'Kapanan Dosyalar' },
-  { to: '/raporlar-ve-ucretler', label: 'Raporlar ve Ücretler', expect: 'Raporlar ve Ücretler' },
+  { to: '/raporlar-ve-ucretler', expect: 'Raporlar ve Ücretler', deepLinkOnly: true },
   { to: '/mevzuat-ve-ai', label: 'Mevzuat ve AI Yardımcısı', expect: 'Mevzuat ve AI Yardımcısı' },
   { to: '/bildirimler', label: 'Bildirimler', expect: 'Bildirimler' },
   { to: '/yonetim', label: 'Yönetim', expect: 'Yönetim' },
@@ -212,7 +220,6 @@ const DETAIL_TABS = [
   'Özet',
   'Operasyon',
   'Evrak',
-  'İşçilik',
   'Değer Kaybı',
   'E-postalar',
   'Geçmiş',
@@ -229,10 +236,18 @@ async function assertActiveNav(to) {
 
 async function sweepNavigation(tag) {
   for (const entry of NAVIGATION) {
-    await clickNav(entry.to)
+    if (entry.deepLinkOnly) {
+      await evaluate(`location.href=${JSON.stringify(APP_ORIGIN + entry.to)}; true`)
+    } else {
+      await clickNav(entry.to)
+    }
     await waitFor(`location.pathname===${JSON.stringify(entry.to)}`)
-    await waitFor(`document.body.textContent.includes(${JSON.stringify(entry.expect)})`)
-    await assertActiveNav(entry.to)
+    await waitFor(`document.querySelector('.workspace h1')?.textContent.includes(${JSON.stringify(entry.expect)})`)
+    if (entry.deepLinkOnly) {
+      await waitFor("document.querySelector('.sidebar__nav') && !document.querySelector('.sidebar__nav a.nav-item--active')")
+    } else {
+      await assertActiveNav(entry.to)
+    }
     await assertWorkspaceRendered(`${tag}_${entry.to}`)
     await assertNoHorizontalOverflow(`${tag}_${entry.to}`)
   }
@@ -243,8 +258,21 @@ async function openCaseDetailAndTabs(caseId, tag) {
   await waitFor(`location.pathname===${JSON.stringify(`/dosyalar/${caseId}`)}`)
   await waitFor("document.body.textContent.includes('34 RT 4207')")
   await assertWorkspaceRendered(`${tag}_detail`)
+  await evaluate("sessionStorage.setItem('hasarbotu-active-case-tab', 'İşçilik'); location.reload(); true")
+  await waitFor(`(() => {
+    const buttons = [...document.querySelectorAll('.case-tabs button')];
+    return buttons.length === ${DETAIL_TABS.length}
+      && !buttons.some(button => button.textContent.trim() === 'İşçilik')
+      && buttons.find(button => button.getAttribute('aria-current') === 'page')?.textContent.trim() === 'Özet';
+  })()`)
   for (const tab of DETAIL_TABS) {
-    await clickExact(tab)
+    await waitFor(`(() => {
+      const button = [...document.querySelectorAll('.case-tabs button')]
+        .find(node => node.textContent.trim() === ${JSON.stringify(tab)});
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`)
     await waitFor(`(() => {
       const active=document.querySelector('.case-tabs .is-active, .case-tabs [aria-selected="true"]');
       return (active?.textContent?.trim() ?? '')===${JSON.stringify(tab)};
@@ -294,7 +322,24 @@ async function seed() {
              '2026-07-20T10:00:00Z',1)`,
     [closedCaseId, organizationId, userId],
   )
+  await pool.query(
+    "INSERT INTO storage_roots(id, organization_id, root_key, label) VALUES ($1,$2,'office','Synthetic')",
+    [uuidv7(), organizationId],
+  )
+  await pool.query(
+    "INSERT INTO case_locations(id, organization_id, case_id, storage_root_key, relative_path, verification_status) VALUES ($1,$2,$3,'office',$4,'verified')",
+    [uuidv7(), organizationId, openCaseId, caseFolder],
+  )
+  const workspaceId = uuidv7()
+  await pool.query(
+    "INSERT INTO case_workspace_provisionings(id, organization_id, case_id, storage_root_key, relative_path, status) VALUES ($1,$2,$3,'office',$4,'ready')",
+    [workspaceId, organizationId, openCaseId, caseFolder],
+  )
+  mkdirSync(join(storageRoot, caseFolder), { recursive: true })
+  writeFileSync(join(storageRoot, caseFolder, workspaceMarkerName),
+    JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId }))
   return {
+    organizationId,
     openCaseId,
     email: 'router-v8@test.local',
     password,
@@ -303,7 +348,25 @@ async function seed() {
 
 try {
   const seeded = await seed()
+  const probe = createServer()
+  await new Promise((ready, fail) => {
+    probe.once('error', fail)
+    probe.listen(0, '127.0.0.1', ready)
+  })
+  const { port } = probe.address()
+  await new Promise((done, fail) => probe.close(error => error ? fail(error) : done()))
+  const caseFiles = { port, organizationId: seeded.organizationId, secret: randomBytes(32).toString('hex') }
+  stopCaseFileServer = await startCaseFileServer({
+    roots: { office: storageRoot },
+    freshnessGate: {
+      toolPath: join(repoRoot, 'services/api/test/fixtures/always-ready-freshness-gate.mjs'),
+      pcloudLocalDatabasePath: join(workDirectory, 'fixture.db'),
+      topLevelFolderName: 'Synthetic',
+      attestationStoreDirectory: workDirectory,
+    },
+  }, caseFiles)
   app = buildApp({
+    caseFiles,
     clock: fixedClock('2026-07-25T11:00:00.000Z'),
     loggerEnabled: false,
     auth: {
@@ -339,7 +402,7 @@ try {
     if (!response.ok) throw new Error('cdp_not_ready')
   })
   const target = await fetch(
-    `http://127.0.0.1:9377/json/new?${encodeURIComponent(`${APP_ORIGIN}/`)}`,
+    `http://127.0.0.1:9377/json/new?${encodeURIComponent('about:blank')}`,
     { method: 'PUT' },
   ).then((response) => response.json())
   cdp = new CdpClient(target.webSocketDebuggerUrl)
@@ -353,7 +416,7 @@ try {
 
   // --- Korumali route: oturum yokken derin link login ekranina duser. ---
   await setViewport(1920, 1080)
-  await evaluate(`location.href=${JSON.stringify(`${APP_ORIGIN}/dosyalar/${seeded.openCaseId}`)}; true`)
+  await cdp.send('Page.navigate', { url: `${APP_ORIGIN}/dosyalar/${seeded.openCaseId}` })
   await waitFor("document.body.textContent.includes('Giriş Yap')")
   const unauthenticatedDeepLinkPath = await evaluate('location.pathname')
   if (unauthenticatedDeepLinkPath !== `/dosyalar/${seeded.openCaseId}`) {
@@ -438,10 +501,12 @@ try {
     smoke: 'react-router-v8-migration',
     checks: {
       protectedDeepLinkBeforeLogin: true,
-      mainNavigationRoutes: NAVIGATION.length,
+      mainNavigationRoutes: NAVIGATION.filter(entry => !entry.deepLinkOnly).length,
+      reportsDeepLink: true,
       navLinkActiveState: true,
       caseDetailRouteParam: true,
       caseDetailTabs: DETAIL_TABS.length,
+      retiredLaborTabFallsBackToSummary: true,
       queryStringPreserved: true,
       browserBackForward: true,
       reloadKeepsRoute: true,
@@ -471,6 +536,7 @@ try {
   await cdp?.send('Browser.close').catch(() => undefined)
   cdp?.close()
   if (apiOpen) await app?.close().catch(() => undefined)
+  await stopCaseFileServer?.()
   await vite?.close().catch(() => undefined)
   if (chrome !== undefined && !chrome.killed) {
     chrome.kill()
@@ -481,11 +547,11 @@ try {
   }
   await closeDatabasePool(pool)
   try {
-    rmSync(chromeProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    rmSync(workDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   } catch (cleanupError) {
     console.error(JSON.stringify({
       cleanupError: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-      chromeProfile,
+      workDirectory,
     }))
   }
 }

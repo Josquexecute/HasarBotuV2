@@ -10,7 +10,28 @@ export async function positionNativeTestCursor(point, { verify = true } = {}) {
   const physical = screen.dipToScreenPoint(point)
   // Capture the result in the same native call sequence. PowerShell object
   // creation between Set/Get lets unrelated desktop input overwrite the sample.
-  const script = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class TestPointer { [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; } [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; } [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p); [DllImport("user32.dll")] public static extern bool GetClipCursor(out Rect r); public static Point Position(int x,int y) { if(!SetCursorPos(x,y)) throw new InvalidOperationException("Cannot position the native test pointer"); Point p; if(!GetCursorPos(out p)) throw new InvalidOperationException("Cannot observe the native test pointer"); return p; } }'
+  const script = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class TestPointer {
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] static extern bool SetPhysicalCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out Point point);
+    [DllImport("user32.dll")] public static extern bool GetClipCursor(out Rect rect);
+
+    public static Point Position(int x, int y) {
+        Point point = new Point();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (!SetPhysicalCursorPos(x, y)) throw new InvalidOperationException("Cannot position the native test pointer");
+            if (!GetPhysicalCursorPos(out point)) throw new InvalidOperationException("Cannot observe the native test pointer");
+            if (point.X == x && point.Y == y) break;
+        }
+        return point;
+    }
+}
+'@
 $p=[TestPointer]::Position(${physical.x},${physical.y})
 $clip=New-Object TestPointer+Rect
 if(-not [TestPointer]::GetClipCursor([ref]$clip)){throw 'Cannot observe native pointer clipping'}

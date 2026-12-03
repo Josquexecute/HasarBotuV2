@@ -265,13 +265,26 @@ void app.whenReady().then(async () => {
         })()`), `native selected eyes ${eyeColor}, reduced ${reduceMotion}`)
         check(`native selected eyes ${eyeColor}, reduced ${reduceMotion}`, true)
         if (!reduceMotion && eyeColor === '#ff0000' && process.platform === 'win32') {
-          await positionNativeTestCursor({ x: colorBounds.x + 60, y: colorBounds.y + 360 })
-          await until(() => win.webContents.executeJavaScript(`(() => {
+          const downward = { x: colorBounds.x + 60, y: colorBounds.y + 360 }
+          const isAtTarget = () => {
+            const cursor = screen.dipToScreenPoint(screen.getCursorScreenPoint())
+            const target = screen.dipToScreenPoint(downward)
+            return cursor.x === target.x && cursor.y === target.y
+          }
+          await positionNativeTestCursor(downward)
+          await until(async () => {
+            if (!isAtTarget()) {
+              await positionNativeTestCursor(downward)
+              return false
+            }
+            const eyesFollowed = await win.webContents.executeJavaScript(`(() => {
             const c=document.querySelector('canvas'), p=c.getContext('2d').getImageData(0,0,c.width,c.height).data
             let eyes=0, top=c.height
             for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++) { const i=(y*c.width+x)*4; if(p[i]===255&&p[i+1]===0&&p[i+2]===0&&p[i+3]===255){eyes++;top=Math.min(top,y)} }
             return eyes>10 && top>=c.height*.6
-          })()`), 'selected red eyes follow real downward pointer outside the neutral sample region')
+            })()`)
+            return eyesFollowed && isAtTarget()
+          }, 'selected red eyes follow real downward pointer outside the neutral sample region')
           check('selected eyes preserve their exact color while the physical pointer moves them outside the neutral sample region', true)
           await positionNativeTestCursor({ x: colorBounds.x + 60, y: colorBounds.y - 1 })
         }
