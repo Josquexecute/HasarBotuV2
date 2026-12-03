@@ -340,7 +340,9 @@ void app.whenReady().then(async () => {
     check('account/default change cannot be overwritten by a late image decode', await win.webContents.executeJavaScript('document.querySelector("button").dataset.customImage === "false"'))
     if (process.env.HB_CAPTURE_SCREENSHOTS === '1') { await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'assistant-custom-appearance.png'), (await win.webContents.capturePage()).toPNG()) }
     await shell.window.webContents.executeJavaScript(`window.hasarbotuAppearance.set(${JSON.stringify({ ...appearance, accentColor: '#635bff', characterColor: '#eff2fa', reduceMotion: false })})`)
-    await win.webContents.executeJavaScript('window.rendererErrors = []; window.addEventListener("error", event => window.rendererErrors.push(event.message)); undefined')
+    await win.webContents.executeJavaScript(`window.rendererErrors = [];
+      window.addEventListener("error", event => window.rendererErrors.push(event.error?.stack || event.message));
+      undefined`)
     // Establish actual Windows foreground before inspecting the helper policy.
     shell.window.show(); shell.window.focus()
     await until(() => shell.window.isFocused() && win.isAlwaysOnTop(), 'normal host foreground and assistant topmost band')
@@ -635,7 +637,9 @@ void app.whenReady().then(async () => {
       await until(() => hiddenCursorReads > 0)
       check('showing helper restarts gaze', true)
     } finally { screen.getCursorScreenPoint = readCursor }
-    check('renderer interaction has no uncaught errors', await win.webContents.executeJavaScript('window.rendererErrors.length === 0'))
+    const rendererErrors = await win.webContents.executeJavaScript('window.rendererErrors')
+    check(rendererErrors.length ? `renderer interaction reported uncaught errors: ${rendererErrors.join('\n')}`
+      : 'renderer interaction has no uncaught errors', rendererErrors.length === 0)
     win.webContents.debugger.detach()
     // A final movement followed immediately by disposal must survive recreation.
     command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, 'left')
