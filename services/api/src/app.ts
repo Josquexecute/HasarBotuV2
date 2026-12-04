@@ -1,3 +1,4 @@
+import { registerDiagnosticsRoutes } from './diagnostics/routes.js'
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import { registerTrackingRoutes } from './tracking/routes.js'
 import { registerAdministrationRoutes } from './administration/routes.js'
@@ -123,7 +124,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             req(request: FastifyRequest) {
               const path = request.url.split('?', 1)[0] ?? ''
               const port = request.socket?.remotePort
-              return { method: request.method, url: /\/documents\/explorer(?:\/|$)/u.test(path) ? path : request.url,
+              return { method: request.method, url: /\/(?:documents\/explorer|diagnostics)(?:\/|$)/u.test(path) ? path : request.url,
                 hostname: request.hostname, remoteAddress: request.ip, ...(port === undefined ? {} : { remotePort: port }) }
             },
           },
@@ -144,6 +145,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.setNotFoundHandler(notFoundHandler)
   app.setErrorHandler(errorHandler)
+  app.addHook('onSend',async (request,reply) => {
+    if (reply.statusCode >= 400) reply.header('x-request-id',String(request.id))
+  })
   registerLegacyDesktopResponses(app)
   registerHealthRoute(app, {
     clock: options.clock ?? systemClock,
@@ -156,6 +160,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   if (options.auth !== undefined) {
     registerRequestAudit(app,options.auth.pool)
     registerAdministrationRoutes(app,{ pool: options.auth.pool })
+    registerDiagnosticsRoutes(app, options.auth.pool)
     registerTrackingRoutes(app, { pool: options.auth.pool, googleEnabled: options.google !== undefined, automaticSbmEnabled: options.google?.automaticSbmEnabled ?? false })
     registerGoogleRoutes(app, { pool: options.auth.pool, cookieSecure: options.auth.cookieSecure, trustLoopbackProxy: options.trustLoopbackProxy === true, ...(options.google ? { config: options.google } : {}), ...(options.googleProvider ? { provider: options.googleProvider } : {}) })
     registerAuthRoutes(app, options.auth)

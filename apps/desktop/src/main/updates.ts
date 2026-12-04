@@ -1,7 +1,7 @@
 import { app, ipcMain } from 'electron'
 import { dirname, join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
-import { desktopReleaseSchema } from '@hasarbotu/contracts'
+import { DESKTOP_RELEASE_API,DESKTOP_RELEASE_REPOSITORY,parseGitHubDesktopRelease } from '@hasarbotu/contracts'
 import type { DesktopUpdateState } from '@hasarbotu/contracts'
 import type { DesktopShell } from './shell.js'
 import { downloadVerifiedInstaller, isNewerVersion, scheduleUpdateHelper, verifyInstallerVersion, writeUpdateHelper } from './updates-core.js'
@@ -23,22 +23,15 @@ export function createUpdateController(apiOrigin: string, onState: (state: Deskt
     if (changed) record({ stage: next.phase, bytes: next.downloadedBytes, failureStage: next.phase === 'error' ? diagnostic.stage : undefined, ...(next.phase === 'checking' ? { httpStatus: undefined } : {}) })
     onState(state)
   }
-  const repository = 'Josquexecute/HasarBotuV2'
+  const repository = DESKTOP_RELEASE_REPOSITORY
   const latest = async () => {
-    const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
+    const response = await fetch(DESKTOP_RELEASE_API, {
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
     })
     if (response.status === 404) return null
     if (!response.ok) throw new Error(`GitHub güncelleme bilgisi alınamadı (HTTP ${response.status}).`)
-    const data = await response.json()
-    const version = /^v(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1]
-    if (!version || data.draft !== false || data.prerelease !== false || typeof data.body !== 'string'
-      || !data.body.includes('<!-- hasarbotu-channel:win32-x64-api-v1 -->')) throw new Error('Uyumlu kararlı sürüm doğrulanamadı.')
-    const asset = data.assets?.find((item: { name: string }) => item.name === 'HasarBotu-Kurulum.exe')
-    if (asset?.state !== 'uploaded' || asset.browser_download_url !== `https://github.com/${repository}/releases/download/v${version}/HasarBotu-Kurulum.exe`
-      || typeof asset.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) throw new Error('GitHub kurulum paketi doğrulanamadı.')
-    return desktopReleaseSchema.parse({ version, platform: 'win32', arch: 'x64', size: asset.size, sha256: asset.digest.slice(7),
-      publishedAt: data.published_at, notes: data.body.replace(/<!--[^]*?-->/g, '').trim() })
+    try { return parseGitHubDesktopRelease(await response.json()) }
+    catch { throw new Error('Uyumlu kararlı sürüm veya kurulum paketi doğrulanamadı.') }
   }
   const check = async () => {
     if (!supported || busy) return state

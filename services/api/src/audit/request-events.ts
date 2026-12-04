@@ -13,6 +13,7 @@ export function registerRequestAudit(app: FastifyInstance,pool: pg.Pool) {
   app.addHook('onResponse',async (request,reply) => {
     const actor = actors.get(request),route = request.routeOptions.url ?? ''
     if (!actor || /\/auth\//.test(route)) return
+    if (route === '/api/v1/diagnostics/heartbeat' && reply.statusCode === 204) return
     // Upload start/finish are audited atomically; successful transport fragments add no business event.
     if ((route === '/api/v1/field/uploads/:uploadId/chunk' || (route === caseFileRoute + '/upload' && request.method === 'PUT')) && reply.statusCode < 400) return
     const view = request.method === 'GET' && (/^\/api\/v1\/cases\/:caseId$/.test(route) || /\/download$|\/export$/.test(route) || route === caseFileRoute || route === caseFileRoute + '/preview')

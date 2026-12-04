@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,3 +14,9 @@ const directory = fileURLToPath(new URL('../apps/desktop/build-resources/', impo
 fs.mkdirSync(directory, { recursive: true })
 fs.writeFileSync(path.join(directory, 'office-connection.json'), JSON.stringify(configuration, null, 2))
 console.log('Validated office connection included in Windows distribution.')
+
+const revision = execFileSync('git', ['rev-parse','HEAD'], {
+  cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', windowsHide: true,
+}).trim()
+if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Distribution commit is invalid.')
+fs.writeFileSync(path.join(directory, 'build-commit.txt'), revision)

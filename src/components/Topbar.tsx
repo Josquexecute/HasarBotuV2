@@ -1,9 +1,12 @@
+import { lazy, Suspense } from 'react'
 import { Bell, LogOut, Menu, Moon, Search, Sun } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { getSearchTokens } from '../utils/search'
 import { useSession } from '../app/sessionContext'
 import { APPLICATION_OWNER } from '../app/branding'
+
+const DiagnosticsControl = lazy(async () => ({ default: (await import('../features/diagnostics/DiagnosticsControl')).DiagnosticsControl }))
 
 interface TopbarProps {
   theme: 'light' | 'dark'
@@ -82,6 +85,7 @@ export function Topbar({ theme, onThemeToggle, onMenuToggle, menuExpanded }: Top
       </label>
 
       <div className="topbar__actions">
+        <Suspense fallback={null}><DiagnosticsControl /></Suspense>
         {authenticated ? (
           <span className="connection-status" title={session.user!.email}><i aria-hidden="true" />Oturum aktif</span>
         ) : (

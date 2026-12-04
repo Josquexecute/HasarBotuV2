@@ -15,6 +15,12 @@ import { contextBridge, ipcRenderer } from 'electron'
  * yazılır ve `.cjs` olarak derlenir.
  */
 
+function invokeWithDiagnostics(channel: string,...args: unknown[]) {
+  return ipcRenderer.invoke(channel,...args).catch((error: unknown) => {
+    try { ipcRenderer.send('hasarbotu:diagnostic-ipc-failure',channel) } catch { /* Preserve the caller's original failure. */ }
+    throw error
+  })
+}
 const surface = Object.freeze({
   /** UI, masaüstü kabuğunda çalıştığını bu bayrakla ayırt edebilir. */
   isDesktopShell: true,
@@ -24,12 +30,12 @@ const surface = Object.freeze({
 
 contextBridge.exposeInMainWorld('hasarbotuDesktop', surface)
 contextBridge.exposeInMainWorld('hasarbotuOAuth', Object.freeze({
-  focus: () => ipcRenderer.invoke('hasarbotu:oauth-focus'),
+  focus: () => invokeWithDiagnostics('hasarbotu:oauth-focus'),
 }))
 // Only trusted main-frame check/install commands; renderers supply no URLs or paths.
 contextBridge.exposeInMainWorld('hasarbotuUpdates', Object.freeze({
-  check: () => ipcRenderer.invoke('hasarbotu:update-check'),
-  install: () => ipcRenderer.invoke('hasarbotu:update-install'),
+  check: () => invokeWithDiagnostics('hasarbotu:update-check'),
+  install: () => invokeWithDiagnostics('hasarbotu:update-install'),
   onState: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Update callback must be a function')
     const listener = (_event: unknown, value: unknown) => callback(value)
@@ -68,5 +74,11 @@ contextBridge.exposeInMainWorld('hasarbotuAssistantFeedback', Object.freeze({
 }))
 
 contextBridge.exposeInMainWorld('hasarbotuFolders', Object.freeze({
-  open: (key: string, path: string, chooseRoot?: boolean, folderIdentity?: unknown) => ipcRenderer.invoke('hasarbotu:open-case-folder', key, path, chooseRoot, folderIdentity),
+  open: (key: string, path: string, chooseRoot?: boolean, folderIdentity?: unknown) => invokeWithDiagnostics('hasarbotu:open-case-folder', key, path, chooseRoot, folderIdentity),
+}))
+
+contextBridge.exposeInMainWorld('hasarbotuDiagnostics', Object.freeze({
+  snapshot: () => ipcRenderer.invoke('hasarbotu:diagnostic-snapshot'),
+  capture: () => ipcRenderer.invoke('hasarbotu:diagnostic-capture'),
+  login: (owner: string | null) => ipcRenderer.invoke('hasarbotu:diagnostic-login',owner),
 }))

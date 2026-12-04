@@ -1,3 +1,4 @@
+import { startDesktopDiagnostics } from './diagnostics.js'
 import { app, dialog, shell as electronShell } from 'electron'
 import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -143,6 +144,8 @@ async function bootstrap(): Promise<void> {
     })
     shellOrigin = shell.origin
     mainWindow = shell.window
+    try { startDesktopDiagnostics(shell.window,shell.origin) }
+    catch { console.warn('desktop diagnostics unavailable') }
     progress.dispose()
     hideToTrayOnClose(app, shell.window)
     startDesktopUpdates(shell, config.apiOrigin)
