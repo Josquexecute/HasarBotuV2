@@ -439,16 +439,23 @@ void app.whenReady().then(async () => {
     await until(() => win.getBounds().x === initial.x - 16)
     check('renderer keyboard movement reaches native window', true)
     const positionPath = join(app.getPath('userData'), 'assistant-position.json')
-    const readPersistedPosition = async () => {
-      await until(async () => {
-        try {
-          const value = JSON.parse(await readFile(positionPath, 'utf8'))
-          return value.x === win.getBounds().x && value.y === win.getBounds().y
-        } catch (error) { if (error.code === 'ENOENT') return false; throw error }
-      }, 'debounced position persisted')
-      return JSON.parse(await readFile(positionPath, 'utf8'))
+    const readPersistedPosition = async (action) => {
+      let persisted
+      let bounds
+      try {
+        await until(async () => {
+          bounds = win.getBounds()
+          try {
+            persisted = JSON.parse(await readFile(positionPath, 'utf8'))
+            return persisted.x === bounds.x && persisted.y === bounds.y
+          } catch (error) { if (error.code === 'ENOENT') return false; throw error }
+        }, `debounced position persisted after ${action}`)
+      } catch (error) {
+        throw new Error(`${error.message}: ${JSON.stringify({ persisted, bounds })}`, { cause: error })
+      }
+      return persisted
     }
-    const saved = await readPersistedPosition()
+    const saved = await readPersistedPosition('keyboard movement')
     check('actual saved coordinates match window', saved.x === win.getBounds().x && saved.y === win.getBounds().y)
     // Exercise real preload -> IPC -> native movement with a deterministic cursor.
     // Physical mouse acceptance is separate from this integration test.
@@ -513,7 +520,7 @@ void app.whenReady().then(async () => {
       await input('release')
       await until(() => win.webContents.executeJavaScript('window.motionEvents.some(value => value.type === "release")'))
       check('drag IPC moves native window and saves position', win.getBounds().x === saved.x - 96)
-      Object.assign(saved, await readPersistedPosition())
+      Object.assign(saved, await readPersistedPosition('drag release'))
       await win.webContents.executeJavaScript('window.motionEvents = []')
       await input('press')
       cursor = { x: cursor.x + 12, y: cursor.y }
@@ -521,7 +528,7 @@ void app.whenReady().then(async () => {
       await until(() => win.webContents.executeJavaScript('window.motionEvents.some(value => value.type === "edge")'))
       check('movement first observed on release sends drag before landing and then edge feedback', await win.webContents.executeJavaScript('window.motionEvents.map(value => value.type).join(",") === "drag,release,edge"'))
       check('native movement publishes unsaturated DIP distances and a monotonic drag age through preload', await win.webContents.executeJavaScript('window.motionEvents.some(value => value.type === "drag" && value.dx === 12 && value.dy === 0 && Number.isFinite(value.elapsed) && value.elapsed >= 0)'))
-      Object.assign(saved, await readPersistedPosition())
+      Object.assign(saved, await readPersistedPosition('movement first observed on release'))
       await shell.window.webContents.executeJavaScript(`window.hasarbotuAppearance.set(${JSON.stringify({ ...appearance, characterColor: '#eff2fa', reduceMotion: false })})`)
       await input('press')
       for (let step = 0; step < 8; step++) {
@@ -545,7 +552,7 @@ void app.whenReady().then(async () => {
       await until(async () => !(await win.webContents.executeJavaScript(hasGreenFace)), 'reduced motion cancels visible nausea')
       check('reduced motion removes actual shake effects during recovery', true)
       await shell.window.webContents.executeJavaScript(`window.hasarbotuAppearance.set(${JSON.stringify({ ...appearance, reduceMotion: false })})`)
-      Object.assign(saved, await readPersistedPosition())
+      Object.assign(saved, await readPersistedPosition('shake recovery'))
     } finally { screen.getCursorScreenPoint = originalCursor }
     await win.webContents.executeJavaScript(`window.sleepClockDescriptor=Object.getOwnPropertyDescriptor(performance,'now');window.sleepClockBase=performance.now.bind(performance);Object.defineProperty(performance,'now',{configurable:true,value:()=>window.sleepClockBase()+130000});document.querySelector('#assistant').dispatchEvent(new Event('pointerleave'));undefined`)
     await until(() => win.webContents.executeJavaScript(`document.querySelector('#assistant').dataset.sleeping==='true'`),'actual assistant sleep')
