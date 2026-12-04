@@ -65,7 +65,7 @@ $ErrorActionPreference = 'Stop'
 #   - Apply only ADDS the validated ACEs (AddAccessRule) -- never resets or
 #     replaces the existing ACL.
 #   - Any failure partway through Apply rolls back every already-applied
-#     change, in reverse order, by restoring the EXACT pre-apply SDDL.
+#     change, restoring parent ACLs before descendant ACLs.
 #   - Post-apply, a REAL (not simulated) inheritance proof is run: a
 #     throwaway file is created inside the attestation store folder,
 #     confirmed to have inherited the service-account Read ACE, then
@@ -333,7 +333,7 @@ try {
         if ($evidence.Applied -ne $true) { Throw-SafeApplyError 'APPLY_EVIDENCE_WAS_NOT_A_SUCCESSFUL_APPLY' }
 
         $rollbackResults = @()
-        foreach ($node in $evidence.PreApplySnapshots) {
+        foreach ($node in ($evidence.PreApplySnapshots | Sort-Object { $_.Path.Length })) {
             $isDir = $node.IsDirectory
             $before = Get-NodeAclSnapshot -Path $node.Path -IsDirectory $isDir
             Restore-NodeSddl -Path $node.Path -IsDirectory $isDir -Sddl $node.Sddl
@@ -418,7 +418,7 @@ try {
 
     # 3) Fresh ACL snapshot of every touched node, compared against the
     #    ORIGINAL report's recorded baseline for that same node.
-    $touchedPaths = @($plannedAces | ForEach-Object { $_.Path } | Select-Object -Unique)
+    $touchedPaths = @($plannedAces | ForEach-Object { $_.Path } | Select-Object -Unique | Sort-Object Length)
     $originalBaselineByPath = @{}
     foreach ($entry in $report.AncestorChain) { $originalBaselineByPath[$entry.Path] = $entry.AclSnapshot }
     $freshSnapshotsBeforeApply = [ordered]@{}
@@ -458,12 +458,14 @@ try {
         if (-not [System.IO.Directory]::Exists($expectedStorePath)) {
             [System.IO.Directory]::CreateDirectory($expectedStorePath) | Out-Null
             [System.IO.Directory]::SetAccessControl($expectedStorePath, (New-AdminOnlySecurity $true))
+            $freshSnapshotsBeforeApply[$expectedStorePath] = Get-NodeAclSnapshot -Path $expectedStorePath -IsDirectory $true
         }
 
         foreach ($path in $touchedPaths) {
             $acesForThisPath = @($plannedAces | Where-Object { $_.Path -eq $path })
             $realPath = $(if ($path -match '^[A-Za-z]:$') { "$path\" } else { $path })
-            $preApplySnapshot = Get-NodeAclSnapshot -Path $path -IsDirectory $true
+            # An earlier ancestor write can normalize descendant ACLs through NTFS inheritance.
+            $preApplySnapshot = $freshSnapshotsBeforeApply[$path]
             if ($null -eq $preApplySnapshot) { Throw-SafeApplyError "TOUCHED_NODE_MISSING_AT_APPLY_TIME_$([System.IO.Path]::GetFileName($path))" }
             $security = [System.IO.Directory]::GetAccessControl($realPath)
             foreach ($ace in $acesForThisPath) {
@@ -475,8 +477,8 @@ try {
                     [System.Security.AccessControl.AccessControlType]::Allow)
                 $security.AddAccessRule($rule)
             }
-            [System.IO.Directory]::SetAccessControl($realPath, $security)
             $appliedNodes.Add([pscustomobject]@{ Path = $path; IsDirectory = $true; Sddl = $preApplySnapshot.Sddl })
+            [System.IO.Directory]::SetAccessControl($realPath, $security)
         }
 
         # Post-apply confirmation: re-read each node, confirm the exact
@@ -616,17 +618,19 @@ try {
     }
     catch {
         $applyError = $_
-        # Roll back every already-applied node, in reverse order, to its
-        # exact pre-apply SDDL.
+        # Ancestor writes can affect descendants even before their own grants run.
         $rollbackOnFailureResults = @()
-        for ($i = $appliedNodes.Count - 1; $i -ge 0; $i--) {
-            $node = $appliedNodes[$i]
+        foreach ($path in $touchedPaths) {
+            $baseline = $freshSnapshotsBeforeApply[$path]
+            if ($null -eq $baseline) { continue }
             try {
-                Restore-NodeSddl -Path $node.Path -IsDirectory $node.IsDirectory -Sddl $node.Sddl
-                $rollbackOnFailureResults += [ordered]@{ Path = $node.Path; RolledBack = $true }
+                Restore-NodeSddl -Path $path -IsDirectory $true -Sddl $baseline.Sddl
+                $after = Get-NodeAclSnapshot -Path $path -IsDirectory $true
+                if ($null -eq $after -or $after.Sddl -ne $baseline.Sddl) { Throw-SafeApplyError 'AUTO_ROLLBACK_NODE_MISMATCH' }
+                $rollbackOnFailureResults += [ordered]@{ Path = $path; RolledBack = $true }
             }
             catch {
-                $rollbackOnFailureResults += [ordered]@{ Path = $node.Path; RolledBack = $false; RollbackError = $_.Exception.Message }
+                $rollbackOnFailureResults += [ordered]@{ Path = $path; RolledBack = $false; RollbackError = $_.Exception.Message }
             }
         }
         $failureReport = [ordered]@{

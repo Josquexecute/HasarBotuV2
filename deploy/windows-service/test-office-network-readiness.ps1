@@ -17,7 +17,7 @@ function Test-ReadinessCheck([string]$Name, [scriptblock]$Check) {
     try { & $Check; $checks.Add(@{name=$Name;status='PASS'}) }
     catch { $checks.Add(@{name=$Name;status='FAIL';code=$_.Exception.Message}) }
 }
-Test-ReadinessCheck 'node24' { if ((& $NodeExe --version) -notmatch '^v24\.') { throw 'NODE_24_REQUIRED' } }
+Test-ReadinessCheck 'node26' { if ((& $NodeExe --version) -notmatch '^v26\.(?:1[4-9]|[2-9][0-9]|[1-9][0-9]{2,})\.\d+$') { throw 'NODE_26_14_REQUIRED' } }
 Test-ReadinessCheck 'api3100' {
     $health = Invoke-RestMethod 'http://127.0.0.1:3100/health' -TimeoutSec 5
     if ($health.service -ne 'hasarbotu-api' -or $health.status -ne 'ok') { throw 'API_OR_DATABASE_NOT_READY' }

@@ -98,6 +98,16 @@ async function checkCat() {
   const canvas = selector => `document.querySelector(${JSON.stringify(selector)}).toDataURL()`
   const binding = 'document.querySelector("#assistant").dataset'
   const catImage = () => character(canvas('#mochi'))
+  const systemReduced = 'matchMedia("(prefers-reduced-motion: reduce)").matches'
+  const setSystemMotion = async (value, message) => {
+    const debuggerClient = helper.window.webContents.debugger
+    if (!debuggerClient.isAttached()) debuggerClient.attach()
+    await debuggerClient.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    })
+    await eventually(() => character(`${systemReduced} === ${value === "reduce"}`), message)
+  }
+  await setSystemMotion('no-preference', 'Kedi renderer can exercise the account preference independently')
   await navigate('/ayarlar')
   await until('document.querySelector("select[name=character]")?.value === "touch"')
   await evaluate('document.querySelector("input[name=reduceMotion]").checked || document.querySelector("input[name=reduceMotion]").click()')
@@ -129,11 +139,19 @@ async function checkCat() {
   await until('document.querySelector("select[name=character]")?.value === "cat" && document.querySelector("select[name=catCoat]")?.value === "blue-gray"')
   await eventually(async () => await catImage() === await evaluate(canvas('.assistant-skin-preview')), 'Kedi and its coat reload from the account after closing and recreating the Electron windows')
 
+  await setSystemMotion('no-preference', 'Recreated Kedi renderer can exercise the saved account preference independently')
+  const motionCheckbox = 'input[name=reduceMotion]'
+  await until(`Boolean(document.querySelector('${motionCheckbox}:checked:not(:disabled)'))`)
   const still = await catImage()
   helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
   await delay(150)
   check('Kedi honors account reduced motion by keeping its gaze still', (await catImage()) === still)
-  await click('input[name=reduceMotion]')
+  await setSystemMotion('reduce', 'Kedi renderer observes the system reduced-motion preference')
+  await click(motionCheckbox)
+  await until(`Boolean(document.querySelector('${motionCheckbox}:not(:checked)'))`)
+  check('Kedi honors system reduced motion after clearing the account setting',
+    await character(`${systemReduced} && ${binding}.reducedMotion === "true"`))
+  await setSystemMotion('no-preference', 'Recreated Kedi renderer observes that system motion is allowed')
   await eventually(() => character(`${binding}.reducedMotion === "false"`), 'Kedi resumes motion when the account setting is cleared')
   helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
   await eventually(async () => await catImage() !== still, 'Kedi visibly follows the relative cursor gaze')

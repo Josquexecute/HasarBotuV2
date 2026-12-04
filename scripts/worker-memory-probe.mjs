@@ -9,7 +9,7 @@ import { extractPdfText } from '../services/file-agent/dist/pdf-text-extractor.j
 import { summarizeMemory } from './soak-metrics.mjs'
 const [mode, countText, output, ...extra] = process.argv.slice(2)
 const count = Number(countText)
-if (Number(process.versions.node.split('.')[0]) !== 24 || typeof global.gc !== 'function') throw new Error('Node 24.x and --expose-gc required')
+if (!/^26\.(?:1[4-9]|[2-9]\d|[1-9]\d{2,})\./u.test(process.versions.node) || typeof global.gc !== 'function') throw new Error('Node.js 26.14+ and --expose-gc required')
 if (!['plain', 'native', 'pdf'].includes(mode) || !Number.isSafeInteger(count) || count < 60 || count > 100000 || !output || extra.length) throw new Error('Usage: node --expose-gc scripts/worker-memory-probe.mjs <plain|native|pdf> <60..100000 jobs> <new-output.json>')
 await writeFile(output, '', {flag:'wx'})
 const started=Date.now(),samples=[],root=await mkdtemp(join(tmpdir(),'hb-worker-memory-'))

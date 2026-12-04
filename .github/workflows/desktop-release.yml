@@ -2,19 +2,19 @@ name: HasarBotu sürümünü doğrula ve imzalamaya hazırla
 
 on:
   push:
-    branches: [main]
+    branches: [main, migrate/node-26-lts]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: hasarbotu-desktop-release-main
+  group: hasarbotu-desktop-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   validate-release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/migrate/node-26-lts'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -23,13 +23,6 @@ jobs:
         shell: powershell
     env:
       NODE_NO_WARNINGS: '1'
-      HASARBOTU_DISTRIBUTION_NETWORK: ${{ vars.HASARBOTU_DISTRIBUTION_NETWORK || 'office' }}
-      HASARBOTU_OFFICE_API_ORIGIN: ${{ vars.HASARBOTU_OFFICE_API_ORIGIN }}
-      HASARBOTU_OFFICE_CA_CERTIFICATE: ${{ vars.HASARBOTU_OFFICE_CA_CERTIFICATE }}
-      HASARBOTU_OFFICE_HTTPS_PORT: ${{ vars.HASARBOTU_OFFICE_HTTPS_PORT }}
-      HASARBOTU_OFFICE_DISCOVERY_PORT: ${{ vars.HASARBOTU_OFFICE_DISCOVERY_PORT }}
-      HASARBOTU_OFFICE_REMOTE_ORIGIN: ${{ vars.HASARBOTU_OFFICE_REMOTE_ORIGIN }}
-      HASARBOTU_OFFICE_LAN_HOSTNAME: ${{ vars.HASARBOTU_OFFICE_LAN_HOSTNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,11 +30,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version-file: .node-version
           cache: npm
       - name: Kilitli bağımlılıkları kur
         run: npm ci
       - name: Sürümün ve main kaydının uygunluğunu kontrol et
+        if: github.ref == 'refs/heads/main'
         run: node scripts/prepare-release-notes.mjs --preflight
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,6 +43,14 @@ jobs:
         run: node --test scripts/write-ci-distribution-profile.test.mjs
       - name: Ofis bağlantısını doğrula
         run: node scripts/write-ci-distribution-profile.mjs
+        env:
+          HASARBOTU_DISTRIBUTION_NETWORK: ${{ github.ref == 'refs/heads/main' && (vars.HASARBOTU_DISTRIBUTION_NETWORK || 'office') || 'https' }}
+          HASARBOTU_OFFICE_API_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_API_ORIGIN || (github.ref != 'refs/heads/main' && 'https://office.example.test' || '') }}
+          HASARBOTU_OFFICE_REMOTE_ORIGIN: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_REMOTE_ORIGIN || (github.ref != 'refs/heads/main' && 'https://remote.example.test' || '') }}
+          HASARBOTU_OFFICE_CA_CERTIFICATE: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_CA_CERTIFICATE || '' }}
+          HASARBOTU_OFFICE_HTTPS_PORT: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_HTTPS_PORT || '' }}
+          HASARBOTU_OFFICE_DISCOVERY_PORT: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_DISCOVERY_PORT || '' }}
+          HASARBOTU_OFFICE_LAN_HOSTNAME: ${{ github.ref == 'refs/heads/main' && vars.HASARBOTU_OFFICE_LAN_HOSTNAME || '' }}
       - name: Ofis PowerShell kontrollerini erken doğrula
         run: node scripts/run-release-tests.mjs --powershell-only
       - name: Gerçek Windows pencere sırasını erken doğrula
@@ -56,6 +58,11 @@ jobs:
           npm run build --workspace @hasarbotu/desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm exec --workspace @hasarbotu/desktop -- vitest run --config vitest.config.ts test/assistant-topmost-e2e.test.ts
+      - name: Derlenmiş arayüzle gerçek Kedi penceresini doğrula
+        run: |
+          npm run build:ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm exec --workspace @hasarbotu/desktop -- vitest run --config vitest.config.ts test/assistant-e2e.test.ts
       - name: Tarayıcı testleri için Playwright motorlarını kur
         run: npx playwright install --with-deps chromium firefox webkit
       - name: Ayrı PostgreSQL test veritabanını aç
@@ -70,17 +77,30 @@ jobs:
         run: npm run build
       - name: Gerçek Electron ve veritabanı dahil testleri çalıştır
         run: node scripts/run-release-tests.mjs
+      - name: Saha yüklemelerini Chromium, Firefox ve WebKit ile doğrula
+        run: node scripts/test-field-browsers.mjs
       - name: Windows x64 kurulumunu oluştur
         run: npm run package:win --workspace @hasarbotu/desktop -- --publish never
+      - name: NSIS sertifika kancasını yalıtılmış kurucu ile doğrula
+        run: |
+          $cache = Join-Path $env:LOCALAPPDATA 'electron-builder\Cache\nsis-3.0.4.1'
+          $compiler = @(Get-ChildItem -LiteralPath $cache -Filter makensis.exe -File -Recurse |
+            Where-Object { $_.Directory.Name -eq 'Bin' })
+          if ($compiler.Count -ne 1) { throw 'Expected one electron-builder NSIS compiler.' }
+          $env:HASARBOTU_TEST_MAKENSIS = $compiler[0].FullName
+          $env:NSISDIR = $compiler[0].Directory.Parent.FullName
+          node --test scripts/desktop-certificate-transition.test.mjs
       - name: Gerçek paket açılışını ve ofis profilini doğrula
         run: node scripts/smoke-desktop-package.mjs
       - name: Ofis aktarımını gerçek Windows yayınlayıcısıyla doğrula
         run: node --test scripts/office-release-sync.integration.test.mjs
       - name: Doğrulanmış sürüm notlarını hazırla
+        if: github.ref == 'refs/heads/main'
         run: node scripts/prepare-release-notes.mjs
         env:
           GH_TOKEN: ${{ github.token }}
       - name: İmzalı yayın için CI sürüm notlarını sakla
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: signed-release-notes-${{ github.run_attempt }}

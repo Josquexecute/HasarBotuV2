@@ -265,13 +265,26 @@ void app.whenReady().then(async () => {
         })()`), `native selected eyes ${eyeColor}, reduced ${reduceMotion}`)
         check(`native selected eyes ${eyeColor}, reduced ${reduceMotion}`, true)
         if (!reduceMotion && eyeColor === '#ff0000' && process.platform === 'win32') {
-          await positionNativeTestCursor({ x: colorBounds.x + 60, y: colorBounds.y + 360 })
-          await until(() => win.webContents.executeJavaScript(`(() => {
+          const downward = { x: colorBounds.x + 60, y: colorBounds.y + 360 }
+          const isAtTarget = () => {
+            const cursor = screen.dipToScreenPoint(screen.getCursorScreenPoint())
+            const target = screen.dipToScreenPoint(downward)
+            return cursor.x === target.x && cursor.y === target.y
+          }
+          await positionNativeTestCursor(downward)
+          await until(async () => {
+            if (!isAtTarget()) {
+              await positionNativeTestCursor(downward)
+              return false
+            }
+            const eyesFollowed = await win.webContents.executeJavaScript(`(() => {
             const c=document.querySelector('canvas'), p=c.getContext('2d').getImageData(0,0,c.width,c.height).data
             let eyes=0, top=c.height
             for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++) { const i=(y*c.width+x)*4; if(p[i]===255&&p[i+1]===0&&p[i+2]===0&&p[i+3]===255){eyes++;top=Math.min(top,y)} }
             return eyes>10 && top>=c.height*.6
-          })()`), 'selected red eyes follow real downward pointer outside the neutral sample region')
+            })()`)
+            return eyesFollowed && isAtTarget()
+          }, 'selected red eyes follow real downward pointer outside the neutral sample region')
           check('selected eyes preserve their exact color while the physical pointer moves them outside the neutral sample region', true)
           await positionNativeTestCursor({ x: colorBounds.x + 60, y: colorBounds.y - 1 })
         }
@@ -327,7 +340,9 @@ void app.whenReady().then(async () => {
     check('account/default change cannot be overwritten by a late image decode', await win.webContents.executeJavaScript('document.querySelector("button").dataset.customImage === "false"'))
     if (process.env.HB_CAPTURE_SCREENSHOTS === '1') { await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'assistant-custom-appearance.png'), (await win.webContents.capturePage()).toPNG()) }
     await shell.window.webContents.executeJavaScript(`window.hasarbotuAppearance.set(${JSON.stringify({ ...appearance, accentColor: '#635bff', characterColor: '#eff2fa', reduceMotion: false })})`)
-    await win.webContents.executeJavaScript('window.rendererErrors = []; window.addEventListener("error", event => window.rendererErrors.push(event.message)); undefined')
+    await win.webContents.executeJavaScript(`window.rendererErrors = [];
+      window.addEventListener("error", event => window.rendererErrors.push(event.error?.stack || event.message));
+      undefined`)
     // Establish actual Windows foreground before inspecting the helper policy.
     shell.window.show(); shell.window.focus()
     await until(() => shell.window.isFocused() && win.isAlwaysOnTop(), 'normal host foreground and assistant topmost band')
@@ -622,7 +637,9 @@ void app.whenReady().then(async () => {
       await until(() => hiddenCursorReads > 0)
       check('showing helper restarts gaze', true)
     } finally { screen.getCursorScreenPoint = readCursor }
-    check('renderer interaction has no uncaught errors', await win.webContents.executeJavaScript('window.rendererErrors.length === 0'))
+    const rendererErrors = await win.webContents.executeJavaScript('window.rendererErrors')
+    check(rendererErrors.length ? `renderer interaction reported uncaught errors: ${rendererErrors.join('\n')}`
+      : 'renderer interaction has no uncaught errors', rendererErrors.length === 0)
     win.webContents.debugger.detach()
     // A final movement followed immediately by disposal must survive recreation.
     command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, 'left')

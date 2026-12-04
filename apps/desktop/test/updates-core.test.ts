@@ -56,6 +56,20 @@ describe('verified desktop update', () => {
     expect(body.locked).toBe(false)
     expect(await readdir(path)).toEqual([])
   })
+  it('pins the new publisher and rechecks the timestamp and digest before launching the installer', async () => {
+    const path = await directory()
+    const helper = await writeUpdateHelper({
+      directory: path, installer: join(path, 'setup.exe'), executable: join(path, 'HasarBotu.exe'),
+      installDirectory: path, pid: 1234, taskName: 'HasarBotu-Update-fixture', userDataPath: path, apiOrigin: 'https://api.example.test', expectedHash: release.sha256,
+    })
+    const script = await readFile(helper, 'utf8')
+    expect(script).toContain("Thumbprint -cne '7DFD74E020F8AAAA36FDF0C7F65115029C837793'")
+    expect(script).not.toContain('3A7E1AD05603F5870DB74ED835A05D38D3112B31')
+    expect(script).toContain("Status -ne 'Valid'")
+    expect(script).toContain('!$sig.TimeStamperCertificate')
+    expect(script).toContain(release.sha256)
+    expect(script.indexOf('Get-AuthenticodeSignature')).toBeLessThan(script.indexOf('Start-Process'))
+  })
   it('produces a shutdown/install/restart helper with literal paths and exit-code gating', async () => {
     const path = await directory()
     const helper = await writeUpdateHelper({ directory: path, installer: "C:\\Users\\O'Neil\\setup.exe", executable: 'C:\\Program Files\\HasarBotu\\HasarBotu.exe', installDirectory: 'C:\\Program Files\\HasarBotu', pid: 1234, taskName: 'HasarBotu-Update-fixture', apiOrigin: 'https://api.example.test', userDataPath: "C:\\Users\\O'Neil\\Profile" })

@@ -48,8 +48,8 @@ if ($StorageRoot -notmatch '^[A-Za-z]:[\\/]') {
 try {
     $nodeCommand = Get-Command $NodeExe -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $nodeVersion = (& $nodeCommand.Source --version 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.\d+\.\d+$') {
-        $blockers.Add('NODE_24_REQUIRED')
+    if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v26\.(?:1[4-9]|[2-9][0-9]|[1-9][0-9]{2,})\.\d+$') {
+        $blockers.Add('NODE_26_14_REQUIRED')
     }
 } catch {
     $blockers.Add('NODE_EXECUTABLE_UNAVAILABLE')

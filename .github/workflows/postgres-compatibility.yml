@@ -1,0 +1,56 @@
+name: PostgreSQL compatibility
+
+on:
+  push:
+    branches: [migrate/node-26-lts]
+  pull_request:
+    paths:
+      - '.github/workflows/postgres-compatibility.yml'
+      - '.node-version'
+      - 'package*.json'
+      - 'packages/database/**'
+      - 'services/api/**'
+      - 'deploy/windows-service/**'
+      - 'scripts/test-postgres-upgrade.mjs'
+      - 'scripts/postgres-rehearsal-cleanup*.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Verify archives and rehearse the upgrade
+        shell: pwsh
+        run: |
+          $root = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP pg-upgrade-tools)
+          $source = New-Item -ItemType Directory -Path (Join-Path $root.FullName source)
+          $archive17 = npm pack @embedded-postgres/windows-x64@17.11.0-beta.19 --silent --ignore-scripts --pack-destination $root.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL 17.11 download failed' }
+          $archive17 = Join-Path $root.FullName $archive17
+          $digest17 = (Get-FileHash -Algorithm SHA512 $archive17).Hash
+          if ($digest17 -ne 'CF5FD223206E94260F598B0B5839209E2018A92776281738F33C0F38FA72BB6606608A10E6444253A6C4276ABF95CB01BAC780756027D65060ECA888FE9220E1') {
+            throw 'PostgreSQL 17.11 archive checksum mismatch'
+          }
+          tar -xf $archive17 -C $source.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL 17.11 extraction failed' }
+
+          $archive19 = Join-Path $root.FullName postgresql-19.0.zip
+          Invoke-WebRequest -Uri 'https://get.enterprisedb.com/postgresql/postgresql-19.0-1-windows-x64-binaries.zip' -OutFile $archive19
+          if ((Get-FileHash -Algorithm SHA256 $archive19).Hash -ne 'BC397F1E58F018E364262074C2E9D960F6169E7436892DBE6E73313D1BB201FF') {
+            throw 'PostgreSQL 19.0 archive checksum mismatch'
+          }
+          $target = Join-Path $root.FullName target
+          Expand-Archive -LiteralPath $archive19 -DestinationPath $target
+          node scripts/test-postgres-upgrade.mjs (Join-Path $source.FullName package/native/bin) (Join-Path $target pgsql/bin)

@@ -6,7 +6,7 @@
   "sideEffects": false,
   "description": "HasarBotu V2 merkezi API iskeleti: Fastify tabanli health ve guvenli hata sinirlari",
   "engines": {
-    "node": ">=24.15 <25"
+    "node": ">=26.14.0 <27"
   },
   "files": [
     "dist"
@@ -44,7 +44,7 @@
   "devDependencies": {
     "@hasarbotu/desktop-bridge": "*",
     "@hasarbotu/file-agent": "*",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.11",
     "tsx": "4.23.15"
   },
   "author": "Ömer Faruk İŞLEYEN",

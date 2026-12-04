@@ -83,6 +83,11 @@ describe.skipIf(!testUrl || !baselinePath)('real API forward / rollback / forwar
     expect(await rows()).toEqual(beforeRollback)
     const editedResult = await request(editedCase, { ...input, marketValueMinor: 120_000_000 })
     expect((await request(editedCase)).calculation!.result).toEqual(editedResult)
+    // The pre-0078 API omits breakdowns from its default response but writes
+    // the edited breakdown inline. The current API must return that fresh data.
+    const editedDetailed = (await request(editedCase, undefined, true)).calculation!.result
+    expect(editedDetailed).toEqual(calculateValueLoss({ ...input, marketValueMinor: 120_000_000 }))
+    expect(editedDetailed.breakdown).not.toEqual(fullResult.breakdown)
     expect(oldResult.amountMinor).toBeGreaterThan(0)
 
     await app!.close(); app = undefined
@@ -90,7 +95,7 @@ describe.skipIf(!testUrl || !baselinePath)('real API forward / rollback / forwar
     await start(buildApp)
     expect(await request(newCase, undefined, true)).toEqual(newSaved)
     expect(await request(migratedCase, undefined, true)).toEqual(migratedSaved)
-    expect((await request(editedCase, undefined, true)).calculation!.result).toEqual(editedResult)
+    expect((await request(editedCase, undefined, true)).calculation!.result).toEqual(editedDetailed)
     const editedRow = (await rows()).find(row => row.case_id === editedCase)!
     expect(editedRow.result_breakdown).toEqual(fullResult.breakdown)
     expect(editedRow.result_breakdown_updated_at).not.toEqual(editedRow.updated_at)

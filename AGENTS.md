@@ -24,9 +24,9 @@ Deliver the requested outcome with the least total work and context consistent w
 
 ## Desktop releases
 - For each HasarBotu desktop update intended for release, bump the desktop version before pushing to `main`. Use `npm version patch --workspace @hasarbotu/desktop --no-git-tag-version` for routine updates and include both the desktop package manifest and root lockfile in the same commit. Use the next unused version above the latest published or reserved version.
-- Push the versioned change to `main` when authorized. Wait for `.github/workflows/desktop-release.yml` to pass for that exact commit. It stores verified release notes as an Actions artifact.
+- Push the versioned change to `main` when authorized. A successful `.github/workflows/desktop-release.yml` run for that exact commit is required before publication. If it is pending and no independent work remains, record the run link and resume from this gate. It stores verified release notes as an Actions artifact.
 - For an authorized stable release, open the same clean `main` commit on the Windows signing machine and run `node scripts/finalize-signed-release.mjs` from the repository root with Node.js 26 LTS, the existing signing configuration, and the verified office distribution profile. Use this command for publication. The GitHub **Publish release** button bypasses the signing step and can block in-app updates. See [Ofis güncellemesi yayınlama](apps/desktop/README.md#ofis-güncellemesi-yayınlama) for setup.
-- After publication, wait for `.github/workflows/verify-release.yml` to pass. Check that the unauthenticated GitHub `releases/latest` endpoint serves the new stable tag with the `hasarbotu-channel:win32-x64-api-v1` marker. Verify the public installer download against its SHA-256 digest, expected Windows publisher signature, and timestamp before reporting the update as available.
+- After publication, require a successful `.github/workflows/verify-release.yml` run before reporting availability. If it is pending and no independent work remains, record the run link and resume verification from that gate. Check that the unauthenticated GitHub `releases/latest` endpoint serves the new stable tag with the `hasarbotu-channel:win32-x64-api-v1` marker. Verify the public installer download against its SHA-256 digest, expected Windows publisher signature, and timestamp before reporting the update as available.
 
 ## Validation and stopping
 - Validate proportionally to risk: run targeted checks first, then broaden for shared contracts, migrations, security, integration, releases or required project gates. Add meaningful regression tests where behavior changes. Test actual UI/runtime flows when needed; do not substitute static checks for them.
@@ -42,3 +42,10 @@ Deliver the requested outcome with the least total work and context consistent w
 SSH başlangıç düzenlemesini canlı erişimi koruyarak ayrı bakımda değerlendir. Mevcut Node/PostgreSQL geçişi için sshd veya Windows yeniden başlatması gerekmez.
 
 Ofis üretimi PG19.0 ve Node 26.14.0 kullanıyor. PG17 önceki nesil olarak durduruldu. PG19 açılışından sonraki yazımlar korunmadan PG17’ye dönme.
+
+## Migration preparation
+
+- Continue independent preparation and verification when one dependency is blocked. Keep the migration handoff current with the commit, environment, evidence, rollback boundary, outstanding blockers, and the next executable step. Keep sensitive evidence and host-specific details in access-controlled local storage.
+- Separate production inventory, isolated rehearsals, and production acceptance. A matching backup digest confirms integrity. Verify recovery with a restore and establish that the disaster recovery copy is encrypted and physically independent.
+- Obtain explicit approval before production service interruption, database or connection changes, network changes, main integration, stable publication, client distribution, publication automation activation, or retiring rollback assets. When preparation is complete, submit one maintenance plan with the requested approval scope.
+- At PostgreSQL cutover, track all writers and the first production write, including startup migrations and background jobs. Retain the original database and runtime. Once the target accepts production writes, returning to the old database requires independently verified reconciliation and separate approval.

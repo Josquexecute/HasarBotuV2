@@ -209,6 +209,7 @@ try {
             if ($Arguments[0] -eq '--version') {
                 if ($Executable -match 'pg_') { if ($script:fault -eq 'pg18') { return 'synthetic PostgreSQL 18.0' }; return 'synthetic PostgreSQL 17.0' }
                 if ($script:fault -eq 'node22') { return 'v22.23.2' }
+                if ($Executable -ine $script:fixtureNode) { return 'v26.14.0' }
                 return 'v24.22.0'
             }
             if ($Arguments[0] -eq '-p') { if ($script:fault -eq 'arm64') { return 'win32/arm64' }; return 'win32/x64' }
@@ -254,7 +255,7 @@ try {
     # Exercise the actual later guard conditions with bad boundary results.
     & $manager { param($Api) $script:fixtureApi=$Api } $api
     foreach ($case in @(
-        @('node22','node_versions','NODE_24_15_REQUIRED'), @('arm64','node_versions','WINDOWS_X64_NODE_REQUIRED'),
+        @('node22','node_versions','SUPPORTED_TRANSITION_NODE_REQUIRED'), @('arm64','node_versions','WINDOWS_X64_NODE_REQUIRED'),
         @('pg18','postgresql_tools','POSTGRESQL17_TOOLS_REQUIRED'), @('candidate','candidate_integrity','CANDIDATE_DIFFERS_FROM_VERIFIED_RUNTIME'),
         @('db18','database_read_only','POSTGRESQL17_SERVER_REQUIRED'), @('role','database_authorization','MIGRATION_OBJECT_PRIVILEGES_REQUIRED'),
         @('backupread','database_authorization','BACKUP_READ_PRIVILEGES_REQUIRED'), @('noadmin','database_authorization','RESTORE_ADMIN_CREDENTIAL_REQUIRED'),

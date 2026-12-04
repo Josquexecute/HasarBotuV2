@@ -33,7 +33,7 @@ if ((Test-Path -LiteralPath $Directory) -and @(Get-ChildItem -LiteralPath $Direc
 foreach ($exe in @($NodeExe, $WinSwExe, $CaddyExe, $OpenSslExe)) {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "EXECUTABLE_MISSING: $exe" }
 }
-if ((& $NodeExe --version) -notmatch '^v24\.') { throw 'NODE_24_REQUIRED' }
+if ((& $NodeExe --version) -notmatch '^v26\.(?:1[4-9]|[2-9][0-9]|[1-9][0-9]{2,})\.\d+$') { throw 'NODE_26_14_REQUIRED' }
 if ($HttpsPort -lt 1024 -or $HttpsPort -gt 65535 -or $DiscoveryPort -lt 1024 -or $DiscoveryPort -gt 65535) { throw 'INVALID_PORT' }
 $gateway = Get-Service -Name 'hasarbotu-office-gateway' -ErrorAction SilentlyContinue
 $discovery = Get-Service -Name 'hasarbotu-network-discovery' -ErrorAction SilentlyContinue

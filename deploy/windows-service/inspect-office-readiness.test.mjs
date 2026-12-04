@@ -53,7 +53,7 @@ test('PowerShell 5.1 resolves omitted NodeExe and OutputPath beside the script, 
     assert.equal(result.code, 0, result.stderr)
     const report = await reportAt(path.join(directory, 'ofis-kontrol-sonucu.json'))
     assert.equal(report.Status, 'PENDING_SERVICE_PROBE')
-    assert.match(report.Host.NodeVersion, /^v24\./u)
+    assert.match(report.Host.NodeVersion, /^v26\./u)
     assert.equal(report.InstallationPerformed, false)
     assert(Array.isArray(report.NetworkAddresses))
     assert(Array.isArray(report.NetworkAdapters))
@@ -132,7 +132,7 @@ test('the exact no-argument package invocation writes a valid report instead of 
     if (process.env.COMPUTERNAME !== report.Host.ExpectedComputerName) {
       assert(report.Host.Blockers.includes('TARGET_COMPUTER_MISMATCH'))
     }
-    assert.match(report.Host.NodeVersion, /^v24\./u)
+    assert.match(report.Host.NodeVersion, /^v26\./u)
     assert.equal(report.InstallationPerformed, false)
   })
 })

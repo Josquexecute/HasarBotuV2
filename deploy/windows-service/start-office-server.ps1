@@ -58,7 +58,12 @@ function Confirm-HasarBotuOfficeGateway {
 
 function Start-HasarBotuOfficeServer {
     param([string]$NetworkProfile = (Join-Path $env:ProgramData 'HasarBotu\office-network\client-profile.json'))
-    $names = @('postgresql-x64-17', 'hasarbotu-api', 'hasarbotu-field-portal', 'hasarbotu-lan-https', 'hasarbotu-file-agent', 'hasarbotu-folder-discovery')
+    $apiService = Get-Service -Name 'hasarbotu-api' -ErrorAction Stop
+    $postgresDependencies = @($apiService.ServicesDependedOn | Where-Object Name -Like 'postgresql-*')
+    if ($postgresDependencies.Count -ne 1 -or $postgresDependencies[0].Name -notin @('postgresql-x64-17', 'postgresql-x64-19')) {
+        throw 'HasarBotu API için tek bir desteklenen PostgreSQL hizmet bağımlılığı gerekiyor (17 veya 19).'
+    }
+    $names = @($postgresDependencies[0].Name, 'hasarbotu-api', 'hasarbotu-field-portal', 'hasarbotu-lan-https', 'hasarbotu-file-agent', 'hasarbotu-folder-discovery')
     foreach ($name in $names[0..1]) { Start-HasarBotuWindowsService -Name $name }
     Write-Host 'Merkezi sunucu yanıtı bekleniyor...'
     Wait-HasarBotuHttpReady -Uri 'http://127.0.0.1:3100/health'

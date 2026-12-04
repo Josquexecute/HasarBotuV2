@@ -1241,7 +1241,7 @@ Başlangıçta bağlantı ve TLS kimliği denetimi ayrı, scriptsiz bir durum pe
 
 Kullanıcıya yansıyan tamamlanmış değişiklikler doğrulandıktan sonra masaüstü sürümünü artır,
 Windows x64 NSIS kurulumunu üret ve gerçek paketin açılışını doğrula. Yerel derleme veya
-kurulum, ofis güncelleme akışını ilerletmez. Depo kökünde Node.js 24 ile:
+kurulum, ofis güncelleme akışını ilerletmez. Depo kökünde Node.js 26 LTS ile:
 
 ```powershell
 npm run typecheck
@@ -1251,6 +1251,11 @@ node scripts/run-release-tests.mjs
 npm run package:win --workspace @hasarbotu/desktop -- --publish never
 node scripts/smoke-desktop-package.mjs
 ```
+
+Node.js 26, derleme, NSIS paketleme ve imzalama komutlarının çalışma zamanıdır.
+Kurulmuş masaüstü uygulaması Electron 44 ile gelen Node.js 24 çalışma zamanını
+kullanır. Masaüstü ve paylaşılan bridge kodu bu nedenle Node 24 tipleriyle
+derlenir. Son kullanıcı bilgisayarında ayrıca Node.js kurulumu gerekmez.
 
 Sürüm testleri ayrı bir `_test` veritabanına ait `TEST_DATABASE_URL` ister.
 Paketleme ve smoke testi için mevcut özel ofis bağlantı profilini kullan;
@@ -1264,7 +1269,7 @@ GitHub Actions için `Settings → Secrets and variables → Actions → Variabl
 Eski `HASARBOTU_OFFICE_LAN_IPV4` değişkeni v2 profilinin yerini tutmaz.
 GitHub Actions, doğrulanan sürüm notlarını çalışma çıktısı olarak saklar. Kararlı GitHub
 sürümünü yayımlamak için başarılı `main` kontrolünden sonra imzalama bilgisayarında aynı
-commit'i temiz çalışma ağacıyla aç ve Node.js 24 ile şu komutu çalıştır:
+commit'i temiz çalışma ağacıyla aç ve Node.js 26 LTS ile şu komutu çalıştır:
 
 ```powershell
 node scripts/finalize-signed-release.mjs
@@ -1589,7 +1594,7 @@ tam yayın kapısı ve yeni NSIS kabulü tekrarlanmadı; yeni ofis yayını yap�
   `showvminfo` erişim hatası veriyor; çalışan VM ve kullanılabilir Hyper-V yok.
   Temiz lisanslı Windows VM/snapshot, müşteri sandbox profili ve sentetik hesap
   gerekiyor. VM kabulü bile gerçek müşteri onayından ayrıca raporlanmalıdır.
-- Yük testi: Node 24.x ile önce `npm run build --workspace @hasarbotu/file-agent`, sonra
+- Yük testi: Node.js 26 LTS ile önce `npm run build --workspace @hasarbotu/file-agent`, sonra
   `node --expose-gc scripts/ocr-pdf-soak.mjs --duration-ms=172800000 --concurrency=2 --output=<yeni-sonuc.json>`.
   48 saatlik koşu **çalıştırılmadı**. Tekrarlanabilir araç 1–8 eşzamanlı akış,
   çıktı/hash/sayfa bütünlüğü, 11 hata/toparlanma, geçici dosya/MessagePort ve

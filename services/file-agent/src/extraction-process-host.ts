@@ -42,7 +42,7 @@ async function finish(code: number): Promise<void> {
   sample()
   if (worker && worker.threadId !== -1) await worker.terminate()
   await Promise.allSettled([...sends])
-  if (process.connected) process.disconnect()
+  if (process.connected) process.disconnect?.()
   process.exit(code)
 }
 

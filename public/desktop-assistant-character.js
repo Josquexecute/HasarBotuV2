@@ -100,7 +100,9 @@ if (assistant && context) {
       gestures.tick()
       gestures.updateGaze()
       button.dataset.sleeping = String(gestures.sleeping)
-      bot.update(Math.min((time - previousTime) / 1000, 0.1))
+      // A wake can sample performance.now() after the next frame's timestamp.
+      const delta = Math.max(0, Math.min((time - previousTime) / 1000, 0.1))
+      bot.update(delta)
       previousTime = time
       lastDraw = Number.isFinite(lastDraw) ? lastDraw + Math.max(1, Math.floor((elapsed + 0.5) / interval)) * interval : time
       if (wasBusy || bot.busy || wasPlaying || gestures.animating || bot.eyeOverride !== previousEyes) draw()

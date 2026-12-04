@@ -1,12 +1,12 @@
 #Requires -Version 5.1
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$RuntimeDirectory, [string]$CandidateDirectory, [string]$WinSwXml, [switch]$RestoreAdmin, [string]$RestoreEvidencePath, [string]$RestoreEvidenceSha256, [switch]$Apply, [switch]$Rollback, [switch]$InspectPostgres, [switch]$Rehearse)
+param([string]$RuntimeDirectory, [string]$CandidateDirectory, [string]$WinSwXml, [switch]$RestoreAdmin, [string]$RestoreEvidencePath, [string]$RestoreEvidenceSha256, [switch]$Apply, [switch]$Rollback, [switch]$InspectPostgres, [switch]$Rehearse, [string]$TargetNodeExecutable, [string]$TargetNodeSha256)
 # Generated delivery embeds the verified operator ZIP; no network download.
 $ErrorActionPreference = 'Stop'
 $stage = 'bundle_integrity'
 try {
-    if (($Rehearse -and -not $InspectPostgres) -or ($InspectPostgres -and ($Apply -or $Rollback -or $RestoreAdmin -or $CandidateDirectory -or $RestoreEvidencePath -or $RestoreEvidenceSha256))) { throw 'INSPECTION_MODE_CONFLICT' }
+    if (($Rehearse -and -not $InspectPostgres) -or ($InspectPostgres -and ($Apply -or $Rollback -or $RestoreAdmin -or $CandidateDirectory -or $RestoreEvidencePath -or $RestoreEvidenceSha256 -or $TargetNodeExecutable -or $TargetNodeSha256))) { throw 'INSPECTION_MODE_CONFLICT' }
     if (($RestoreAdmin -and ($RestoreEvidencePath -or $RestoreEvidenceSha256)) -or ([bool]$RestoreEvidencePath -ne [bool]$RestoreEvidenceSha256)) { throw 'RESTORE_MODE_CONFLICT' }
     $bytes = [Convert]::FromBase64String('__ARCHIVE_BASE64__')
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -56,6 +56,7 @@ try {
     if ($CandidateDirectory) { $managerArguments += @('-CandidateDirectory',$CandidateDirectory) }
     if ($WinSwXml) { $managerArguments += @('-WinSwXml',$WinSwXml) }
     if ($RestoreAdmin) { $managerArguments += '-RestoreAdmin' }
+    if ($TargetNodeExecutable -or $TargetNodeSha256) { $managerArguments += @('-TargetNodeExecutable',$TargetNodeExecutable,'-TargetNodeSha256',$TargetNodeSha256) }
     if ($RestoreEvidencePath) { $managerArguments += @('-RestoreEvidencePath',$RestoreEvidencePath,'-RestoreEvidenceSha256',$RestoreEvidenceSha256) }
     if ($Rehearse) { $managerArguments += '-Rehearse' }
     if ($Apply) { $managerArguments += '-Apply' }

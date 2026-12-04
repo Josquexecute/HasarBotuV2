@@ -6,7 +6,7 @@
   "sideEffects": false,
   "description": "HasarBotu V2 File Agent: dosya doğrulama protokolü istemcisi (yalnız API üzerinden çalışır)",
   "engines": {
-    "node": ">=24.15 <25"
+    "node": ">=26.14.0 <27"
   },
   "files": [
     "dist",
@@ -41,7 +41,7 @@
     "tesseract.js": "7.0.0"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.11",
     "tsx": "4.23.15"
   },
   "author": "Ömer Faruk İŞLEYEN",

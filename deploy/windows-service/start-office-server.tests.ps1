@@ -28,6 +28,7 @@ function Reset-Fixture {
         $service | Add-Member ScriptMethod Refresh {}
         $script:services[$name] = $service
     }
+    $script:services['hasarbotu-api'] | Add-Member NoteProperty ServicesDependedOn @($script:services['postgresql-x64-17'])
 }
 # These overrides keep all service and network operations inside the fixture.
 function Get-Service { param([string[]]$Name, $ErrorAction) foreach ($item in $Name) { $script:services[$item] } }
@@ -53,6 +54,23 @@ $script:responses.Enqueue(@{ status = 'ok' }); $script:responses.Enqueue(@{ stat
 $script:responses.Enqueue(@{ status = 'ok' })
 [void](Start-HasarBotuOfficeServer)
 Assert-True (@($script:events | Where-Object { $_ -like 'start:*' }).Count -eq 0) 'already-running services are not started again'
+
+Reset-Fixture
+$pg19 = $script:services['postgresql-x64-17'].PSObject.Copy()
+$pg19.Name = 'postgresql-x64-19'
+$script:services[$pg19.Name] = $pg19
+$script:services['hasarbotu-api'].ServicesDependedOn = @($pg19)
+[void](Start-HasarBotuOfficeServer)
+Assert-True ($script:events[0] -eq 'start:postgresql-x64-19' -and $script:events -notcontains 'start:postgresql-x64-17') 'launcher starts the PostgreSQL 19 SCM dependency after cutover'
+
+foreach ($dependencyNames in @(@{ names = @() }, @{ names = @('postgresql-x64-17', 'postgresql-x64-19') }, @{ names = @('postgresql-x64-18') })) {
+    Reset-Fixture
+    $script:services['hasarbotu-api'].ServicesDependedOn = @($dependencyNames.names | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+    $rejected = $false
+    try { [void](Start-HasarBotuOfficeServer) }
+    catch { $rejected = $_.Exception.Message -match 'PostgreSQL' }
+    Assert-True ($rejected -and $script:events.Count -eq 0) 'invalid PostgreSQL dependencies are rejected before service operations'
+}
 
 Reset-Fixture
 $script:services['hasarbotu-api'].Race = $true

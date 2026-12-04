@@ -9,6 +9,10 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:failures = 0
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this fixture test in elevated Windows PowerShell 5.1 to verify Administrators-only ACLs.'
+}
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -16,13 +20,16 @@ function Assert-True {
 }
 
 $scriptPath = Join-Path $PSScriptRoot 'preview-file-agent-controlled-activation.ps1'
-$adminOnlyDir = 'C:\ProgramData\HasarBotu\migration-preflight'
+$fixtureRoot = Join-Path ([System.IO.Path]::GetFullPath($env:TEMP)) ("hasarbotu-fa-activation-" + [Guid]::NewGuid().ToString('N'))
+$adminOnlyDir = Join-Path $fixtureRoot 'reports'
+New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
+Write-Output "Fixture: $fixtureRoot"
 $serviceAccountName = 'NT AUTHORITY\LOCAL SERVICE'
 $syncAccountName = 'NT AUTHORITY\NETWORK SERVICE'
 
 function New-SyntheticStorageRoot {
     param([string]$ServiceAccount, [string]$SyncAccount)
-    $root = Join-Path $env:TEMP ("hasarbotu-fa-activation-fixture-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $root = Join-Path $fixtureRoot 'storage'
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     $acl = [System.IO.Directory]::GetAccessControl($root)
     $acl.SetAccessRuleProtection($true, $false)
@@ -36,7 +43,7 @@ function New-SyntheticStorageRoot {
 }
 
 function New-SyntheticPCloudDbTree {
-    $root = Join-Path $env:TEMP ("hasarbotu-fa-activation-db-fixture-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $root = Join-Path $fixtureRoot 'profile'
     $userDir = Join-Path $root 'FakeProfile'
     $pcloudDir = Join-Path $userDir 'AppData\Local\pCloud'
     New-Item -ItemType Directory -Path $pcloudDir -Force | Out-Null
@@ -47,8 +54,19 @@ function New-SyntheticPCloudDbTree {
 
 Write-Output '=== TEST 1: fully-synthetic negative path (storage root / service / app dir / WinSW exe all missing) -> every path-dependent precondition reported blocked_structural, zero mutation ==='
 $envBefore1 = [Environment]::GetEnvironmentVariable('HASARBOTU_AGENT_ROOTS', 'Machine')
-$missingRoot1 = Join-Path $env:TEMP ("hasarbotu-fa-activation-missing-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-$out1 = & $scriptPath -ServiceAccountName $serviceAccountName -PCloudSyncAccount $syncAccountName -StorageRoot $missingRoot1 -FileAgentServiceName 'HasarBotuFakeServiceThatDoesNotExist' -FileAgentAppDir (Join-Path $missingRoot1 'app') -WinSwExePath (Join-Path $missingRoot1 'WinSW-x64.exe') -FileAgentRepoSourceDir (Join-Path $missingRoot1 'repo') 2>&1
+$missingRoot1 = Join-Path $fixtureRoot 'missing'
+$previewArgs = @{
+    ServiceAccountName = $serviceAccountName
+    PCloudSyncAccount = $syncAccountName
+    PCloudLocalDatabasePath = Join-Path $missingRoot1 'data.db'
+    StorageRoot = $missingRoot1
+    FileAgentServiceName = 'HasarBotuFixture-' + [Guid]::NewGuid().ToString('N')
+    FileAgentAppDir = Join-Path $missingRoot1 'app'
+    WinSwExePath = Join-Path $missingRoot1 'WinSW-x64.exe'
+    FileAgentRepoSourceDir = Join-Path $missingRoot1 'repo'
+    ReportDirectory = $adminOnlyDir
+}
+$out1 = & $scriptPath @previewArgs 2>&1
 $json1 = $out1 | Out-String | ConvertFrom-Json
 Assert-True ($json1.OverallReadiness -eq 'blocked') "TEST1: OverallReadiness=blocked (got: $($json1.OverallReadiness))"
 $storageRootEntry1 = @($json1.PreconditionsSummary | Where-Object { $_.Name -eq 'storage_root' })
@@ -62,7 +80,10 @@ Assert-True (-not [System.IO.Directory]::Exists($missingRoot1)) "TEST1: the none
 Write-Output "`n=== TEST 2: synthetic positive fixture (correct 3-ACE storage root, real DB preview against synthetic DB path) -> storage_root and pcloud_db checks verified_ok ==="
 $storageRoot2 = New-SyntheticStorageRoot -ServiceAccount $serviceAccountName -SyncAccount $syncAccountName
 $dbFixture2 = New-SyntheticPCloudDbTree
-$out2 = & $scriptPath -ServiceAccountName $serviceAccountName -PCloudSyncAccount $syncAccountName -PCloudLocalDatabasePath $dbFixture2.DbPath -StorageRoot $storageRoot2 -FileAgentServiceName 'HasarBotuFakeServiceThatDoesNotExist' -FileAgentAppDir (Join-Path $env:TEMP 'hasarbotu-fa-activation-no-app-dir') -WinSwExePath (Join-Path $env:TEMP 'hasarbotu-fa-activation-no-winsw.exe') 2>&1
+$positiveArgs = $previewArgs.Clone()
+$positiveArgs.StorageRoot = $storageRoot2
+$positiveArgs.PCloudLocalDatabasePath = $dbFixture2.DbPath
+$out2 = & $scriptPath @positiveArgs 2>&1
 $json2 = $out2 | Out-String | ConvertFrom-Json
 $storageRootEntry2 = @($json2.PreconditionsSummary | Where-Object { $_.Name -eq 'storage_root' })
 Assert-True ($storageRootEntry2.Count -eq 1 -and $storageRootEntry2[0].Status -eq 'verified_ok') "TEST2: storage_root verified_ok for a correctly-ACL'd synthetic root (got: $($storageRootEntry2[0].Status))"
@@ -70,11 +91,9 @@ $dbReadEntry2 = @($json2.PreconditionsSummary | Where-Object { $_.Name -eq 'pclo
 Assert-True ($dbReadEntry2.Count -eq 1) "TEST2: pcloud_db_readonly_access precondition present"
 $dbWriteEntry2 = @($json2.PreconditionsSummary | Where-Object { $_.Name -eq 'pcloud_db_no_write_delete' })
 Assert-True ($dbWriteEntry2.Count -eq 1) "TEST2: pcloud_db_no_write_delete precondition present"
-Remove-Item $storageRoot2 -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $dbFixture2.Root -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Output "`n=== TEST 3: activation sequence structure -- exactly 7 ordered stages, freshness-gate stage honestly reported blocked ==="
-$out3 = & $scriptPath -ServiceAccountName $serviceAccountName -PCloudSyncAccount $syncAccountName 2>&1
+$out3 = & $scriptPath @previewArgs 2>&1
 $json3 = $out3 | Out-String | ConvertFrom-Json
 Assert-True ($json3.ActivationSequenceStageCount -eq 7) "TEST3: ActivationSequenceStageCount=7 (got: $($json3.ActivationSequenceStageCount))"
 $freshnessEntry3 = @($json3.PreconditionsSummary | Where-Object { $_.Name -eq 'per_case_freshness_gate_access' })
@@ -89,7 +108,7 @@ Write-Output "`n=== TEST 4: zero mutation across a full run (env vars, real hasa
 $realEnvBefore4 = @{}
 foreach ($n in @('HASARBOTU_AGENT_ROOTS', 'HASARBOTU_AGENT_ID', 'HASARBOTU_AGENT_SECRET', 'HASARBOTU_API_BASE_URL')) { $realEnvBefore4[$n] = [Environment]::GetEnvironmentVariable($n, 'Machine') }
 $realSvcBefore4 = Get-CimInstance -ClassName Win32_Service -Filter "Name='hasarbotu-file-agent'" -ErrorAction SilentlyContinue
-$out4 = & $scriptPath 2>&1
+$out4 = & $scriptPath @positiveArgs 2>&1
 $json4 = $out4 | Out-String | ConvertFrom-Json
 Assert-True ($json4.ReadOnly -eq $true) "TEST4: wrapper output declares ReadOnly=true"
 $realEnvAfter4 = @{}
@@ -102,7 +121,7 @@ $svcUnchanged4 = (($null -eq $realSvcBefore4) -eq ($null -eq $realSvcAfter4)) -a
 Assert-True $svcUnchanged4 "TEST4: real hasarbotu-file-agent service StartMode/State unchanged by this run"
 
 Write-Output "`n=== TEST 5: evidence report is Administrators-only + hash-verified ==="
-$out5 = & $scriptPath 2>&1
+$out5 = & $scriptPath @positiveArgs 2>&1
 $json5 = $out5 | Out-String | ConvertFrom-Json
 $reportPath5 = Join-Path $adminOnlyDir $json5.Report.FileName
 $actualHash5 = (Get-FileHash -LiteralPath $reportPath5 -Algorithm SHA256).Hash.ToLowerInvariant()

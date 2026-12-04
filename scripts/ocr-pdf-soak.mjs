@@ -14,7 +14,7 @@ import { getActiveExtractionMemory, getExtractionProcessPeakRss } from '../servi
 import { summarizeMemory } from './soak-metrics.mjs'
 import { assertMemoryGrowth } from './soak-memory-budget.mjs'
 
-if (Number(process.versions.node.split('.')[0]) !== 24) throw new Error('Node.js 24.x is required')
+if (!/^26\.(?:1[4-9]|[2-9]\d|[1-9]\d{2,})\./u.test(process.versions.node)) throw new Error('Node.js 26.14+ is required')
 if (typeof global.gc !== 'function') throw new Error('Run with --expose-gc')
 process.env.HASARBOTU_EXTRACTION_MEMORY_METRICS = '1'
 const options = Object.fromEntries(process.argv.slice(2).map(arg => {
