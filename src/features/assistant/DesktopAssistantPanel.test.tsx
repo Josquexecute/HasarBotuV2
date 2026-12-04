@@ -192,11 +192,14 @@ describe('standalone Touch case workspace', () => {
       setup()
       await select()
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(fetchLocation).toHaveBeenCalledWith('/api/v1/cases/case-a/location?folderIdentity=true', expect.anything())
+      expect(await screen.findByRole('alert')).toHaveTextContent('Bu dosyanın kayıtlı klasör konumu yok.')
+      expect(fetchLocation).toHaveBeenNthCalledWith(1, '/api/v1/cases/case-a/location?folderIdentity=true', expect.anything())
       await userEvent.click(screen.getByRole('tab', { name: 'Dosyalar' }))
       await userEvent.click(screen.getByRole('button', { name: /34 TEST 02/ }))
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
-      expect(fetchLocation).toHaveBeenCalledWith('/api/v1/cases/case-b/location?folderIdentity=true', expect.anything())
+      expect(await screen.findByRole('alert')).toHaveTextContent('Bu dosyanın kayıtlı klasör konumu yok.')
+      expect(fetchLocation).toHaveBeenNthCalledWith(2, '/api/v1/cases/case-b/location?folderIdentity=true', expect.anything())
+      expect(fetchLocation).toHaveBeenCalledTimes(2)
     } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
   })
   it('uses bounded server search covering open and closed cases, then writes only the selected case', async () => {
