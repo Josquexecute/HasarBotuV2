@@ -15,7 +15,7 @@ type Report = {
 }
 type ReportDetail = Omit<Report,'occurrences' | 'version'> & { description: string; technical: object; hasScreenshot: boolean }
 type Capacity = { totalBytes: number; freeBytes: number }
-type Health = { api: string; node: string; postgres: string | null; ram: Capacity; cpuPercent: number | null; disk: Capacity | null; fileAgent: string | null; windowsServices: { name: string; state: string }[] | null; pCloud: { checkedAt: string } | null; backups: { verifiedAt: string } | null }
+type Health = { api: string; node: string; postgres: string | null; ram: Capacity; cpuPercent: number | null; disk: Capacity | null; fileAgent: string | null; windowsServices: { name: string; state: string }[] | null; pCloud: { checkedAt: string } | null; backups: { verifiedAt: string } | null; dailyBackup: { lastRun: string; lastResult: number } | null }
 const unknown = 'Bilinmiyor'
 const formatDate = (date: string) => new Date(date).toLocaleString('tr-TR')
 
@@ -139,6 +139,7 @@ export function SystemManagement() {
       CPU: health?.cpuPercent != null ? '%' + health.cpuPercent : unknown,
       Disk: health?.disk ? Math.round(health.disk.freeBytes/1073741824)+' / '+Math.round(health.disk.totalBytes/1073741824)+' GiB boş' : unknown,
       'File Agent son bağlantı': health?.fileAgent ? formatDate(health.fileAgent) : unknown, 'Windows servisleri': health?.windowsServices?.length ? health.windowsServices.map(service => service.name+' '+service.state).join(' · ') : unknown, 'pCloud kök okuması': health?.pCloud ? 'Başarılı · '+formatDate(health.pCloud.checkedAt) : unknown,
+      'Günlük yedek görevi': health?.dailyBackup ? formatDate(health.dailyBackup.lastRun)+' · Windows sonuç kodu '+health.dailyBackup.lastResult : unknown,
       'Son yedek geri yükleme doğrulaması': health?.backups ? formatDate(health.backups.verifiedAt) : unknown,
     }).map(([name,value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
   </section>

@@ -1,5 +1,5 @@
 import { createOfficeEvidenceLookup } from './office-evidence.js'
-import { createWindowsServiceLookup } from './windows-services.js'
+import { createWindowsHostLookup } from './windows-services.js'
 import { createStableVersionLookup } from './stable.js'
 import { sanitizeDiagnosticImage,storeDiagnosticImage } from './images.js'
 import { createHash } from 'node:crypto'
@@ -83,7 +83,7 @@ export function registerDiagnosticsRoutes(app: FastifyInstance, pool: pg.Pool) {
   const auth = createAuthStore(pool)
   const audit = createAuditService()
   const stableVersion = createStableVersionLookup()
-  const windowsServiceStatus = createWindowsServiceLookup()
+  const windowsHostStatus = createWindowsHostLookup()
   const officeEvidence = createOfficeEvidenceLookup(process.env)
   const client = '/api/v1/diagnostics'
   const admin = '/api/v1/administration/diagnostics'
@@ -254,18 +254,19 @@ export function registerDiagnosticsRoutes(app: FastifyInstance, pool: pg.Pool) {
           const elapsed = currentCpu.total-previousCpu.total
           const cpuPercent = elapsed > 0 ? Math.max(0,Math.min(100,Math.round(100*(1-(currentCpu.idle-previousCpu.idle)/elapsed)))) : null
           if (elapsed > 0) previousCpu = currentCpu
-          const [postgres,fileAgent,disk,windowsServices,pCloud,backups] = await Promise.all([
+          const [postgres,fileAgent,disk,windowsHost,pCloud,backups] = await Promise.all([
             pool.query({ text: 'SHOW server_version', query_timeout: 1500 } as pg.QueryConfig)
               .then(result => result.rows[0]?.server_version ?? null).catch(() => null),
             pool.query({ text: 'SELECT max(last_seen_at) AS last_seen FROM agents WHERE organization_id=$1 AND status=\'active\'', values: [user.organizationId], query_timeout: 1500 } as pg.QueryConfig)
               .then(result => result.rows[0]?.last_seen ?? null).catch(() => null),
             statfs(process.cwd()).then(result => ({ totalBytes: result.bsize*result.blocks, freeBytes: result.bsize*result.bavail })).catch(() => null),
-            windowsServiceStatus(),
+            windowsHostStatus(),
             officeEvidence.pCloud(),
             officeEvidence.backups(),
           ])
           return { api: 'ok',node: process.version,uptimeSeconds: uptime(),ram: { totalBytes: totalmem(),freeBytes: freemem() },
-            cpuPercent,postgres,fileAgent,disk,windowsServices,pCloud,backups }
+            cpuPercent,postgres,fileAgent,disk,windowsServices: windowsHost?.services ?? null,pCloud,backups,
+            dailyBackup: windowsHost?.dailyBackup ?? null }
         })
       })
     }
