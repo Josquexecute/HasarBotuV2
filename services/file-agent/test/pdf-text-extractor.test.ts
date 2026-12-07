@@ -127,7 +127,7 @@ describe('güvenli PDF metin çıkarıcı', () => {
     expect(timeout.result).toEqual({ outcome: 'failed', errorCode: 'parser_timeout' })
     const after = (await readdir(tmpdir())).filter((name) => name.startsWith('hasarbotu-pdf-')).sort()
     expect(after).toEqual(before)
-  })
+  }, extractionTestTimeoutMs)
 
   it('sonuç bildirmeden başarılı çıkış yapan worker için timeout beklemez', async () => {
     const pdf = syntheticPdf([{ kind: 'text', text: 'POLICE' }])
