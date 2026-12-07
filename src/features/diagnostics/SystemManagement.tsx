@@ -112,7 +112,7 @@ export function SystemManagement() {
   },[panel,revision,filter])
   return <section className="office-table-panel">
     <header className="panel-heading"><h2>Sistem Yönetimi</h2><button className="button button--secondary" onClick={() => setRevision(value => value+1)}>Yenile</button></header>
-    <nav className="workspace-tabs" aria-label="Sistem yönetimi bölümleri">{Object.entries(panels).map(([key,label]) => <button key={key} className={key === panel ? 'is-active' : ''} onClick={() => { setPanel(key as keyof typeof panels);setSelected(undefined);setClientFilter(undefined);setFilter({}) }}>{label}</button>)}</nav>
+    <nav className="workspace-tabs" aria-label="Sistem yönetimi bölümleri">{Object.entries(panels).map(([key,label]) => <button key={key} className={key === panel ? 'is-active' : ''} aria-current={key === panel ? 'true' : undefined} onClick={() => { setPanel(key as keyof typeof panels);setSelected(undefined);setClientFilter(undefined);setFilter({}) }}>{label}</button>)}</nav>
     {notice && <p role="alert">{notice}</p>}
     {panel === 'clients' && <><p>Güncel kararlı sürüm {latest ?? unknown}</p><div className="table-scroll"><table className="data-table">
       <thead><tr>{['Bilgisayar','Kullanıcı','Sürüm','Bağlantı','Son görülme','Güncelleme','Hata'].map(label => <th key={label}>{label}</th>)}</tr></thead>
@@ -121,19 +121,19 @@ export function SystemManagement() {
         <p>İlk görülme {formatDate(c.firstSeen)}</p><p>Son ölçümde çalışma süresi {Math.floor(c.snapshot.uptimeSeconds/60)} dk</p></details></td><td>{c.online ? 'Çevrimiçi' : 'Çevrimdışı'}</td><td>{formatDate(c.lastSeen)}</td><td><details><summary>{c.snapshot.updateState ?? unknown}</summary><ul>{c.updateHistory.map(entry => <li key={entry.at}>{formatDate(entry.at)} · {entry.version} · {entry.state}</li>)}</ul></details></td><td><button className="button button--secondary" aria-label={c.snapshot.computer+' hata bildirimlerini aç'} onClick={() => { setPanel('reports');setClientFilter(c.id);setFilter({ clientId: c.id });setSelected(undefined) }}>{c.reportCount}</button></td></tr>)}</tbody>
     </table></div></>}
     {panel === 'reports' && <>
-      <form className="tracking-actions" onSubmit={event => { event.preventDefault();setFilter({ q: query,...(clientFilter ? { clientId: clientFilter } : {}),...(state ? { state } : {}),...(severity ? { severity } : {}) });setSelected(undefined) }}>
+      <form className="tracking-actions system-report-filters" onSubmit={event => { event.preventDefault();setFilter({ q: query,...(clientFilter ? { clientId: clientFilter } : {}),...(state ? { state } : {}),...(severity ? { severity } : {}) });setSelected(undefined) }}>
         {clientFilter && <button type="button" className="button button--secondary" onClick={() => { setFilter({});setClientFilter(undefined) }}>Cihaz filtresini kaldır</button>}
-        <label>Ara <input value={query} maxLength={100} onChange={event => setQuery(event.target.value)} /></label>
-        <label>Durum <select value={state} onChange={event => setState(event.target.value)}><option value="">Tümü</option>{Object.entries(states).map(([key,value]) => <option key={key} value={key}>{value}</option>)}</select></label>
-        <label>Önem <select value={severity} onChange={event => setSeverity(event.target.value)}><option value="">Tümü</option><option value="normal">Normal</option><option value="critical">Kritik</option></select></label>
-        <button className="button button--secondary">Filtrele</button>
+        <label className="settings-field"><span>Ara</span><input value={query} maxLength={100} onChange={event => setQuery(event.target.value)} /></label>
+        <label className="settings-field"><span>Durum</span><select value={state} onChange={event => setState(event.target.value)}><option value="">Tümü</option>{Object.entries(states).map(([key,value]) => <option key={key} value={key}>{value}</option>)}</select></label>
+        <label className="settings-field"><span>Önem</span><select value={severity} onChange={event => setSeverity(event.target.value)}><option value="">Tümü</option><option value="normal">Normal</option><option value="critical">Kritik</option></select></label>
+        <button className="button button--primary">Filtrele</button>
       </form>
       <div className="table-scroll"><table className="data-table"><thead><tr>{['Takip numarası','Durum','Önem','Sürüm','Cihaz','Tekrar'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{reports.map(item => <tr key={item.id}>
         <td><button className="button button--secondary" onClick={() => setSelected(item)}>{item.id}</button></td><td>{states[item.state]}</td><td>{item.severity === 'critical' ? 'Kritik' : 'Normal'}</td><td>{item.version ?? unknown}</td><td>{item.clientId}</td><td>{item.occurrences}</td>
       </tr>)}</tbody></table></div>
       {selected && <ReportEditor key={selected.id} item={selected} onSaved={() => { setSelected(undefined);setRevision(value => value+1) }} />}
     </>}
-    {panel === 'health' && <dl>{Object.entries({
+    {panel === 'health' && <dl className="system-health">{Object.entries({
       API: health?.api === 'ok' ? 'Erişilebilir' : unknown, PostgreSQL: health?.postgres ?? unknown, 'Node.js': health?.node ?? unknown,
       RAM: health ? Math.round(health.ram.freeBytes/1048576)+' / '+Math.round(health.ram.totalBytes/1048576)+' MiB boş' : unknown,
       CPU: health?.cpuPercent != null ? '%' + health.cpuPercent : unknown,

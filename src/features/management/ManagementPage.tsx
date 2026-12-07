@@ -5,12 +5,13 @@ const ServicesAdministration = lazy(async () => ({ default: (await import('./Off
 const InsurersAdministration = lazy(async () => ({ default: (await import('./OfficeAdministration')).InsurersAdministration }))
 const DocumentRulesAdministration = lazy(async () => ({ default: (await import('./OfficeAdministration')).DocumentRulesAdministration }))
 const PermissionsAdministration = lazy(async () => ({ default: (await import('./OfficeAdministration')).PermissionsAdministration }))
-import { CheckCircle2, FileCog, Plus, RefreshCw, ShieldAlert, ShieldCheck, Store, UserRoundCog, UsersRound, X } from 'lucide-react'
+import { Archive, Building2, CheckCircle2, ClipboardList, FileCog, FolderOpen, KeyRound, Plus, RefreshCw, Settings2, ShieldAlert, ShieldCheck, Store, UserRoundCog, UsersRound, X, type LucideIcon } from 'lucide-react'
 import { managementServices, managementUsers } from '../../mocks/workspaces'
 import { getConfiguredDataSource, type DataSourceKind } from '../../data/ports'
 import { useSession } from '../../app/sessionContext'
 import { useUsers } from '../../data/useUsers'
 import type { RoleCodeRecord, UserCreateInput, UserSummaryRecord, UsersDataPort } from '../../data/usersPort'
+import './management.css'
 import { useV1ImportQuarantines } from '../../data/useV1ImportQuarantines'
 import type { V1ImportQuarantineDataPort } from '../../data/v1ImportQuarantinePort'
 
@@ -103,6 +104,24 @@ const SystemManagement = lazy(async () => ({ default: (await import('../diagnost
 type ManagementTab =
   | 'Sistem Yönetimi'
   | 'Kullanıcılar' | 'Servisler' | 'Sigorta Şirketleri' | 'V1 Aktarım Karantinası' | 'Belge Kuralları' | 'Erişim ve Yetki' | 'İşlem Kayıtları' | 'Klasör Bağlantıları'
+
+const managementGroups: readonly { label: string; items: readonly { tab: ManagementTab; icon: LucideIcon; apiOnly?: boolean }[] }[] = [
+  { label: 'Hesap ve erişim', items: [
+    { tab: 'Kullanıcılar', icon: UsersRound },
+    { tab: 'Erişim ve Yetki', icon: KeyRound },
+  ] },
+  { label: 'Ofis', items: [
+    { tab: 'Klasör Bağlantıları', icon: FolderOpen, apiOnly: true },
+    { tab: 'Servisler', icon: Store },
+    { tab: 'Sigorta Şirketleri', icon: Building2, apiOnly: true },
+    { tab: 'Belge Kuralları', icon: FileCog },
+  ] },
+  { label: 'Sistem ve denetim', items: [
+    { tab: 'Sistem Yönetimi', icon: Settings2, apiOnly: true },
+    { tab: 'İşlem Kayıtları', icon: ClipboardList, apiOnly: true },
+    { tab: 'V1 Aktarım Karantinası', icon: Archive, apiOnly: true },
+  ] },
+]
 
 function usersLoadMessage(status: string): string | null {
   if (status === 'loading') return 'Gerçek kullanıcı ve rol verisi yükleniyor…'
@@ -376,25 +395,41 @@ export function ManagementPage({ usersPort, quarantinePort }: {
   const [notice, setNotice] = useState('')
   const showAdminUsers = activeTab === 'Kullanıcılar' && isAdmin
 
-  if (source === 'api' && !isAdmin) return <main className="page office-page management-page"><section className="page-heading"><h1>Erişim yetkiniz yok</h1><p role="alert">Yönetim ekranı yalnızca yöneticilere açıktır.</p></section></main>
+  if (source === 'api' && !isAdmin) return <main className="page office-page"><section className="page-heading"><h1>Erişim yetkiniz yok</h1><p role="alert">Yönetim ekranı yalnızca yöneticilere açıktır.</p></section></main>
+
+  const sections = managementGroups
+    .map(group => ({ ...group, items: group.items.filter(item => !item.apiOnly || isAdmin && source === 'api') }))
+    .filter(group => group.items.length > 0)
 
   return (
     <main className="page office-page management-page">
-      <section className="page-heading page-heading--compact">
-        <div>
-          <h1>Yönetim</h1>
-          <p>{source === 'api'
-            ? 'Hesaplar, servisler ve ofis kuralları'
-            : 'Kullanıcı, servis, kural ve erişim altyapısının mock görünümü'}</p>
-        </div>
+      <header className="management-rail">
+        <h1><ShieldCheck size={23} aria-hidden="true" />Yönetim</h1>
+        <nav className="management-navigation" aria-label="Yönetim bölümleri">
+          {sections.map(({ label, items }) => (
+            <div className="management-navigation__group" key={label}>
+              <span>{label}</span>
+              {items.map(({ tab, icon: Icon }) => (
+                <button key={tab} type="button" aria-current={activeTab === tab ? 'true' : undefined} onClick={() => setActiveTab(tab)}>
+                  <Icon size={17} aria-hidden="true" /><span>{tab}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <label className="management-section-select">
+          <span className="sr-only">Yönetim bölümü</span>
+          <select value={activeTab} onChange={event => setActiveTab(event.target.value as ManagementTab)}>
+            {sections.map(({ label, items }) => <optgroup key={label} label={label}>{items.map(({ tab }) => <option key={tab}>{tab}</option>)}</optgroup>)}
+          </select>
+        </label>
+      </header>
+      <div className="office-scroll management-content" key={activeTab}>
         {source === 'mock' && (
           <button className="button button--primary" type="button" onClick={() => setNotice(`${activeTab} için yeni kayıt formu mock olarak hazırlandı.`)}>
             <Plus size={15} /> Yeni Kayıt
           </button>
         )}
-      </section>
-      <nav className="workspace-tabs" aria-label="Yönetim bölümleri">{(['Kullanıcılar', 'Servisler', ...(isAdmin && source === 'api' ? ['Sistem Yönetimi' as const,'Sigorta Şirketleri' as const,'Klasör Bağlantıları' as const,'İşlem Kayıtları' as const,'V1 Aktarım Karantinası' as const] : []), 'Belge Kuralları', 'Erişim ve Yetki'] as const).map((tab) => <button key={tab} type="button" className={activeTab === tab ? 'is-active' : ''} onClick={() => setActiveTab(tab)}>{tab}</button>)}</nav>
-      <div className="office-scroll management-content">
         <Suspense fallback={<p role="status">Yükleniyor…</p>}>
         {activeTab === 'Sistem Yönetimi' && isAdmin && source === 'api' && <SystemManagement />}
         {activeTab === 'Klasör Bağlantıları' && isAdmin && source === 'api' && <FolderRecovery />}

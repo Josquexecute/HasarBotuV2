@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Copy, Search } from 'lucide-react'
 import { folderCheckSchema, folderManagementResponseSchema, type FolderManagementResponse, type FolderManagementDecision } from '@hasarbotu/contracts'
 import { trackingRequest } from '../tracking/trackingApi'
 import { ModalFrame } from '../../components/ModalFrame'
@@ -153,7 +154,7 @@ export function FolderRecovery() {
     <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Plakayla arayın, kayıtlı yolu görün ve gerekirse ofis taraması başlatın.</span></div></header>
     <form className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false, false) }}>
       <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setArchiveAudit(false); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
-      <button className="button button--primary" type="submit" disabled={busy || !search.trim()}>{busy && !checking && !decision ? 'Aranıyor…' : 'Bul'}</button>
+      <button className="button button--primary" type="submit" disabled={busy || !search.trim()}><Search size={16} aria-hidden="true" />{busy && !checking && !decision ? 'Aranıyor…' : 'Bul'}</button>
       <button className="button button--secondary" type="button" disabled={busy} onClick={() => { void run(false, true) }}>Yabancı plaka arşivini denetle</button>
       <label><input type="checkbox" checked={includeRemoved} disabled={busy} onChange={event => { setIncludeRemoved(event.target.checked); setData(null); setNotice(''); setError('') }} />Kaldırılanları da göster</label>
     </form>
@@ -180,7 +181,7 @@ export function FolderRecovery() {
         <td><div className="folder-recovery__actions">
           {!item.archived && <a className="button button--secondary" href={`/dosyalar/${encodeURIComponent(item.caseId)}`}>Dosyayı aç</a>}
           {!item.archived && item.relativePath && window.hasarbotuFolders && <OpenCaseFolderButton caseId={item.caseId} compact />}
-          {item.relativePath && <button type="button" className="button button--secondary" disabled={busy} onClick={() => { void copyPath(item.relativePath!) }}>Yolu kopyala</button>}
+          {item.relativePath && <button type="button" className="button button--secondary" disabled={busy} onClick={() => { void copyPath(item.relativePath!) }}><Copy size={15} aria-hidden="true" />Yolu kopyala</button>}
         </div>
         <details><summary>Ayrıntılar ve işlemler · {item.officeNumber}</summary>
           <p>Kayıt: {item.caseId}<br />Depolama alanı: {item.storageRootKey ?? 'Yok'}<br />Klasör kimliği: {item.sourceFolderId ?? 'Yok'}<br />Klasör konumunun son güncellemesi: {item.locationUpdatedAt ? new Date(item.locationUpdatedAt).toLocaleString('tr-TR') : 'Yok'}<br />

@@ -30,6 +30,19 @@ describe('ManagementPage access', () => {
     render(<ManagementPage />)
     expect(screen.getByText('Ömer Faruk Kaya')).toBeInTheDocument()
   })
+
+  it('updates the current section and compact picker when navigating', async () => {
+    const user = userEvent.setup()
+    render(<ManagementPage />)
+    const navigation = within(screen.getByRole('navigation', { name: 'Yönetim bölümleri' }))
+    const picker = screen.getByLabelText('Yönetim bölümü')
+    expect(navigation.getByRole('button', { name: 'Kullanıcılar', current: true })).toBeInTheDocument()
+
+    await user.click(navigation.getByRole('button', { name: 'Servisler' }))
+    expect(navigation.getByRole('button', { name: 'Servisler', current: true })).toBeInTheDocument()
+    expect(picker).toHaveValue('Servisler')
+    expect(screen.getByRole('heading', { name: 'Servis Listesi' })).toBeInTheDocument()
+  })
 })
 
 describe('ManagementPage — HB-011 gerçek rol ataması (yalnız admin)', () => {
