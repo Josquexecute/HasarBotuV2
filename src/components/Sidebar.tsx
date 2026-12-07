@@ -1,5 +1,6 @@
 import {
   Bell,
+  Calculator,
   ChevronsLeft,
   ChevronsRight,
   Files,
@@ -12,6 +13,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { NavLink } from 'react-router'
 import { useSession } from '../app/sessionContext'
+import { canUsePermission } from '../app/permissions'
 import type { OperationalAlertDataPort } from '../data/operationalAlertPort'
 import { useOperationalAlerts } from '../data/useOperationalAlerts'
 
@@ -40,6 +42,7 @@ const navigation: readonly {
 }[] = [
   { to: '/', label: 'Durum Panosu', icon: LayoutDashboard, end: true },
   { to: '/dosyalar', label: 'Dosyalar', icon: Files },
+  { to: '/deger-kaybi', label: 'Değer Kaybı', icon: Calculator },
   { to: '/kapanan-dosyalar', label: 'Kapanan Dosyalar', icon: FolderArchive },
   { to: '/mevzuat-ve-ai', label: 'Mevzuat ve AI Yardımcısı', icon: Scale },
   { to: '/bildirimler', label: 'Bildirimler', icon: Bell },
@@ -72,7 +75,11 @@ export function Sidebar({ collapsed, onToggle, onNavigate, operationalAlertPort,
       </div>
 
       <nav className="sidebar__nav" aria-label="Ana navigasyon">
-        {navigation.filter(item => item.to !== '/yonetim' || mode === 'mock' || user?.roles.includes('admin')).map(({ to, label, icon: Icon, badge, end }) => {
+        {navigation.filter(item => {
+          if (item.to === '/deger-kaybi') return mode === 'api' && canUsePermission(user, 'case_read', user?.roles ?? [])
+          if (item.to === '/yonetim') return mode === 'mock' || user?.roles.includes('admin')
+          return true
+        }).map(({ to, label, icon: Icon, badge, end }) => {
           const resolvedBadge = to === '/bildirimler' ? bildirimBadge : badge
           return (
             <NavLink

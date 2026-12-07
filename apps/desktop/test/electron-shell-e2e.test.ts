@@ -49,6 +49,7 @@ const ADMIN_EMAIL = 'd2-kabuk-admin@test.local'
 
 /** D3: allowlist'teki gerçek Gmail compose biçimi. */
 const ALLOWLISTED_COMPOSE_URL = 'https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=eksper%40firma.example'
+const ARABAM_SEARCH_URL = 'https://www.arabam.com/ikinci-el/otomobil/toyota-corolla?minYear=2022&maxYear=2022&minkm=14000&maxkm=114000'
 
 const require_ = createRequire(import.meta.url)
 /** `electron` paketi Node'dan import edildiğinde ikili dosyanın YOLUNU verir. */
@@ -368,7 +369,7 @@ describeDb('D2/D3 ince Electron kabuğu: gerçek Chromium + gerçek login + kap�
     //
     // Gerçek Chromium'da gözlenen devir listesi. Gerçek tarayıcı AÇILMAZ;
     // kabuğun işletim sistemine VERDİĞİ URL doğrudan kaydedilir.
-    expect(probeResult.openedExternally).toEqual([ALLOWLISTED_COMPOSE_URL])
+    expect(probeResult.openedExternally).toEqual([ALLOWLISTED_COMPOSE_URL, ARABAM_SEARCH_URL])
     // Allowlist dışındaki hedef, aynı `window.open` yolundan geçmesine rağmen
     // HİÇBİR biçimde devredilmedi.
     expect(probeResult.openedExternally.join(' ')).not.toContain('ornek.gecersiz.example')
@@ -491,6 +492,8 @@ function buildProbeScript(): string {
     // devredilmelidir. Devredildiği main process tarafında gözlenir.
     try {
       hb.windowOpenAllowlistedResult = window.open(${JSON.stringify(ALLOWLISTED_COMPOSE_URL)}) === null ? 'null' : 'window'
+      window.open(${JSON.stringify(ARABAM_SEARCH_URL)})
+      window.open(${JSON.stringify(ARABAM_SEARCH_URL + '&redirect=https://example.org')})
     } catch (ignored) {
       hb.windowOpenAllowlistedResult = 'threw'
     }

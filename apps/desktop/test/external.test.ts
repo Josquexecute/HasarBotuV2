@@ -106,3 +106,28 @@ describe('resolveExternalOpen — allowlist', () => {
   })
 })
 // Google OAuth runs in the system browser; application sessions stay in the desktop.
+
+it('opens only public research pages and recognized canonical listing URLs', () => {
+  expect(resolveExternalOpen('https://www.tsb.org.tr/tr/kasko-deger-listesi').action).toBe('open-external')
+  expect(resolveExternalOpen('https://safeoto.com/').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.arabam.com/ilan/arac/bir-ornek/46000000').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.arabam.com/ilan/arac/bir-ornek/46000000?case=private').action).toBe('deny')
+  expect(resolveExternalOpen('https://safeoto.com/private/').action).toBe('deny')
+  expect(resolveExternalOpen('https://www.arabam.com/ikinci-el/otomobil/toyota-corolla').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.kimbulur.com/vasita/otomobil/toyota/corolla').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.kimbulur.com/vasita/otomobil/toyota/corolla?case=private').action).toBe('deny')
+  expect(resolveExternalOpen('https://www.kimbulur.com/vasita/otomobil/toyota/corolla?yil_min=2022&km_max=120000').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.arabam.com/ikinci-el/otomobil/toyota-corolla?minYear=2022&maxMileage=120000').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.sahibinden.com/otomobil?query_text=Toyota+Corolla&a5_min=2022').action).toBe('open-external')
+  expect(resolveExternalOpen('https://www.sahibinden.com/otomobil?query_text=%0A').action).toBe('deny')
+  expect(resolveExternalOpen('https://www.sahibinden.com/otomobil?query_text=Toyota&redirect=https://example.org').action).toBe('deny')
+})
+
+it('keeps Arabam kilometre filters in the URL passed to the system browser', () => {
+  const base = 'https://www.arabam.com/ikinci-el/otomobil/toyota-corolla'
+  const url = base + '?minYear=2022&maxYear=2022&minkm=14000&maxkm=114000'
+  expect(resolveExternalOpen(url)).toEqual({ action: 'open-external', url })
+  expect(resolveExternalOpen(base + '?minkm=bad').action).toBe('deny')
+  expect(resolveExternalOpen(base + '?minkm=1&redirect=https://example.org').action).toBe('deny')
+  expect(resolveExternalOpen(url + '#fragment').action).toBe('deny')
+})

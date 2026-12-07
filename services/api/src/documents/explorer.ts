@@ -1,15 +1,19 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import type pg from 'pg'
 import { Readable } from 'node:stream'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   caseFileAgentCommand, caseFileChunkBytes, caseFileCopy, caseFilePath, caseFileRoute, caseFileUploadBytes, caseFileVersion, caseFolderIdentitySchema,
+  caseResearchBindingInput, caseResearchEvidenceInput, caseResearchMarketInput, caseResearchPackageInput, caseResearchReportInput, caseResearchTsbInput,
   type CaseFileAgentCommand, type CaseFileAgentConnection, type CaseFileLocation,
 } from '@hasarbotu/contracts'
 import { requireSession, sendForbidden } from '../auth/guard.js'
 import { createAuthStore } from '../auth/store.js'
 import { withTransaction, type Queryable } from '../db/executor.js'
 import { caseFolderIdentitySql } from '../storage/folder-identity.js'
+import { hasPermission } from '../auth/permissions.js'
+import { discoverPublicMarket } from './market-discovery.js'
 
 const paramsSchema = z.strictObject({ caseId: z.uuid() })
 const pathQuery = z.string().default('[]').transform((raw, context) => {
@@ -92,6 +96,137 @@ export function registerDocumentExplorer(app: FastifyInstance, pool: pg.Pool, co
     })
     explorer.addHook('onRequest', async (_request, reply) => {
       reply.header('cache-control', 'private, no-store').header('x-content-type-options', 'nosniff')
+    })
+
+    explorer.post(caseFileRoute + '/research-report', async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!connection) throw new ExplorerError(503, 'storage_unavailable')
+      const { organizationId } = session.user
+      if (connection.organizationId !== organizationId || !hasPermission(session.user, 'case_read')
+        || !hasPermission(session.user, 'analysis_write')) return sendForbidden(reply, String(request.id))
+      const { caseId } = paramsSchema.parse(request.params)
+      const { path, version: expected, confirmCaseVehicle, operatorSelection, powertrainResolution } = caseResearchReportInput.parse(request.body)
+      const writes = Boolean(operatorSelection || powertrainResolution)
+      if (writes && !hasPermission(session.user, 'documents_write')) return sendForbidden(reply, String(request.id))
+      const respond = async (db: Queryable) => {
+        const location = await locate(db, organizationId, caseId, expected, writes, writes)
+        const vehicle = !operatorSelection && confirmCaseVehicle ? (await db.query<{ plate: string; version: number }>(
+          'SELECT plate_normalized AS plate, version FROM cases WHERE organization_id=$1 AND id=$2 AND NOT is_archived',
+          [organizationId, caseId],
+        )).rows[0] : undefined
+        const claim = vehicle && /^[0-9]{2}[A-Z]{1,3}[0-9]{2,5}$/u.test(vehicle.plate) ? {
+          plate: vehicle.plate,
+          sourceSha256: createHash('sha256').update(JSON.stringify(['case-vehicle/1', organizationId, caseId, vehicle.version, vehicle.plate])).digest('hex'),
+        } : undefined
+        return agentRequest(connection, { action: 'research-report', location, path, ...(claim ? { claim } : {}),
+          ...(operatorSelection ? { operator: { selection: operatorSelection, owner: session.user.id, caseId } } : {}),
+          ...(powertrainResolution ? { resolution: { input: powertrainResolution, owner: session.user.id, caseId } } : {}) })
+      }
+      return forward(reply, writes ? await withTransaction(pool, respond) : await respond(pool))
+    })
+
+    explorer.post(caseFileRoute + '/research-tsb', { bodyLimit: 900_000 }, async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!connection) throw new ExplorerError(503, 'storage_unavailable')
+      const { organizationId, id: owner } = session.user
+      if (connection.organizationId !== organizationId || !hasPermission(session.user, 'analysis_write')
+        || !hasPermission(session.user, 'documents_write')) return sendForbidden(reply, String(request.id))
+      const { caseId } = paramsSchema.parse(request.params)
+      const { version: expected, path, capture } = caseResearchTsbInput.parse(request.body)
+      return forward(reply, await withTransaction(pool, async db => {
+        const location = await locate(db, organizationId, caseId, expected, true, true)
+        if (capture.period.kind === 'historical') {
+          const row = (await db.query<{ day: string | null }>(
+            'SELECT loss_date::text AS day FROM cases WHERE organization_id=$1 AND id=$2', [organizationId, caseId],
+          )).rows[0]
+          if (row?.day !== capture.period.day) throw new ExplorerError(409, 'research_period_changed')
+        }
+        return agentRequest(connection, { action: 'research-tsb', location, path, capture, owner })
+      }))
+    })
+    explorer.post(caseFileRoute + '/research-market', { bodyLimit: 900_000 }, async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!connection) throw new ExplorerError(503, 'storage_unavailable')
+      const { organizationId, id: owner } = session.user
+      if (connection.organizationId !== organizationId || !hasPermission(session.user, 'analysis_write')
+        || !hasPermission(session.user, 'documents_write')) return sendForbidden(reply, String(request.id))
+      const { version: expected, ...input } = caseResearchMarketInput.parse(request.body)
+      const { caseId } = paramsSchema.parse(request.params)
+      return forward(reply, await withTransaction(pool, async db => {
+        const location = await locate(db, organizationId, caseId, expected, true, true)
+        return agentRequest(connection, { action: 'research-market', location, owner, ...input })
+      }))
+    })
+    explorer.post(caseFileRoute + '/research-binding', async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!connection) throw new ExplorerError(503, 'storage_unavailable')
+      const { organizationId, id: owner } = session.user
+      if (connection.organizationId !== organizationId || !hasPermission(session.user, 'case_read') || !hasPermission(session.user, 'analysis_write')
+        || !hasPermission(session.user, 'documents_write')) return sendForbidden(reply, String(request.id))
+      const { version: expected, ...input } = caseResearchBindingInput.parse(request.body)
+      const { caseId } = paramsSchema.parse(request.params)
+      return forward(reply, await withTransaction(pool, async db => {
+        const location = await locate(db, organizationId, caseId, expected, true, true)
+        const selected = (await db.query<{ plate: string }>(
+          'SELECT plate_normalized AS plate FROM cases WHERE organization_id=$1 AND id=$2', [organizationId, caseId],
+        )).rows[0]
+        if (!selected) throw new ExplorerError(404, 'location_not_found')
+        return agentRequest(connection, { action: 'research-binding', location, owner, caseId, plate: selected.plate, ...input })
+      }))
+    })
+
+    explorer.post(caseFileRoute + '/research-discover', async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!hasPermission(session.user, 'case_read') || !hasPermission(session.user, 'analysis_write')) {
+        return sendForbidden(reply, String(request.id))
+      }
+      const input = z.strictObject({ brand: z.string().trim().min(1).max(120),
+        model: z.string().trim().min(1).max(120), modelYear: z.number().int().min(1900).max(2200),
+        mileageKm: z.number().int().min(0).max(9_899_999).optional(),
+        q: z.string().trim().min(1).max(241).optional(),
+        yakit: z.enum(['Benzin', 'Dizel', 'LPG & Benzin', 'Hibrit', 'Plug-in Hibrit', 'Elektrik']).optional(),
+        vites: z.enum(['Manuel', 'Otomatik', 'Yarı Otomatik']).optional(),
+        kasa: z.enum(['Sedan', 'Hatchback', 'Station Wagon', 'Coupe', 'Cabrio', 'SUV', 'Crossover', 'Pickup', 'MPV']).optional(),
+      }).parse(request.body)
+      const { caseId } = paramsSchema.parse(request.params)
+      await locate(pool, session.user.organizationId, caseId, undefined)
+      const result = await discoverPublicMarket(input).catch(() => { throw new ExplorerError(503, 'research_discovery_unavailable') })
+      if (result.unavailable) throw new ExplorerError(result.blocked ? 429 : 503, 'research_discovery_unavailable')
+      return result
+    })
+
+    for (const action of ['research-evidence', 'research-package'] as const) explorer.post(caseFileRoute + '/' + action, async (request, reply) => {
+      const session = await requireSession(auth, request, reply)
+      if (!session) return
+      if (!connection) throw new ExplorerError(503, 'storage_unavailable')
+      const { organizationId } = session.user
+      if (connection.organizationId !== organizationId || !hasPermission(session.user, 'case_read')
+        || !hasPermission(session.user, 'analysis_write')
+        || (action === 'research-package' && !hasPermission(session.user, 'documents_write'))) return sendForbidden(reply, String(request.id))
+      const { caseId } = paramsSchema.parse(request.params)
+      const respond = async (db: Queryable) => {
+        const packaging = action === 'research-package' ? caseResearchPackageInput.parse(request.body) : undefined
+        const { version: expected, ...input } = packaging ?? caseResearchEvidenceInput.parse(request.body)
+        const location = await locate(db, organizationId, caseId, expected, action === 'research-package', action === 'research-package')
+        const selected = (await db.query<{ accident_day: string | null; plate: string }>(
+          'SELECT loss_date::text AS accident_day, plate_normalized AS plate FROM cases WHERE organization_id=$1 AND id=$2 AND NOT is_archived',
+          [organizationId, caseId],
+        )).rows[0]
+        if (!selected) throw new ExplorerError(404, 'location_not_found')
+        if (action === 'research-evidence') {
+          return agentRequest(connection, { action, location, ...input, accidentDay: selected.accident_day })
+        }
+        if (!selected.accident_day || !packaging) throw new ExplorerError(409, 'research_identity_unverified')
+        return agentRequest(connection, { action, location, ...input, accidentDay: selected.accident_day,
+          reportPath: packaging.reportPath, reportSha256: packaging.reportSha256,
+          plate: selected.plate, caseId, owner: session.user.id })
+      }
+      return forward(reply, action === 'research-package' ? await withTransaction(pool, respond) : await respond(pool))
     })
 
     for (const action of ['list', 'preview', 'download'] as const) {

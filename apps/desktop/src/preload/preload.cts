@@ -82,3 +82,8 @@ contextBridge.exposeInMainWorld('hasarbotuDiagnostics', Object.freeze({
   capture: () => ipcRenderer.invoke('hasarbotu:diagnostic-capture'),
   login: (owner: string | null) => ipcRenderer.invoke('hasarbotu:diagnostic-login',owner),
 }))
+
+contextBridge.exposeInMainWorld('hasarbotuTsbResearch', Object.freeze({
+  capture: (id: unknown, query: unknown) => invokeWithDiagnostics('hasarbotu:research-tsb', id, query),
+  cancel: (id: unknown) => invokeWithDiagnostics('hasarbotu:research-tsb-cancel', id),
+}))

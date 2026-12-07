@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import type { FreshnessGateConfig } from './config.js'
+import type { FreshnessGateConfig, ValueLossStorageBinding } from './config.js'
 
 /**
  * Session-0-safe per-case freshness gate client (HB-2026-171, HB-2026-167
@@ -19,7 +19,7 @@ import type { FreshnessGateConfig } from './config.js'
  */
 
 export type FreshnessCheckResult =
-  | { readonly ready: true; readonly caseStatus: 'ready'; readonly sourceFolderId?: string }
+  | { readonly ready: true; readonly caseStatus: 'ready'; readonly sourceFolderId?: string; readonly archiveSha256?: string }
   | { readonly ready: false; readonly caseStatus: string; readonly reason: string }
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -28,13 +28,17 @@ export async function checkCaseFreshness(
   freshnessGate: FreshnessGateConfig | undefined,
   rootAbsolute: string,
   relativePath: string,
-  options: { readonly timeoutMs?: number; readonly operation?: 'workspace' | 'file_destination'; readonly workspaceId?: string | undefined; readonly expectedSourceFolderId?: string } = {},
+  options: { readonly timeoutMs?: number; readonly operation?: 'workspace' | 'file_destination'; readonly workspaceId?: string | undefined
+    readonly expectedSourceFolderId?: string; readonly valueLossBinding?: ValueLossStorageBinding; readonly requireValueLossSync?: boolean
+    readonly archiveFile?: string } = {},
 ): Promise<FreshnessCheckResult> {
   if (freshnessGate === undefined) {
     return { ready: false, caseStatus: 'unknown', reason: 'freshness_gate_not_configured' }
   }
 
   const targetCaseRoot = path.join(rootAbsolute, relativePath)
+  const binding = options.valueLossBinding
+  const providerPath = binding ? [binding.providerPath, relativePath].filter(Boolean).join('/') : relativePath
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
   let stdout = ''
@@ -47,13 +51,17 @@ export async function checkCaseFreshness(
       const child = spawn(process.execPath, [
         freshnessGate.toolPath,
         '--target-root', targetCaseRoot,
-        '--top-level-folder-name', freshnessGate.topLevelFolderName,
-        '--case-relative-path', relativePath,
+        '--top-level-folder-name', binding?.providerTopLevel ?? freshnessGate.topLevelFolderName,
+        '--case-relative-path', providerPath,
         '--pcloud-db', freshnessGate.pcloudLocalDatabasePath,
         '--attestation-store', freshnessGate.attestationStoreDirectory,
         ...(options.operation ? ['--operation', options.operation] : []),
         ...(options.workspaceId ? ['--workspace-id', options.workspaceId] : []),
         ...(options.expectedSourceFolderId ? ['--expected-source-folder-id', options.expectedSourceFolderId] : []),
+        ...(binding ? ['--value-loss-path', binding.providerPath,
+          '--value-loss-folder-id', binding.providerFolderId, '--value-loss-account-id', binding.providerAccountId] : []),
+        ...(binding && options.requireValueLossSync ? ['--value-loss-sync-root', rootAbsolute] : []),
+        ...(options.archiveFile ? ['--value-loss-archive-file', options.archiveFile] : []),
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
 
       const timer = setTimeout(() => {
@@ -105,7 +113,11 @@ export async function checkCaseFreshness(
   const caseStatus = (parsed as { CaseStatus: string }).CaseStatus
   if (caseStatus === 'ready' && exitCode === 0) {
     const folderId = (parsed as { CaseFolderId?: unknown }).CaseFolderId
-    return { ready: true, caseStatus: 'ready', ...(typeof folderId === 'string' && /^[0-9]+$/u.test(folderId) ? { sourceFolderId: folderId } : {}) }
+    const sha256 = (parsed as { ArchiveSha256?: unknown }).ArchiveSha256
+    return { ready: true, caseStatus: 'ready',
+      ...(typeof folderId === 'string' && /^[0-9]+$/u.test(folderId) ? { sourceFolderId: folderId } : {}),
+      ...(typeof sha256 === 'string' && /^[a-f0-9]{64}$/u.test(sha256) ? { archiveSha256: sha256 } : {}),
+    }
   }
   return { ready: false, caseStatus, reason: `case_status_${caseStatus}` }
 }

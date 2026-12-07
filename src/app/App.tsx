@@ -6,7 +6,6 @@ import { LoadingState } from '../components/StateViews'
 import { CasesPage } from '../features/cases/CasesPage'
 import { ClosedCasesPage } from '../features/closed/ClosedCasesPage'
 import { DashboardPage } from '../features/dashboard/DashboardPage'
-import { LegislationPage } from '../features/legislation/LegislationPage'
 import { NotificationsPage } from '../features/notifications/NotificationsPage'
 import { PlaceholderPage } from '../features/placeholder/PlaceholderPage'
 import { LoginPage } from '../features/auth/LoginPage'
@@ -19,7 +18,9 @@ const TrackingPopup = lazy(async () => ({ default: (await import('../features/tr
 const ReportsPage = lazy(async () => ({ default: (await import('../features/reports/ReportsPage')).ReportsPage }))
 const ManagementPage = lazy(async () => ({ default: (await import('../features/management/ManagementPage')).ManagementPage }))
 const SettingsPage = lazy(async () => ({ default: (await import('../features/settings/SettingsPage')).SettingsPage }))
+const LegislationPage = lazy(async () => ({ default: (await import('../features/legislation/LegislationPage')).LegislationPage }))
 const DesktopAssistantPanel = lazy(async () => ({ default: (await import('../features/assistant/DesktopAssistantPanel')).DesktopAssistantPanel }))
+const ValueLossApplicationsPage = lazy(() => import('../features/value-loss-applications/ValueLossApplicationsPage'))
 
 const CaseDetailPage = lazy(async () => {
   const module = await import('../features/cases/CaseDetailPage')
@@ -38,6 +39,8 @@ function AppRoutes(props: AppRoutesProps) {
     <Routes>
       <Route path="/" element={<DashboardPage />} />
       <Route path="/dosyalar" element={<CasesPage />} />
+      <Route path="/deger-kaybi" element={<ValueLossApplicationsPage />} />
+      <Route path="/deger-kaybi/:applicationId" element={<ValueLossApplicationsPage />} />
       <Route path="/dosyalar/:caseId" element={<CaseDetailPage />} />
       <Route path="/dosyalar/:caseId/agir-hasar" element={<CaseDetailPage legacyTab="overview" />} />
       <Route path="/dosyalar/:caseId/pert" element={<CaseDetailPage legacyTab="overview" />} />

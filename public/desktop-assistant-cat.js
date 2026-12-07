@@ -39,11 +39,17 @@ function ellipse(ctx, x, y, rx, ry, color) {
 
 export function drawAssistantCat(ctx, size, coat, pose = {}) {
   const { fur, shade, bib, iris, marks } = coats[coat] ?? coats.tuxedo
-  const { sleeping = false, pet = 0, tilt = 0, x = 0, y = 0, notification = false, reduced = false, accent = '#635bff' } = pose
+  const { sleeping = false, pet = 0, tilt = 0, x = 0, y = 0, carry = 0, blink = false, notification = false, reduced = false, accent = '#635bff' } = pose
   ctx.save()
   ctx.scale(size / 120, size / 120)
   ctx.lineCap = ctx.lineJoin = 'round'
   ellipse(ctx, 62, 105, 43, 5, '#211d3430')
+  if (carry && !reduced) {
+    ctx.translate(60, 75)
+    ctx.rotate(carry * .12)
+    ctx.scale(.96, 1.06)
+    ctx.translate(-60, -78)
+  }
 
   const tail = sleeping ? 'M89 92C114 100 81 104 70 101' : 'M81 95C99 99 111 84 99 73C94 68 88 73 93 78'
   if (!sleeping) {
@@ -96,7 +102,7 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   fill(ctx, 'M33 26L44 35L32 44Z M81 25L83 44L72 35Z', '#c3878c')
 
   const eyeY = 53 + y * 1.5
-  if (sleeping || pet > .18) {
+  if (sleeping || blink || pet > .18) {
     stroke(ctx, sleeping ? 'M38 53Q43 58 49 53M65 53Q70 58 76 53' : 'M38 55Q44 49 49 55M65 55Q71 49 76 55', marks === 'blaze' ? bib : ink, 2.2)
   } else {
     for (const eye of [44, 71]) {

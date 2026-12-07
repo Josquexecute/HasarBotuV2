@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Calculator, CirclePlus, LoaderCircle } from 'lucide-react'
-import { VALUE_LOSS_BODY_LABELS, VALUE_LOSS_CALCULATOR_V2_VERSION, buildValueLossPartSuggestions, valueLossBodyOptions, valueLossCalculatorRequestSchema, valueLossCalculatorResponseSchema, valueLossCalculatorVehicleContext, type ValueLossCalculatorRequest, type ValueLossCalculatorResponse } from '@hasarbotu/contracts'
+import { VALUE_LOSS_BODY_LABELS, VALUE_LOSS_CALCULATOR_V2_VERSION, buildValueLossPartSuggestions, valueLossBodyOptions, valueLossCalculatorRequestSchema, valueLossCalculatorResponseSchema, valueLossCalculatorVehicleContext, type CaseResearchReportResult, type ValueLossCalculatorRequest, type ValueLossCalculatorResponse } from '@hasarbotu/contracts'
 import { canUsePermission } from '../../app/permissions'
 import { notifyValueLossSaved } from '../../app/valueLossSaved'
 import { SearchableSelect } from '../../components/SearchableSelect'
@@ -17,9 +17,10 @@ import { calculatorReportHtml } from './value-loss-calculator-report'
 
 const moneyFormatter = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' })
 const formatMoney = (value: number) => moneyFormatter.format(value / 100)
+const Research = lazy(() => import('./ValueLossResearch').then(module => ({ default: module.ValueLossResearch })))
 
 
-function readRemembered(key: string, item: CaseRecord): { draft: CalculatorDraft; result: ValueLossCalculatorResponse | null; input: ValueLossCalculatorRequest | null } | null {
+function readRemembered(key: string, item?: CaseRecord): { draft: CalculatorDraft; result: ValueLossCalculatorResponse | null; input: ValueLossCalculatorRequest | null } | null {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(key) ?? 'null')
     const draft = calculatorDraftSchema.safeParse(value?.draft)
@@ -27,14 +28,17 @@ function readRemembered(key: string, item: CaseRecord): { draft: CalculatorDraft
     const result = valueLossCalculatorResponseSchema.safeParse(value?.result)
     const previousDefaults = calculatorCaseDefaultsSchema.safeParse(value?.caseDefaults)
     const currentFormat = value?.draft?.formatVersion === 3
-    const restored = { ...mergeCalculatorCaseDefaults({ ...draft.data, formatVersion: 3, parts: consolidateCalculatorParts(draft.data.parts) }, calculatorCaseDefaults(item), previousDefaults.success ? previousDefaults.data : {}), calculationBasis: 'reference' as const }
+    const restored = { ...mergeCalculatorCaseDefaults({ ...draft.data, formatVersion: 3, parts: consolidateCalculatorParts(draft.data.parts) }, item ? calculatorCaseDefaults(item) : {}, previousDefaults.success ? previousDefaults.data : {}), calculationBasis: 'reference' as const }
     const changed = JSON.stringify(restored) !== JSON.stringify(draft.data)
     const input = valueLossCalculatorRequestSchema.safeParse(value?.input)
     return { draft: restored, result: !changed && currentFormat && value?.verificationVersion >= 5 && result.success ? result.data : null, input: input.success ? input.data : null }
   } catch { return null } // Invalid or unavailable session storage must not prevent calculation.
 }
 
-function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord; readonly port: ValueLossCalculatorPort; readonly storageKey: string }) {
+function CalculatorForm({ ownerId, item, port, storageKey, applicationReport }: {
+  readonly ownerId: string; readonly item?: CaseRecord; readonly port: ValueLossCalculatorPort; readonly storageKey: string
+  readonly applicationReport?: CaseResearchReportResult | undefined
+}) {
   const { user, reportUnauthorized } = useSession()
   const [initialItem] = useState(item)
   const [remembered] = useState(() => readRemembered(storageKey, item))
@@ -42,7 +46,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   const [draft, setDraftState] = useState<CalculatorDraft>(() => ({ ...(remembered?.draft ?? initialCalculatorDraft(item)), calculationBasis: 'reference' }))
   const draftRef = useRef(draft)
   const setDraft = useCallback((next: CalculatorDraft) => { draftRef.current = next; setDraftState(next) }, [])
-  const caseDefaults = useMemo(() => calculatorCaseDefaults(item), [item])
+  const caseDefaults = useMemo(() => item ? calculatorCaseDefaults(item) : {}, [item])
   const [result, setResult] = useState<ValueLossCalculatorResponse | null>(() => remembered?.result ?? null)
   const resultInput = useRef(remembered?.input ?? null)
   const [catalogState, setCatalogState] = useState<{ key: string; data: TrafficValueLossPartCatalogRecord | null; error: boolean }>({ key: '', data: null, error: false })
@@ -53,6 +57,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   const [historyReady, setHistoryReady] = useState(false)
   const [preview, setPreview] = useState<{ input: ValueLossCalculatorRequest; result: ValueLossCalculatorResponse | null; error?: string } | null>(null)
   const [storageAvailable, setStorageAvailable] = useState(true)
+  const [researchOpen, setResearchOpen] = useState(false)
   const storageWritable = useRef(true)
   const revision = useRef(0)
   const active = useRef(true)
@@ -91,8 +96,8 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
     {
       const initialRevision = revision.current
       void (async () => {
-        const calculation = await (port.loadCalculation?.(initialItem.caseId) ?? Promise.resolve(null))
-        return { calculation, input: calculation ? null : await port.load(initialItem.caseId) }
+        const calculation = await (port.loadCalculation?.(ownerId) ?? Promise.resolve(null))
+        return { calculation, input: calculation ? null : await port.load(ownerId) }
       })().then(({ input, calculation }) => {
         if (current && revision.current === initialRevision && calculation !== null && (remembered === null || remembered.result !== null)) {
           const saved = calculatorDraftFromRequest(initialItem, calculation.input)
@@ -115,11 +120,11 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
       }).finally(() => { if (current) setHistoryReady(true) })
     }
     return () => { current = false; active.current = false }
-  }, [port, initialItem, remembered, reportUnauthorized, remember, setDraft])
+  }, [port, ownerId, initialItem, remembered, reportUnauthorized, remember, setDraft])
 
   useEffect(() => {
     let current = true
-    void port.catalog(item.caseId, group).then(value => {
+    void port.catalog(ownerId, group).then(value => {
       if (value.vehicleGroupCode !== group) throw new Error('Unexpected catalog group')
       if (current) setCatalogState({ key: catalogKey, data: value, error: false })
     }).catch(error => {
@@ -128,7 +133,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
       if (error instanceof TrafficValueLossError && error.kind === 'unauthorized') reportUnauthorized()
     })
     return () => { current = false }
-  }, [port, item.caseId, group, catalogKey, reportUnauthorized])
+  }, [port, ownerId, group, catalogKey, reportUnauthorized])
 
   const sourceParts = draft.parts.length ? catalog?.parts : undefined
   const { input, validationMessage } = useMemo(() => {
@@ -147,7 +152,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
     const started = revision.current
     const isCurrent = () => !controller.signal.aborted && revision.current === started
     const timer = window.setTimeout(() => {
-      void port.preview(item.caseId, input, controller.signal).then(response => {
+      void port.preview(ownerId, input, controller.signal).then(response => {
         if (!isCurrent()) return
         if (response.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION) throw new Error('Hesaplama servisi güncel değil. Revize edilmiş hesap için API sürümü de güncellenmelidir.')
         setPreview({ input, result: response })
@@ -156,7 +161,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
       })
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [canPreview, input, item.caseId, port, reportError])
+  }, [canPreview, input, ownerId, port, reportError])
 
   const update = useCallback((patch: Partial<CalculatorDraft> | ((current: CalculatorDraft) => Partial<CalculatorDraft>)) => {
     revision.current++
@@ -168,9 +173,32 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   const updatePart = useCallback((id: string, patch: Partial<CalculatorPartDraft>) => {
     update(current => ({ parts: current.parts.map(part => part.id === id ? { ...part, ...patch } : part) }))
   }, [update])
+  const applyResearch = (report: CaseResearchReportResult) => {
+    if (report.target === 'review' || report.totalLossPage || report.accidentDateConflict
+      || (report.accidentDate && item?.lossDate && report.accidentDate !== item.lossDate)) return false
+    const patch: Partial<CalculatorDraft> = {}
+    const current = draftRef.current
+    for (const field of report.fields) {
+      if (field.key === 'brand' && !current.manufacturer.trim()) patch.manufacturer = field.value
+      if (field.key === 'model' && !current.model.trim()) patch.model = field.value
+      if (field.key === 'body' && current.bodyType === 'unspecified' && !current.parts.length) {
+        const label = field.value.trim().toLocaleUpperCase('tr-TR')
+        const body = valueLossBodyOptions(current.vehicleType).find(key =>
+          VALUE_LOSS_BODY_LABELS[key].toLocaleUpperCase('tr-TR') === label)
+        if (body) patch.bodyType = body
+      }
+      if (field.key === 'modelYear' && !current.modelYear.trim() && /^(?:19|20)\d{2}$/u.test(field.value)) patch.modelYear = field.value
+      if (field.key === 'mileage' && VEHICLE_GROUPS[current.vehicleType] !== 'D' && !current.usageValue.trim()
+        && /^\d{1,8}$/u.test(field.value) && Number(field.value) <= 10_000_000) patch.usageValue = field.value
+    }
+    if (report.accidentDate && !current.accidentDate.trim()) patch.accidentDate = report.accidentDate
+    if (!Object.keys(patch).length) return false
+    update(patch)
+    return true
+  }
   const removePart = useCallback((id: string) => update(current => ({ parts: current.parts.filter(part => part.id !== id) })), [update])
   const refreshCaseDefaults = () => {
-    const defaults = calculatorCaseDefaults(item)
+    const defaults = caseDefaults
     sourceDefaults.current = calculatorCaseDefaultsSchema.parse(initialCalculatorDraft(item))
     update(mergeCalculatorCaseDefaults(draft, defaults, draft))
     setQuery('')
@@ -190,9 +218,9 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
     const started = revision.current
     setBusy(true)
     try {
-      const response = await port.calculate(item.caseId, input)
+      const response = await port.calculate(ownerId, input)
       if (response.ruleVersion !== VALUE_LOSS_CALCULATOR_V2_VERSION) throw new Error('Hesaplama servisi güncel değil. Revize edilmiş hesap için API sürümü de güncellenmelidir.')
-      if (response.amountMinor !== null && response.issues.length === 0) notifyValueLossSaved(item.caseId)
+      if (item && response.amountMinor !== null && response.issues.length === 0) notifyValueLossSaved(item.caseId)
       if (active.current && revision.current === started) { resultInput.current = input; setResult(response); remember(draft, response) }
     } catch (error) { if (active.current && revision.current === started) setMessage(reportError(error)) }
     finally { if (active.current) setBusy(false) }
@@ -200,10 +228,10 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
   const downloadReport = () => {
     if (!result) return
     try {
-      const html = calculatorReportHtml(`Dosya ${item.caseId}`, resultInput.current ?? calculatorRequest(draft, sourceParts, 2), result)
+      const html = calculatorReportHtml(`${item ? 'Dosya' : 'Başvuru'} ${ownerId}`, resultInput.current ?? calculatorRequest(draft, sourceParts, 2), result)
       const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
       const link = document.createElement('a')
-      link.href = url; link.download = `deger-kaybi-${item.caseId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80)}.html`
+      link.href = url; link.download = `deger-kaybi-${ownerId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80)}.html`
       document.body.appendChild(link); link.click(); link.remove()
       // Allow the browser to consume the download before releasing the object URL.
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
@@ -212,13 +240,19 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
 
   return <section className="value-loss-calculator" aria-labelledby="value-loss-title">
     <header><h2 id="value-loss-title">Değer Kaybı Hesapla</h2><span className="value-loss-calculator__basis">Excel V2</span></header>
+    {applicationReport && canCalculate && <button className="button button--secondary" type="button"
+      onClick={() => { if (!applyResearch(applicationReport)) setMessage('Aktarılabilecek doğrulanmış boş alan bulunmuyor.') }}>Doğrulanan araç bilgilerini al</button>}
+    {item && canCalculate && (researchOpen
+      ? <Suspense fallback={<p role="status">Araştırma açılıyor…</p>}><Research key={item.caseId} caseId={item.caseId}
+        caseDate={item.lossDate ?? ''} plate={item.plate} onApply={applyResearch} /></Suspense>
+      : <button className="button button--secondary" type="button" onClick={() => setResearchOpen(true)}>Araştırma ve Otomasyon</button>)}
     <form onSubmit={event => void calculate(event)} noValidate>
-      <button className="button button--secondary" type="button" onClick={refreshCaseDefaults} disabled={!Object.values(calculatorCaseDefaults(item)).some(Boolean)}>Dosya bilgilerini al</button>
+      {item && <button className="button button--secondary" type="button" onClick={refreshCaseDefaults} disabled={!Object.values(caseDefaults).some(Boolean)}>Dosya bilgilerini al</button>}
       <p className="value-loss-calculator__basis" aria-label="Dosyadan alınan araç bilgileri">{[draft.manufacturer, draft.model, draft.bodyType === 'unspecified' ? '' : VALUE_LOSS_BODY_LABELS[draft.bodyType]].filter(Boolean).join(' · ')}</p>
       <section className="value-loss-calculator__case" aria-labelledby="value-loss-case-title">
-      <h3 id="value-loss-case-title">Dosya bilgileri ve eksik hesap girdileri</h3>
+      <h3 id="value-loss-case-title">{item ? 'Dosya bilgileri ve eksik hesap girdileri' : 'Hesap girdileri'}</h3>
       <div className="value-loss-calculator__fields">
-        <label className="form-field"><span>Rayiç bedeli (TL)</span><input inputMode="decimal" value={draft.marketValue} onChange={event => update({ marketValue: event.target.value })} placeholder="1.000.000" /></label>
+        <label className="form-field"><span>Rayiç bedeli (TL)</span><input inputMode="decimal" value={draft.marketValue} onChange={event => update({ marketValue: event.target.value })} /></label>
         <label className="form-field"><span>Kaza tarihi</span><input type="date" value={draft.accidentDate} onChange={event => update({ accidentDate: event.target.value })} /></label>
         <label className="form-field"><span>Araç türü</span><select value={draft.vehicleType} onChange={event => {
           const vehicleType = event.target.value as CalculatorDraft['vehicleType']
@@ -226,10 +260,10 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
           update({ vehicleType, bodyType, parts: draft.parts.map(part => ({ ...part, stableRuleId: '' })), ...((VEHICLE_GROUPS[vehicleType] === 'D') !== workingHours ? { usageValue: '' } : {}) }); setQuery('')
         }}>{Object.keys(VEHICLE_GROUPS).map(type => <option key={type}>{type}</option>)}</select></label>
         <label className="form-field"><span>Kasa / araç yapısı</span><select value={draft.bodyType} onChange={event => { update({ bodyType: event.target.value as CalculatorDraft['bodyType'], parts: draft.parts.map(part => ({ ...part, stableRuleId: '' })) }); setQuery('') }}>{valueLossBodyOptions(draft.vehicleType).map(body => <option key={body} value={body}>{VALUE_LOSS_BODY_LABELS[body]}</option>)}</select></label>
-        {modern && <><label className="form-field"><span>Model yılı</span><input inputMode="numeric" value={draft.modelYear} onChange={event => update({ modelYear: event.target.value })} placeholder="2024" /></label>
-        <label className="form-field"><span>{workingHours ? 'Çalışma saati' : 'Kilometre'}</span><input inputMode="numeric" value={draft.usageValue} onChange={event => update({ usageValue: event.target.value })} placeholder="50000" /></label></>}
+        {modern && <><label className="form-field"><span>Model yılı</span><input inputMode="numeric" value={draft.modelYear} onChange={event => update({ modelYear: event.target.value })} /></label>
+        <label className="form-field"><span>{workingHours ? 'Çalışma saati' : 'Kilometre'}</span><input inputMode="numeric" value={draft.usageValue} onChange={event => update({ usageValue: event.target.value })} /></label></>}
 
-        <label className="form-field"><span>Hasar tutarı (TL)</span><input inputMode="decimal" value={draft.damageAmount} onChange={event => update({ damageAmount: event.target.value })} placeholder="100.000" /></label>
+        <label className="form-field"><span>Hasar tutarı (TL)</span><input inputMode="decimal" value={draft.damageAmount} onChange={event => update({ damageAmount: event.target.value })} /></label>
         <label className="form-field"><span>Karşı taraf kusuru (%)</span><input inputMode="decimal" value={draft.faultPercent} placeholder="Belirlenmediyse boş bırakın" onChange={event => update({ faultPercent: event.target.value })} /></label>
         <label className="form-field"><span>Önceki hasar sayısı</span><input inputMode="numeric" value={draft.previousDamageCount} onChange={event => update({ previousDamageCount: event.target.value })} /></label><label className="value-loss-calculator__check"><input type="checkbox" checked={draft.commercialOrRental || vehicleContext.commercialRequired} disabled={vehicleContext.commercialRequired} onChange={event => update({ commercialOrRental: event.target.checked })} /> Ticari / kiralık kullanım</label>
       </div>
@@ -254,7 +288,7 @@ function CalculatorForm({ item, port, storageKey }: { readonly item: CaseRecord;
         </div>
       </footer>
       {validationMessage && <p className="value-loss-calculator__error" role="alert">{validationMessage}</p>}
-      {result?.amountMinor != null && <p className="value-loss-calculator__saved" role="status">Tutar ve hesap bilgileri bu dosyaya kaydedildi.</p>}
+      {result?.amountMinor != null && <p className="value-loss-calculator__saved" role="status">Tutar ve hesap bilgileri {item ? 'bu dosyaya' : 'bu başvuruya'} kaydedildi.</p>}
       {result && <ValueLossCalculationDetails result={result} onDownload={downloadReport} />}
       {!canCalculate && <p role="status">Hesaplama yapmak için yetkiniz bulunmuyor.</p>}
       {visibleResult?.issues.map((issue, index) => <p className="value-loss-calculator__error" role="alert" key={`${issue.field}-${index}`}>{issue.message}</p>)}
@@ -269,5 +303,11 @@ export function ValueLossCalculator({ item, source, port }: { readonly item: Cas
   const calculator = useMemo(() => port ?? createHttpValueLossCalculatorAdapter(), [port])
   if (item.type !== 'Trafik' || source !== 'api') return <div className="document-module-state" role="status">Değer kaybı hesabı Trafik dosyaları için kullanılabilir.</div>
   const scope = `hasarbotu-value-loss-calculator-v1:${session.user?.organizationId}:${session.user?.id}:${item.caseId}`
-  return <CalculatorForm key={`${scope}:${JSON.stringify(calculatorCaseDefaults(item))}`} item={item} port={calculator} storageKey={scope} />
+  return <CalculatorForm key={`${scope}:${JSON.stringify(calculatorCaseDefaults(item))}`} ownerId={item.caseId} item={item} port={calculator} storageKey={scope} />
+}
+
+export function ApplicationValueLossCalculator({ applicationId, port, report }: { applicationId: string; port: ValueLossCalculatorPort; report?: CaseResearchReportResult | undefined }) {
+  const { user } = useSession()
+  const scope = `hasarbotu-application-value-loss-calculator-v1:${user?.organizationId}:${user?.id}:${applicationId}`
+  return <CalculatorForm key={scope} ownerId={applicationId} storageKey={scope} port={port} applicationReport={report} />
 }

@@ -96,7 +96,7 @@ export function startDesktopDiagnostics(window: Electron.BrowserWindow, origin: 
   }
   function ipcFailure(event: Electron.IpcMainEvent,channel: unknown) {
     try { trusted(event) } catch { return }
-    if (typeof channel !== 'string' || !['hasarbotu:oauth-focus','hasarbotu:update-check','hasarbotu:update-install','hasarbotu:open-case-folder'].includes(channel)) return
+    if (typeof channel !== 'string' || !['hasarbotu:oauth-focus','hasarbotu:update-check','hasarbotu:update-install','hasarbotu:open-case-folder','hasarbotu:research-tsb'].includes(channel)) return
     record({ source: 'ipc',code: channel.slice('hasarbotu:'.length) })
   }
   ipcMain.on('hasarbotu:diagnostic-ipc-failure',ipcFailure)

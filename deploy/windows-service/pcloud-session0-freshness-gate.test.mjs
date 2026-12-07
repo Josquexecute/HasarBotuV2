@@ -120,6 +120,53 @@ test('determineSessionSafeCaseStatus: ready/syncing/unknown/conflict dogru sinif
   assert.equal(report.Summary.ReadyCount, 1)
 })
 
+test('value loss reads only the selected attested revision and rechecks provider identity on every call', async context => {
+  const fixture = await buildFixture(context)
+  const database = new DatabaseSync(fixture.databasePath)
+  database.exec("CREATE TABLE setting(id TEXT PRIMARY KEY, value TEXT); INSERT INTO setting VALUES ('userid', '123');")
+  database.close()
+  const input = { ...fixture, archiveFile: 'ready.pdf', valueLossScope: { accountId: '123', folderId: '200', path: fixture.caseRelativePath } }
+  assert.equal((await determineSessionSafeCaseStatus(input)).CaseStatus, 'unknown')
+  const accountStore = path.join(fixture.attestationStoreDirectory, 'pcloud-account-123')
+  const bytes = 'hazir-dosya-icerigi'
+  await writeAttestationRecord(accountStore, {
+    SchemaVersion: 'hasarbotu-pcloud-source-attestation-record/1.0.0',
+    FileId: '6001', PCloudHash: '111', RelativePath: '00AAA000\\ready.pdf',
+    SizeBytes: bytes.length, Sha256: sha256Of(bytes), AttestedAtUtc: new Date().toISOString(), AttestedBy: 'test-admin',
+  })
+  const result = await determineSessionSafeCaseStatus(input)
+  assert.equal(result.CaseStatus, 'ready')
+  assert.equal(result.ArchiveSha256, sha256Of(bytes))
+  assert.equal(result.Entries.length, 1)
+  await assert.rejects(determineSessionSafeCaseStatus({
+    ...input, valueLossScope: { ...input.valueLossScope, folderId: '300' },
+  }), /PCLOUD_FOLDER_IDENTITY_MISMATCH/)
+  const reopen = new DatabaseSync(fixture.databasePath)
+  reopen.exec("UPDATE setting SET value='456' WHERE id='userid'")
+  reopen.close()
+  await assert.rejects(determineSessionSafeCaseStatus(input), /PCLOUD_ACCOUNT_IDENTITY_MISMATCH/)
+})
+
+test('value loss workspace requires the verified two-way sync root and fails closed on stale contents', async context => {
+  const fixture = await buildFixture(context)
+  const database = new DatabaseSync(fixture.databasePath)
+  database.exec("CREATE TABLE setting(id TEXT PRIMARY KEY, value TEXT); INSERT INTO setting VALUES ('userid', '123');"
+    + 'CREATE TABLE syncfolder(folderid INTEGER, localpath TEXT, synctype INTEGER);')
+  database.prepare('INSERT INTO syncfolder VALUES (200, ?, 1)').run(fixture.targetCaseRoot)
+  const optional = { ...fixture, caseRelativePath: fixture.caseRelativePath + '/application-test',
+    targetCaseRoot: path.join(fixture.targetCaseRoot, 'application-test'), operation: 'workspace',
+    workspaceId: '4d9ea456-c863-43ee-b6a6-07ba5f4b3d01',
+    valueLossScope: { accountId: '123', folderId: '200', path: fixture.caseRelativePath, syncRoot: fixture.targetCaseRoot } }
+  await assert.rejects(determineSessionSafeCaseStatus(optional), /PCLOUD_SYNC_ROOT_UNVERIFIED/)
+  database.exec('UPDATE syncfolder SET synctype=3')
+  database.close()
+  assert.equal((await determineSessionSafeCaseStatus(optional)).CaseStatus, 'ready')
+  await assert.rejects(determineSessionSafeCaseStatus({
+    ...optional, valueLossScope: { ...optional.valueLossScope, syncRoot: fixture.temporaryRoot },
+  }), /PCLOUD_SYNC_ROOT_UNVERIFIED/)
+  assert.equal((await determineSessionSafeCaseStatus({ ...fixture, valueLossScope: optional.valueLossScope })).CaseStatus, 'syncing')
+})
+
 test('temporary files on disk or only in metadata do not hide permanent file failures', async context => {
   const fixture = await buildFixture(context)
   await writeFile(path.join(fixture.targetCaseRoot, '~$draft.docx'), 'temporary')

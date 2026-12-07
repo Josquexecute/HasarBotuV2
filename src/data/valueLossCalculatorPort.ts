@@ -1,4 +1,4 @@
-import { valueLossCalculatorResponseSchema, valueLossCalculatorSavedResponseSchema, type ValueLossCalculatorSaved, type ValueLossCalculatorRequest, type ValueLossCalculatorResponse } from '@hasarbotu/contracts'
+import { trafficValueLossPartCatalogResponseSchema, valueLossApplicationsRoute, valueLossCalculatorResponseSchema, valueLossCalculatorSavedResponseSchema, type ValueLossCalculatorSaved, type ValueLossCalculatorRequest, type ValueLossCalculatorResponse } from '@hasarbotu/contracts'
 import { createHttpTrafficValueLossAdapter, TrafficValueLossError, type TrafficValueLossVersionRecord, type TrafficValueLossPartCatalogRecord, type TrafficValueLossEvidenceRecord } from './trafficValueLossPort'
 
 export type CalculatorSavedInput = TrafficValueLossVersionRecord['input'] & {
@@ -12,6 +12,34 @@ export interface ValueLossCalculatorPort {
   catalog(caseId: string, group: TrafficValueLossPartCatalogRecord['vehicleGroupCode']): Promise<TrafficValueLossPartCatalogRecord>
   preview(caseId: string, input: ValueLossCalculatorRequest, signal?: AbortSignal): Promise<ValueLossCalculatorResponse>
   calculate(caseId: string, input: ValueLossCalculatorRequest): Promise<ValueLossCalculatorResponse>
+}
+
+export const applicationValueLossCalculatorPort: ValueLossCalculatorPort = {
+  async load() { return null },
+  async loadCalculation(id) {
+    return (await applicationCalculationRequest(id, '', valueLossCalculatorSavedResponseSchema)).calculation
+  },
+  catalog: (id, group) => applicationCalculationRequest(id,
+    '/catalog?vehicleGroupCode=' + encodeURIComponent(group), trafficValueLossPartCatalogResponseSchema),
+  preview: (id, input, signal) => applicationCalculationRequest(id, '/preview', valueLossCalculatorResponseSchema, input, signal),
+  calculate: (id, input) => applicationCalculationRequest(id, '', valueLossCalculatorResponseSchema, input),
+}
+
+async function applicationCalculationRequest<T>(id: string, suffix: string, schema: { parse: (value: unknown) => T },
+  input?: ValueLossCalculatorRequest, signal?: AbortSignal): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(valueLossApplicationsRoute + '/' + encodeURIComponent(id) + '/calculation' + suffix, {
+      credentials: 'same-origin', cache: 'no-store', signal,
+      ...(input ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) } : {}),
+    })
+  } catch {
+    throw new TrafficValueLossError('unavailable', 'Calculator unavailable')
+  }
+  if (!response.ok) throw new TrafficValueLossError(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden'
+    : response.status === 400 ? 'validation' : response.status === 404 ? 'not_found' : 'unavailable', 'Calculator request failed')
+  try { return schema.parse(await response.json()) }
+  catch { throw new TrafficValueLossError('unavailable', 'Invalid calculator response') }
 }
 
 export function createHttpValueLossCalculatorAdapter(options: { readonly fetchImpl?: typeof fetch; readonly baseUrl?: string } = {}): ValueLossCalculatorPort {

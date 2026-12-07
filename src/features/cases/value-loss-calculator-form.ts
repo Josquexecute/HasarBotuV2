@@ -65,21 +65,21 @@ function integer(text: string): number | null {
 }
 function moneyText(value: number | null | undefined): string { return value == null ? '' : String(value / 100).replace('.', ',') }
 
-export function initialCalculatorDraft(item: CaseRecord, saved?: CalculatorSavedInput | null): CalculatorDraft {
+export function initialCalculatorDraft(item?: CaseRecord, saved?: CalculatorSavedInput | null): CalculatorDraft {
   const real = saved?.realMarket
-  const defaults = calculatorCaseDefaults(item)
+  const defaults = item ? calculatorCaseDefaults(item) : {}
   const evidence = saved?.historyEvidence?.filter(row => row.supports.includes('prior_damage')) ?? []
   const verified = evidence.length > 0 && evidence.every(row => row.verificationStatus === 'verified' && !row.conflict)
   const type = defaults.vehicleType ?? (real?.vehicleType && real.vehicleType in VEHICLE_GROUPS ? real.vehicleType as keyof typeof VEHICLE_GROUPS : 'OTOMOBİL')
   const workingHours = VEHICLE_GROUPS[type] === 'D'
   return {
     formatVersion: 3, bodyType: defaults.bodyType && valueLossBodyOptions(type).includes(defaults.bodyType) ? defaults.bodyType : 'unspecified', calculationBasis: 'reference',
-    accidentDate: item.lossDate ?? '', vehicleType: type,
+    accidentDate: item?.lossDate ?? '', vehicleType: type,
     manufacturer: defaults.manufacturer || saved?.vehicle.make?.trim() || '', model: defaults.model || saved?.vehicle.model?.trim() || '',
     modelYear: defaults.modelYear ?? saved?.vehicle.modelYear?.toString() ?? '',
     usageValue: (workingHours && defaults.vehicleType === undefined ? undefined : defaults.usageValue) ?? real?.usageValue?.toString() ?? (workingHours ? undefined : saved?.vehicle.mileage?.toString()) ?? '',
     marketValue: moneyText(real?.marketValueMinor ?? saved?.preAccidentMarketValueMinor),
-    damageAmount: moneyText(real?.damageAmountMinor ?? (item.estimatedDamage > 0 ? Math.round(item.estimatedDamage * 100) : null)),
+    damageAmount: moneyText(real?.damageAmountMinor ?? (item && item.estimatedDamage > 0 ? Math.round(item.estimatedDamage * 100) : null)),
     previousDamageCount: defaults.previousDamageCount ?? (verified ? real?.previousDamageCount?.toString() : '') ?? '', commercialOrRental: defaults.commercialOrRental ?? real?.commercialOrRental ?? false,
     vehicleCondition: defaults.vehicleCondition ?? (real?.eligibilityFacts.currentHeavyOrTotalDamage || saved?.heavyOrTotalDamage ? 'current_heavy_damage' : real?.eligibilityFacts.priorHeavyDamage ? 'prior_heavy_damage' : real?.eligibilityFacts.antiqueOrCollector ? 'antique' : real?.eligibilityFacts.foreignPlate ? 'foreign_plate' : 'unknown'),
     postRepairMarketValue: moneyText(saved?.postRepairMarketValueMinor), faultPercent: saved?.faultRateBasisPoints == null ? '' : String(saved.faultRateBasisPoints / 100),
@@ -103,7 +103,7 @@ export function calculatorSelections(draft: Pick<CalculatorDraft, 'parts'>, sour
   })
 }
 
-export function calculatorDraftFromRequest(item: CaseRecord, input: ValueLossCalculatorRequest): CalculatorDraft {
+export function calculatorDraftFromRequest(item: CaseRecord | undefined, input: ValueLossCalculatorRequest): CalculatorDraft {
   const base = initialCalculatorDraft(item)
   return {
     ...base, calculationBasis: 'reference', vehicleCondition: !['normal', 'unknown'].includes(base.vehicleCondition) ? base.vehicleCondition : input.vehicleCondition,

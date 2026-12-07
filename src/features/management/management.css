@@ -1,59 +1,3 @@
-.management-page.office-page {
-  --bg-canvas: #f4f5f5;
-  --surface-muted: #f7f8f8;
-  --surface-hover: #edf0f0;
-  --border: #dce2e2;
-  --border-strong: #a9b6b7;
-  --text-primary: #20292b;
-  --text-secondary: #4e5b60;
-  --text-tertiary: #59666b;
-  --management-action: #09675d;
-  --management-action-hover: #07554d;
-  --accent: #09675d;
-  --accent-soft: #e0f1ed;
-  display: grid;
-  grid-template-columns: 234px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  container: management / inline-size;
-  background: var(--bg-canvas);
-}
-
-[data-theme='dark'] .management-page {
-  --bg-canvas: #161c1d;
-  --surface-muted: #1b2224;
-  --surface-hover: #252f31;
-  --border: #313d40;
-  --border-strong: #5c6b70;
-  --text-primary: #edf4f3;
-  --text-secondary: #bac8ca;
-  --text-tertiary: #a9bbbe;
-  --management-action: #19766b;
-  --management-action-hover: #09675d;
-  --accent: #83ddce;
-  --accent-soft: #1b3835;
-}
-
-.management-rail {
-  grid-row: 1 / -1;
-  min-height: 0;
-  padding: 26px 14px;
-  overflow: auto;
-  border-inline-end: 1px solid var(--border);
-  background: var(--surface-muted);
-}
-
-.management-rail h1 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 8px 30px;
-  font-size: 21px;
-  line-height: 1.2;
-  letter-spacing: -.025em;
-}
-
-.management-rail h1 svg { color: var(--accent); }
-.management-navigation { display: grid; gap: 24px; }
 .management-navigation__group { display: grid; gap: 3px; }
 .management-navigation__group > span {
   margin: 0 10px 5px;
@@ -62,35 +6,6 @@
   font-weight: 650;
   letter-spacing: .06em;
   text-transform: uppercase;
-}
-
-.management-navigation button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 8px 10px;
-  text-align: start;
-  font-size: 14px;
-  line-height: 1.3;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.management-navigation button svg { flex: none; color: var(--text-tertiary); }
-.management-navigation button:hover { background: var(--surface-hover); }
-.management-navigation button[aria-current] { color: var(--accent); font-weight: 650; background: var(--accent-soft); }
-.management-navigation button[aria-current] svg { color: currentColor; }
-.management-section-select { display: none; }
-
-.management-page .management-content {
-  grid-row: 1 / -1;
-  min-width: 0;
-  padding: 30px clamp(20px, 2.65cqi, 42px) 38px;
-  font-size: 14px;
-  line-height: 1.5;
 }
 
 .management-content > .office-table-panel {
@@ -126,9 +41,6 @@
 
 .management-content .audit-heading__title > svg { display: none; }
 .management-content .button { min-height: 38px; padding-inline: 13px; font-size: 13px; border-radius: 7px; }
-.management-content .button--primary { background: var(--management-action); border-color: var(--management-action); }
-.management-content .button--primary:hover:not(:disabled) { background: var(--management-action-hover); border-color: var(--management-action-hover); }
-.management-content .button--secondary:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 .management-content :is(.table-scroll:has(> .data-table), .user-create-form, .info-panel) {
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -192,7 +104,7 @@
 .folder-recovery__filters label { display: flex; align-items: center; gap: 7px; font-size: 13px; }
 .folder-recovery__filters label:first-child { flex: 0 1 260px; align-items: stretch; flex-direction: column; font-weight: 650; }
 .folder-recovery__filters label:last-child { min-height: 38px; }
-.folder-recovery__filters input:not([type='checkbox']), .management-section-select select {
+.folder-recovery__filters input:not([type='checkbox']) {
   width: 100%;
   min-width: 0;
   height: 38px;
@@ -222,11 +134,6 @@
 .folder-recovery details { margin-top: 7px; }
 .folder-recovery summary { width: fit-content; color: var(--accent); }
 
-@container management (max-width: 810px) {
-  .management-page .management-rail { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: 14px; padding: 12px 20px; overflow: visible; border-inline-end: 0; border-bottom: 1px solid var(--border); }
-  .management-rail h1 { margin: 0; font-size: 17px; }
-  .management-navigation { display: none; }
-  .management-section-select { display: block; min-width: 0; width: min(270px, 100%); margin-inline-start: auto; }
-  .management-page .management-content { grid-area: 2 / 1 / 3 / -1; padding-top: 22px; }
+@container office-workspace (max-width: 810px) {
   .management-content .management-grid { grid-template-columns: minmax(0, 1fr); }
 }

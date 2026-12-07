@@ -421,6 +421,17 @@ async function evaluateVersionInput(
   return { evidenceIds, evaluation, inputSnapshot, previewHash }
 }
 
+export function valueLossPartCatalog(vehicleGroupCode: ValueLossVehicleGroupCode) {
+  return trafficValueLossPartCatalogResponseSchema.parse({
+    ruleIdentity: realMarketValueLossRuleSnapshot.identity,
+    vehicleGroupCode,
+    parts: listRealMarketPartRules(realMarketValueLossRuleSnapshot, vehicleGroupCode).map(item => ({
+      stableRuleId: item.stableId, label: item.sourceLabel, sourceTable: item.sourceTable,
+      sourceRow: item.sourceRow, supportedOperations: item.operationCapabilities, coefficients: item.coefficients,
+    })),
+  })
+}
+
 export function createTrafficValueLossStore(pool: pg.Pool): TrafficValueLossStore {
   const audit = createAuditService()
   return {
@@ -491,18 +502,7 @@ export function createTrafficValueLossStore(pool: pg.Pool): TrafficValueLossStor
         [organizationId, caseId],
       )
       if ((exists.rowCount ?? 0) === 0) return undefined
-      return trafficValueLossPartCatalogResponseSchema.parse({
-        ruleIdentity: realMarketValueLossRuleSnapshot.identity,
-        vehicleGroupCode,
-        parts: listRealMarketPartRules(realMarketValueLossRuleSnapshot, vehicleGroupCode).map((item) => ({
-          stableRuleId: item.stableId,
-          label: item.sourceLabel,
-          sourceTable: item.sourceTable,
-          sourceRow: item.sourceRow,
-          supportedOperations: item.operationCapabilities,
-          coefficients: item.coefficients,
-        })),
-      })
+      return valueLossPartCatalog(vehicleGroupCode)
     },
     async createVersion(actor: Actor, caseId: string, input: TrafficValueLossVersionCreateRequest, idem: Idempotency) {
       return idempotentWrite(pool, actor, caseId, idem, 201, async (client) => {

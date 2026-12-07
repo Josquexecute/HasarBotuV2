@@ -33,6 +33,7 @@ import { registerTextExtractionRoutes } from './text-extractions/index.js'
 import { registerPolicyOcrRoutes } from './policy-ocr/index.js'
 import { registerPolicyAiRoutes, type PolicyAiProviderRegistry } from './policy-ai/index.js'
 import { registerTrafficValueLossRoutes } from './traffic-value-loss/index.js'
+import { registerValueLossApplicationRoutes } from './value-loss-applications/routes.js'
 import { registerDashboardRoutes } from './dashboard/index.js'
 import { registerCaseOperationsRoutes } from './case-operations/index.js'
 import { registerFeeRoutes } from './fees/index.js'
@@ -192,6 +193,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       providers: options.policyAiProviders ?? { get: () => undefined, list: () => [] },
     })
     registerTrafficValueLossRoutes(app, { pool: options.auth.pool })
+    registerValueLossApplicationRoutes(app, options.auth.pool, options.caseFiles)
     registerDashboardRoutes(app, {
       pool: options.auth.pool,
       clock: options.clock ?? systemClock,

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionContext, type SessionContextValue } from '../../app/sessionContext'
@@ -31,6 +31,36 @@ async function fill() {
 const calculate = () => userEvent.click(screen.getByRole('button', { name: 'Hesapla' }))
 
 describe('automatic value loss calculator', () => {
+  it('applies the confirmed year and mileage to the live draft while preserving manual values', async () => {
+    const current = { ...sourceCase(), caseId: 'research-prefill', plate: '34TST47', eksist: undefined }
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, options) => {
+      if (!options?.body) return Response.json({
+        kind: 'listed', rootName: 'Vaka', locationVersion: 1,
+        entries: [{ kind: 'file', name: 'Eksper.pdf', size: 1000, modifiedAt: null }],
+      })
+      const confirmed = JSON.parse(String(options.body)).confirmCaseVehicle
+      return Response.json({
+        sha256: 'a'.repeat(64), target: confirmed ? 'matched' : 'review', accidentDate: current.lossDate,
+        accidentDateConflict: false, pendingRegions: 0, vehicles: [{ role: 'victim', selected: confirmed, page: 2 }],
+        fields: confirmed ? [{ key: 'modelYear', value: '2014', page: 2 }, { key: 'mileage', value: '232238', page: 2 }] : [],
+      })
+    })
+    try {
+      render(view(fixture(), current))
+      fireEvent.change(screen.getByLabelText('Model yılı'), { target: { value: ' ' } })
+      fireEvent.change(screen.getByLabelText('Kilometre'), { target: { value: ' ' } })
+      fireEvent.change(screen.getByLabelText('Rayiç bedeli (TL)'), { target: { value: '1.100.000' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Araştırma ve Otomasyon' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Dosyadan eksper raporu seç' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Eksper.pdf' }))
+      fireEvent.click(await screen.findByRole('button', { name: '34TST47 plakalı dosya aracını doğrula' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Doğrulanan bilgileri hesaba al' }))
+      const form = within(screen.getByRole('region', { name: 'Dosya bilgileri ve eksik hesap girdileri' }))
+      expect(form.getByLabelText('Model yılı')).toHaveValue('2014')
+      expect(form.getByLabelText('Kilometre')).toHaveValue('232238')
+      expect(form.getByLabelText('Rayiç bedeli (TL)')).toHaveValue('1.100.000')
+    } finally { request.mockRestore() }
+  })
   it('updates the base and part amounts without saving the evolving draft', async () => {
     const port = {
       ...fixture(),

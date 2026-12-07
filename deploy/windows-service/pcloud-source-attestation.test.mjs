@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import {
@@ -70,6 +72,42 @@ async function buildFixture(context, { caseInsensitiveFileNames = false } = {}) 
 
   return { temporaryRoot, topLevelFolderName, caseRelativePath, sourceCaseRoot, databasePath, fileABytes, fileBBytes }
 }
+
+test('scoped CLI hashes one independent source and files it under its verified account', async context => {
+  const fixture = await buildFixture(context)
+  const peerRoot = path.join(fixture.temporaryRoot, 'independent-mirror')
+  await mkdir(peerRoot)
+  await writeFile(path.join(peerRoot, 'ruhsat.pdf'), fixture.fileABytes)
+  await writeFile(path.join(fixture.sourceCaseRoot, 'unregistered.pdf'), 'leave this unexamined')
+  const database = new DatabaseSync(fixture.databasePath)
+  database.exec(`CREATE TABLE setting(id TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO setting VALUES ('userid','8100');
+    CREATE TABLE task(itemid INTEGER, localitemid INTEGER, newitemid INTEGER);
+    CREATE TABLE fstask(fileid INTEGER);`)
+  database.close()
+  const store = path.join(fixture.temporaryRoot, 'attestations')
+  const scope = { path: fixture.caseRelativePath, folderId: '200', accountId: '8100', fileName: 'ruhsat.pdf', peerRoot }
+  const args = [
+    '--source-case-root', fixture.sourceCaseRoot, '--pcloud-db', fixture.databasePath,
+    '--top-level-folder-name', fixture.topLevelFolderName, '--case-relative-path', fixture.caseRelativePath,
+    '--attestation-store', store, '--attested-by', 'test-admin', '--value-loss-path', scope.path,
+    '--value-loss-folder-id', scope.folderId, '--value-loss-account-id', scope.accountId,
+    '--value-loss-file', scope.fileName, '--value-loss-peer-root', scope.peerRoot,
+  ]
+  const generator = fileURLToPath(new URL('./generate-pcloud-source-attestation.mjs', import.meta.url))
+  const processResult = spawnSync(process.execPath, [generator, ...args], { encoding: 'utf8' })
+  assert.equal(processResult.status, 0, processResult.stderr || processResult.stdout)
+  assert.equal(JSON.parse(processResult.stdout).Records.length, 1)
+  assert.equal(await readAttestationRecord(store, '5001', '-123456789012345'), null)
+  assert.equal((await readAttestationRecord(path.join(store, 'pcloud-account-8100'), '5001', '-123456789012345')).RelativePath,
+    path.win32.join(fixture.caseRelativePath, scope.fileName))
+  await assert.rejects(buildAttestationRecords({ ...fixture, attestedBy: 'test-admin', valueLossSource: { ...scope, peerRoot: fixture.sourceCaseRoot } }),
+    /SOURCE_AND_PEER_MUST_DIFFER/u)
+  await assert.rejects(buildAttestationRecords({ ...fixture, attestedBy: 'test-admin', valueLossSource: { ...scope, accountId: '8101' } }),
+    /PCLOUD_ACCOUNT_IDENTITY_MISMATCH/u)
+  await writeFile(path.join(peerRoot, scope.fileName), 'X'.repeat(fixture.fileABytes.length))
+  await assert.rejects(buildAttestationRecords({ ...fixture, attestedBy: 'test-admin', valueLossSource: scope }), /PCLOUD_VALUE_LOSS_PEER_CONTENT_MISMATCH/u)
+})
 
 test('batch attestation preserves real file hashes across two source cases', async (context) => {
   const fixture = await buildFixture(context)

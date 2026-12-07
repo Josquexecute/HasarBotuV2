@@ -11,14 +11,16 @@ import { buildAttestationRecords, writeAttestationRecord } from './pcloud-source
 // pcloud-maintenance-window-gate.mjs / pcloud-post-sync-diff-forensics.mjs.
 
 function parseArguments(argv) {
-  const allowed = new Set([
+  const required = [
     '--source-case-root',
     '--pcloud-db',
     '--top-level-folder-name',
     '--case-relative-path',
     '--attestation-store',
     '--attested-by',
-  ])
+  ]
+  const scoped = ['--value-loss-path', '--value-loss-folder-id', '--value-loss-account-id', '--value-loss-file', '--value-loss-peer-root']
+  const allowed = new Set([...required, ...scoped])
   const values = new Map()
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index]
@@ -35,7 +37,8 @@ function parseArguments(argv) {
     }
     values.set(key, value)
   }
-  for (const key of allowed) {
+  const scopedMode = scoped.some(key => values.has(key))
+  for (const key of scopedMode ? allowed : required) {
     if (!values.has(key)) {
       const error = new Error('ARGUMENT_MISSING')
       error.safeCode = 'ARGUMENT_MISSING'
@@ -49,6 +52,8 @@ function parseArguments(argv) {
     caseRelativePath: values.get('--case-relative-path'),
     attestationStoreDirectory: values.get('--attestation-store'),
     attestedBy: values.get('--attested-by'),
+    ...(scopedMode ? { valueLossSource: { path: values.get('--value-loss-path'), folderId: values.get('--value-loss-folder-id'),
+      accountId: values.get('--value-loss-account-id'), fileName: values.get('--value-loss-file'), peerRoot: values.get('--value-loss-peer-root') } } : {}),
   }
 }
 
@@ -61,10 +66,12 @@ async function main() {
   try {
     const args = parseArguments(process.argv.slice(2))
     const records = await buildAttestationRecords(args)
+    const store = args.valueLossSource ? path.join(args.attestationStoreDirectory, 'pcloud-account-' + args.valueLossSource.accountId)
+      : args.attestationStoreDirectory
     const written = []
     for (const record of records) {
       // Sequential writes keep each record independently hash-verified on publication.
-      const ref = await writeAttestationRecord(args.attestationStoreDirectory, record)
+      const ref = await writeAttestationRecord(store, record)
       written.push({ RelativePath: record.RelativePath, FileId: record.FileId, ...ref })
     }
     emit({

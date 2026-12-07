@@ -12,6 +12,7 @@ export interface WorkspaceProvisionResult {
 }
 
 type WorkspacePayload = Extract<JobPayload, { readonly kind: 'workspace' }>
+type WorkspacePlacement = Pick<WorkspacePayload, 'relativePath' | 'workspaceId'> & { readonly requiredSubdirectories: readonly string[] }
 
 export interface WorkspaceProvisionHooks {
   /** Test ve ilerleme bildirimi için; üretimde dosya yolu dışarı taşınmaz. */
@@ -87,7 +88,7 @@ async function ensureDirectoryChain(
  */
 export async function provisionCaseWorkspace(
   rootAbsolute: string,
-  payload: WorkspacePayload,
+  payload: WorkspacePlacement,
   hooks: WorkspaceProvisionHooks = {},
 ): Promise<WorkspaceProvisionResult> {
   const health = await probeRootHealth(rootAbsolute)

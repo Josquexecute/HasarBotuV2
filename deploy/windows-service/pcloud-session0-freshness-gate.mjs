@@ -10,7 +10,8 @@ import {
   getTaskReferenceCount,
   resolveFolderIdByRelativeDirParts,
 } from './pcloud-post-sync-diff-forensics.mjs'
-import { enumerateFilesRecursive, isTemporarySourceEntry, readAttestationRecord, resolveTopLevelFolderId } from './pcloud-source-attestation.mjs'
+import { enumerateFilesRecursive, isTemporarySourceEntry, readAttestationRecord, resolveTopLevelFolderId, resolveValueLossFolder,
+  resolveValueLossSourceScope, validValueLossProviderPath } from './pcloud-source-attestation.mjs'
 
 // Session-0-safe per-case freshness gate (HB-2026-167, Karar 1 -- approved
 // architecture, replacing the P:\-dependent pcloud-case-reconciliation.mjs
@@ -110,7 +111,23 @@ function enumerateDbFilesUnderFolder(database, folderId) {
   })).filter((entry) => !entry.relativePath.split(/[\\/]+/).some(isTemporarySourceEntry))
 }
 
-async function checkEmptyWorkspace({ targetCaseRoot, databasePath, topLevelFolderName, caseRelativePath, requireAbsent = false, workspaceId }) {
+function resolveScopedTop(database, topLevelFolderName, scope) {
+  if (!scope) return resolveTopLevelFolderId(database, topLevelFolderName)
+  const { top, folder } = resolveValueLossSourceScope(database, topLevelFolderName, scope)
+  if (scope.syncRoot) {
+    const normalize = value => {
+      const resolved = path.resolve(value)
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    }
+    const matches = database.prepare('SELECT localpath FROM syncfolder WHERE folderid = ? AND synctype = 3').all(BigInt(folder))
+      .filter(row => typeof row.localpath === 'string' && path.isAbsolute(row.localpath)
+        && normalize(row.localpath) === normalize(scope.syncRoot))
+    assert(matches.length === 1, 'PCLOUD_SYNC_ROOT_UNVERIFIED')
+  }
+  return top
+}
+
+async function checkEmptyWorkspace({ targetCaseRoot, databasePath, topLevelFolderName, caseRelativePath, requireAbsent = false, workspaceId, valueLossScope }) {
   const parts = caseRelativePath.split(/[\\/]/)
   assert(parts.every(part => part && part !== '.' && part !== '..' && !/[<>:"|?*\x00-\x1f]/.test(part) && !/[. ]$/.test(part)), 'CASE_RELATIVE_PATH_INVALID')
   const nameKey = name => name.normalize('NFC').toUpperCase()
@@ -141,7 +158,7 @@ async function checkEmptyWorkspace({ targetCaseRoot, databasePath, topLevelFolde
   }
   const localContent = await hasLocalContent(targetCaseRoot)
   const remoteContent = await withConsistentPcloudDatabase(databasePath, database => {
-    let folderId = resolveTopLevelFolderId(database, topLevelFolderName)
+    let folderId = resolveScopedTop(database, topLevelFolderName, valueLossScope)
     // Folder tasks (including pending deletes/moves) cannot be treated as an
     // empty, stable namespace. Unrelated cases do not block provisioning.
     const fstaskColumns = database.prepare('PRAGMA table_info(fstask)').all().map(row => row.name)
@@ -188,6 +205,8 @@ export async function determineSessionSafeCaseStatus({
   operation,
   workspaceId,
   expectedSourceFolderId,
+  valueLossScope,
+  archiveFile,
 }) {
   assert(typeof targetCaseRoot === 'string' && targetCaseRoot.length > 0, 'TARGET_CASE_ROOT_REQUIRED')
   assert(typeof databasePath === 'string' && databasePath.length > 0, 'DATABASE_PATH_REQUIRED')
@@ -197,6 +216,19 @@ export async function determineSessionSafeCaseStatus({
   assert(operation === undefined || operation === 'workspace' || operation === 'file_destination', 'OPERATION_INVALID')
   assert(workspaceId === undefined || (operation === 'workspace' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId)), 'WORKSPACE_IDENTITY_INVALID')
   assert(expectedSourceFolderId === undefined || (operation === undefined && /^[0-9]+$/u.test(expectedSourceFolderId)), 'PCLOUD_FOLDER_IDENTITY_INVALID')
+  if (valueLossScope) {
+    const { path: scope, folderId, accountId, syncRoot } = valueLossScope
+    assert(validValueLossProviderPath(scope) && validValueLossProviderPath(caseRelativePath)
+      && /^[1-9][0-9]*$/u.test(folderId) && /^[1-9][0-9]*$/u.test(accountId)
+      && (caseRelativePath === scope || caseRelativePath.startsWith(scope + '/')), 'PCLOUD_VALUE_LOSS_SCOPE_INVALID')
+    if (syncRoot) {
+      const expected = path.resolve(syncRoot, caseRelativePath.slice(scope.length).replace(/^\//u, ''))
+      assert(path.isAbsolute(syncRoot) && path.relative(expected, path.resolve(targetCaseRoot)) === '', 'PCLOUD_SYNC_ROOT_UNVERIFIED')
+    }
+  }
+  assert(archiveFile === undefined || (valueLossScope && !operation && !valueLossScope.syncRoot
+    && typeof archiveFile === 'string' && /^[^\\/<>:"|?*\x00-\x1f]+\.pdf$/iu.test(archiveFile)
+    && !CONFLICT_NAME_PATTERN.test(archiveFile)), 'PCLOUD_ARCHIVE_FILE_INVALID')
 
   // Provisioning only adds directories. An absent/empty tree has no content
   // revision to attest. Check both inventories before allowing this limited
@@ -209,7 +241,8 @@ export async function determineSessionSafeCaseStatus({
   // Require absence in both inventories and idle, conflict-free ancestors;
   // existing destinations still pass through the full content gate below.
   if (operation === 'workspace' || absentDestination) {
-    const empty = await checkEmptyWorkspace({ targetCaseRoot, databasePath, topLevelFolderName, caseRelativePath, requireAbsent: absentDestination, workspaceId })
+    const empty = await checkEmptyWorkspace({ targetCaseRoot, databasePath, topLevelFolderName, caseRelativePath,
+      requireAbsent: absentDestination, workspaceId, valueLossScope })
     if (empty) return {
       SchemaVersion: 'hasarbotu-pcloud-session0-freshness-gate/1.0.0',
       GeneratedAtUtc: new Date().toISOString(), CaseRelativePath: caseRelativePath,
@@ -223,18 +256,35 @@ export async function determineSessionSafeCaseStatus({
   assert(targetStat && targetStat.isDirectory(), 'TARGET_CASE_ROOT_NOT_FOUND')
 
   const caseRelativeParts = caseRelativePath.split(/[\\/]+/).filter((part) => part.length > 0)
-  const targetFiles = await enumerateFilesRecursive(targetCaseRoot)
+  const targetFiles = archiveFile
+    ? [{ fullPath: path.join(targetCaseRoot, archiveFile), relativePath: archiveFile }]
+    : await enumerateFilesRecursive(targetCaseRoot)
+  if (archiveFile) {
+    const info = await lstat(targetFiles[0].fullPath)
+    assert(info.isFile() && !info.isSymbolicLink() && info.nlink === 1
+      && info.size <= 24 * 1024 * 1024, 'PCLOUD_ARCHIVE_FILE_INVALID')
+  }
 
   // ONE consistent DB snapshot covers conflict-name detection AND every
   // file's DB row resolution -- a single point-in-time view, not one
   // snapshot per file.
   const dbContext = await withConsistentPcloudDatabase(databasePath, (database) => {
-    const topId = resolveTopLevelFolderId(database, topLevelFolderName)
-    const caseFolderId = resolveFolderIdByRelativeDirParts(database, topId, caseRelativeParts)
+    const topId = resolveScopedTop(database, topLevelFolderName, valueLossScope)
+    const resolveFolder = valueLossScope ? resolveValueLossFolder : resolveFolderIdByRelativeDirParts
+    const caseFolderId = resolveFolder(database, topId, caseRelativeParts)
     assert(caseFolderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
     assert(expectedSourceFolderId === undefined || String(caseFolderId) === expectedSourceFolderId, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
-    const conflictNames = findAllConflictNames(database, caseFolderId)
-    const dbFiles = enumerateDbFilesUnderFolder(database, caseFolderId)
+    const conflictNames = archiveFile
+      ? database.prepare('SELECT name FROM file WHERE parentfolderid = ?').all(BigInt(caseFolderId))
+        .map(row => row.name).filter(name => CONFLICT_NAME_PATTERN.test(name))
+      : findAllConflictNames(database, caseFolderId)
+    const selected = archiveFile
+      ? database.prepare('SELECT CAST(id AS TEXT) AS id_text, CAST(hash AS TEXT) AS hash_text FROM file WHERE parentfolderid = ? AND name = ?')
+        .all(BigInt(caseFolderId), archiveFile) : []
+    assert(selected.length <= 1, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
+    const dbFiles = archiveFile
+      ? selected.map(row => ({ relativePath: archiveFile, fileId: row.id_text, pCloudHash: row.hash_text }))
+      : enumerateDbFilesUnderFolder(database, caseFolderId)
     const dbFilesByRelativePath = new Map(dbFiles.map((entry) => [entry.relativePath, entry]))
 
     const resolutions = []
@@ -284,6 +334,7 @@ export async function determineSessionSafeCaseStatus({
       PCloudHash: missing.pCloudHash,
     })
   }
+  let archiveSha256
   for (const resolution of dbContext.resolutions) {
     if (!resolution.found) {
       entries.push({
@@ -294,8 +345,13 @@ export async function determineSessionSafeCaseStatus({
       continue
     }
 
+    if (valueLossScope && resolution.taskReferenceCount > 0) {
+      entries.push({ RelativePath: resolution.file.relativePath, FileStatus: 'syncing', Reason: 'FILE_LIVE_TASK' })
+      continue
+    }
     const targetSha256 = await fileSha256(resolution.file.fullPath)
-    const attestation = await readAttestationRecord(attestationStoreDirectory, resolution.fileId, resolution.pCloudHash)
+    const store = valueLossScope ? path.join(attestationStoreDirectory, 'pcloud-account-' + valueLossScope.accountId) : attestationStoreDirectory
+    const attestation = await readAttestationRecord(store, resolution.fileId, resolution.pCloudHash)
 
     if (attestation === null) {
       if (resolution.taskReferenceCount > 0) {
@@ -320,6 +376,7 @@ export async function determineSessionSafeCaseStatus({
     }
 
     if (attestation.Sha256 === targetSha256) {
+      if (archiveFile) archiveSha256 = targetSha256
       entries.push({
         RelativePath: resolution.file.relativePath,
         FileStatus: 'ready',
@@ -356,6 +413,7 @@ export async function determineSessionSafeCaseStatus({
     GeneratedAtUtc: new Date().toISOString(),
     CaseRelativePath: caseRelativePath,
     CaseFolderId: String(dbContext.caseFolderId),
+    ...(archiveSha256 ? { ArchiveSha256: archiveSha256 } : {}),
     CaseStatus: caseStatus,
     Entries: entries,
     ConflictNamesFound: dbContext.conflictNames,
@@ -383,6 +441,11 @@ function parseArguments(argv) {
     '--operation',
     '--workspace-id',
     '--expected-source-folder-id',
+    '--value-loss-path',
+    '--value-loss-folder-id',
+    '--value-loss-account-id',
+    '--value-loss-sync-root',
+    '--value-loss-archive-file',
   ])
   const values = new Map()
   for (let index = 0; index < argv.length; index += 2) {
@@ -392,7 +455,7 @@ function parseArguments(argv) {
     assert(!values.has(key), 'ARGUMENT_DUPLICATE')
     values.set(key, value)
   }
-  for (const key of allowed) if (!['--operation', '--workspace-id', '--expected-source-folder-id'].includes(key)) assert(values.has(key), 'ARGUMENT_MISSING')
+  for (const key of allowed) if (!key.startsWith('--value-loss-') && !['--operation', '--workspace-id', '--expected-source-folder-id'].includes(key)) assert(values.has(key), 'ARGUMENT_MISSING')
   return {
     targetCaseRoot: values.get('--target-root'),
     topLevelFolderName: values.get('--top-level-folder-name'),
@@ -402,6 +465,11 @@ function parseArguments(argv) {
     operation: values.get('--operation'),
     workspaceId: values.get('--workspace-id'),
     expectedSourceFolderId: values.get('--expected-source-folder-id'),
+    archiveFile: values.get('--value-loss-archive-file'),
+    valueLossScope: [...values.keys()].some(key => key.startsWith('--value-loss-')) ? {
+      path: values.get('--value-loss-path'), folderId: values.get('--value-loss-folder-id'),
+      accountId: values.get('--value-loss-account-id'), syncRoot: values.get('--value-loss-sync-root'),
+    } : undefined,
   }
 }
 

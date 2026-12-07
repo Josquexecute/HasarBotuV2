@@ -146,7 +146,7 @@ if (assistant && context) {
     wake()
   })
   const greetOnHover = () => {
-    if (cat) { if (!document.hidden) cat.activity(); return }
+    if (cat) return
     if (still() || disposed || document.hidden || gestures.sleeping) return
     gestures.hovered = true
     gestures.activity()
@@ -156,7 +156,10 @@ if (assistant && context) {
   const leave = () => { window.clearTimeout(hoverTimer); gestures.hovered = false; cat?.leave() }
   const pet = event => { if (!document.hidden) cat?.pointer(event) }
   const press = (event) => {
-    if (cat) { if (event.button === 0 && !document.hidden) cat.activity(); return }
+    if (cat) {
+      if (event.button === 0 && !document.hidden) { cat.activity(); cat.pet(0) }
+      return
+    }
     if (event.button === 0 && still() && !disposed && !document.hidden) {
       gestures.activity(true)
       gestures.reset()
@@ -172,7 +175,7 @@ if (assistant && context) {
   }
   const activate = (event) => {
     if (event.detail !== 0 || disposed || document.hidden) return
-    if (cat) { cat.activity(); return }
+    if (cat) { cat.activity(); cat.pet(0); return }
     if (still()) { gestures.activity(true); gestures.reset(); draw(); return }
     gestures.press()
     button.dataset.sleeping = 'false'
@@ -191,7 +194,10 @@ if (assistant && context) {
       button.setAttribute('aria-label', value.active ? 'Son işlem hatasının açıklamasını aç' : defaultLabel)
     }
     if (cat) {
-      if (!document.hidden && value.type === 'notification') cat.notify()
+      if (document.hidden) return
+      if (value.type === 'notification') cat.notify()
+      else if (value.type === 'drag') cat.drag(value.x)
+      else if (value.type === 'release') cat.release()
       return
     }
     if (still() || disposed || document.hidden) return

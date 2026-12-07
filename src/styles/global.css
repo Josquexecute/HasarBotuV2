@@ -2399,6 +2399,9 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; b
 .value-loss-calculator > header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 20px; border-bottom:1px solid var(--border); }
 .value-loss-calculator h2 { margin:0; font-size:18px; }.value-loss-calculator header p { margin:5px 0 0; color:var(--text-secondary); font-size:12px; }.value-loss-calculator header > svg { color:var(--accent); }
 .value-loss-calculator form { padding:18px 20px; }.value-loss-calculator__fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 18px; }
+.value-loss-research__facts { gap:8px 14px; }
+.value-loss-research__facts dt { font-weight:600; }
+.value-loss-research__facts dd { margin:2px 0 0; overflow-wrap:anywhere; }
 .value-loss-calculator .form-field { display:grid; min-width:0; gap:6px; font-size:12px; }.value-loss-calculator input:not([type=checkbox]),.value-loss-calculator select { width:100%; min-width:0; min-height:38px; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--text-primary); font:inherit; }
 .value-loss-calculator input:focus,.value-loss-calculator select:focus { outline:2px solid var(--accent-soft); border-color:var(--accent); }
 .value-loss-calculator__check { display:flex; align-items:center; gap:7px; font-size:12px; }.value-loss-calculator input[type=checkbox] { accent-color:var(--accent); }

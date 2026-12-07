@@ -17,6 +17,10 @@ export function permissionForRequest(route: string,method: string): PermissionCo
   if (route === '/api/v1/me/assistant-appearance' || route === '/api/v1/me/profile' || route === '/api/v1/me/notification-preferences') return undefined
   if (method === 'GET' && (route === '/api/v1/desktop-updates/latest' || route === '/api/v1/desktop-updates/artifacts/:sha256')) return undefined
   if (!route.startsWith('/api/v1/') || /\/auth\/|\/google\//.test(route)) return undefined
+  if (/^\/api\/v1\/value-loss-applications(?:\/|$)/.test(route)) {
+    if (route.endsWith('/archive/browse') || route.endsWith('/archive/scan')) return 'case_read'
+    return ['GET','HEAD','OPTIONS'].includes(method) ? 'case_read' : 'analysis_write'
+  }
   if (route.startsWith('/api/v1/field/')) return ['GET','HEAD'].includes(method) ? 'case_read' : 'documents_write'
   if (/\/audit-events/.test(route)) return 'audit_read'
   if (/^\/api\/v1\/users(?:\/|$)/.test(route)) return 'users_admin'
@@ -37,6 +41,7 @@ export function permissionForRequest(route: string,method: string): PermissionCo
   if (/\/fees\/[^/]+\/(approve|correct)$/.test(route)) return 'fees_approve'
   if (/\/fee(?:\/|$)/.test(route)) return 'fees_write'
   if (/\/(notes|tasks|follow-up)(?:\/|$)/.test(route)) return 'operations_write'
+  if (/\/documents\/explorer\/research-(report|evidence|discover)$/.test(route)) return 'analysis_write'
   if (/\/(documents|photos)(?:\/|$)/.test(route)) return 'documents_write'
   if (/\/(policy-|traffic-value-loss|value-loss|pert|email-)/.test(route)) return /\/(approve|reject|resolve)$/.test(route) ? 'analysis_approve' : 'analysis_write'
   return 'case_write'

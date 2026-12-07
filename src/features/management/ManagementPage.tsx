@@ -11,6 +11,7 @@ import { getConfiguredDataSource, type DataSourceKind } from '../../data/ports'
 import { useSession } from '../../app/sessionContext'
 import { useUsers } from '../../data/useUsers'
 import type { RoleCodeRecord, UserCreateInput, UserSummaryRecord, UsersDataPort } from '../../data/usersPort'
+import '../../styles/office-workspace.css'
 import './management.css'
 import { useV1ImportQuarantines } from '../../data/useV1ImportQuarantines'
 import type { V1ImportQuarantineDataPort } from '../../data/v1ImportQuarantinePort'
@@ -402,10 +403,10 @@ export function ManagementPage({ usersPort, quarantinePort }: {
     .filter(group => group.items.length > 0)
 
   return (
-    <main className="page office-page management-page">
-      <header className="management-rail">
-        <h1><ShieldCheck size={23} aria-hidden="true" />Yönetim</h1>
-        <nav className="management-navigation" aria-label="Yönetim bölümleri">
+    <main className="page office-page office-workspace office-workspace-theme">
+      <header className="office-workspace-rail">
+        <h1 className="office-workspace-title"><ShieldCheck size={23} aria-hidden="true" />Yönetim</h1>
+        <nav className="office-workspace-nav" aria-label="Yönetim bölümleri">
           {sections.map(({ label, items }) => (
             <div className="management-navigation__group" key={label}>
               <span>{label}</span>
@@ -417,14 +418,14 @@ export function ManagementPage({ usersPort, quarantinePort }: {
             </div>
           ))}
         </nav>
-        <label className="management-section-select">
+        <label className="office-workspace-select">
           <span className="sr-only">Yönetim bölümü</span>
           <select value={activeTab} onChange={event => setActiveTab(event.target.value as ManagementTab)}>
             {sections.map(({ label, items }) => <optgroup key={label} label={label}>{items.map(({ tab }) => <option key={tab}>{tab}</option>)}</optgroup>)}
           </select>
         </label>
       </header>
-      <div className="office-scroll management-content" key={activeTab}>
+      <div className="office-scroll office-workspace-content management-content" key={activeTab}>
         {source === 'mock' && (
           <button className="button button--primary" type="button" onClick={() => setNotice(`${activeTab} için yeni kayıt formu mock olarak hazırlandı.`)}>
             <Plus size={15} /> Yeni Kayıt

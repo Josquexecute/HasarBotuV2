@@ -27,6 +27,14 @@ export interface FreshnessGateConfig {
   readonly attestationStoreDirectory: string
 }
 
+export interface ValueLossStorageBinding {
+  readonly physicalRoot: string
+  readonly providerTopLevel: string
+  readonly providerPath: string
+  readonly providerFolderId: string
+  readonly providerAccountId: string
+}
+
 export interface AgentConfig {
   readonly fieldPhotosEnabled?: boolean
   readonly trackingEnabled?: boolean
@@ -35,6 +43,9 @@ export interface AgentConfig {
   readonly agentSecret: string
   /** storageRootKey -> cihazdaki MUTLAK root yolu (yalnız yerel). */
   readonly roots: Readonly<Record<string, string>>
+  readonly valueLossArchiveRootKeys?: readonly string[]
+  readonly valueLossArchiveBindings?: Readonly<Record<string, ValueLossStorageBinding>>
+  readonly valueLossOutputBinding?: ValueLossStorageBinding
   readonly leaseSeconds: number
   /** Boş kuyrukta bir sonraki claim'e kadar bekleme (ms). */
   readonly pollIntervalMs: number
@@ -91,9 +102,36 @@ export function loadAgentConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Ag
     agentId: required(env, 'HASARBOTU_AGENT_ID'),
     agentSecret: required(env, 'HASARBOTU_AGENT_SECRET'),
     roots,
+    ...loadValueLossStorage(env),
     leaseSeconds: Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : 120,
     pollIntervalMs: Number.isFinite(pollIntervalMs) && pollIntervalMs > 0 ? pollIntervalMs : 5000,
     freshnessGate: loadFreshnessGateConfigFromEnv(env),
+  }
+}
+
+function loadValueLossStorage(env: NodeJS.ProcessEnv) {
+  const valueLossArchiveRootKeys = (env.HASARBOTU_VALUE_LOSS_ARCHIVE_ROOT_KEYS ?? '').split(',').map(key => key.trim()).filter(Boolean)
+  const readBinding = (input: unknown): ValueLossStorageBinding => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error()
+    const { physicalRoot, providerTopLevel, providerPath, providerFolderId, providerAccountId } = input as Record<string, unknown>
+    if (typeof physicalRoot !== 'string' || !physicalRoot.trim()
+      || typeof providerTopLevel !== 'string' || !providerTopLevel.trim()
+      || typeof providerPath !== 'string' || !providerPath.trim()
+      || typeof providerFolderId !== 'string' || !/^[1-9][0-9]*$/u.test(providerFolderId)
+      || typeof providerAccountId !== 'string' || !/^[1-9][0-9]*$/u.test(providerAccountId)) throw new Error()
+    return { physicalRoot, providerTopLevel, providerPath, providerFolderId, providerAccountId }
+  }
+  try {
+    const archives: unknown = JSON.parse(env.HASARBOTU_VALUE_LOSS_ARCHIVE_BINDINGS ?? '{}')
+    if (!archives || typeof archives !== 'object' || Array.isArray(archives)) throw new Error()
+    return {
+      valueLossArchiveRootKeys,
+      valueLossArchiveBindings: Object.fromEntries(Object.entries(archives).map(([key, value]) => [key, readBinding(value)])),
+      ...(env.HASARBOTU_VALUE_LOSS_OUTPUT_BINDING === undefined ? {}
+        : { valueLossOutputBinding: readBinding(JSON.parse(env.HASARBOTU_VALUE_LOSS_OUTPUT_BINDING)) }),
+    }
+  } catch {
+    throw new AgentConfigError('invalid HASARBOTU_VALUE_LOSS_ARCHIVE_BINDINGS or HASARBOTU_VALUE_LOSS_OUTPUT_BINDING')
   }
 }
 

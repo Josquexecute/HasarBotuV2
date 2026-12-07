@@ -1,4 +1,5 @@
 import { startDesktopDiagnostics } from './diagnostics.js'
+import { startTsbResearch } from './tsb-research.js'
 import { app, dialog, shell as electronShell } from 'electron'
 import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -146,6 +147,7 @@ async function bootstrap(): Promise<void> {
     mainWindow = shell.window
     try { startDesktopDiagnostics(shell.window,shell.origin) }
     catch { console.warn('desktop diagnostics unavailable') }
+    startTsbResearch(shell)
     progress.dispose()
     hideToTrayOnClose(app, shell.window)
     startDesktopUpdates(shell, config.apiOrigin)

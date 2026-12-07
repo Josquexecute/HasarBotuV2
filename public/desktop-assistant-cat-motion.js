@@ -14,24 +14,28 @@ export class AssistantCatMotion {
     if (reduced) {
       this.stopPaw()
       cancelAnimationFrame(this.frame)
+      this.stopBlink()
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
+      this.pose.carry = 0
     }
     this.draw()
   }
 
   resume() {
-    if (!this.pose.sleeping) this.queueSleep()
+    if (!this.pose.sleeping) { this.queueSleep(); this.queueBlink() }
     this.draw()
   }
 
   pause() {
     this.stopPaw()
+    this.stopBlink()
     clearTimeout(this.idleTimer)
     clearTimeout(this.petTimer)
     clearTimeout(this.notificationTimer)
     cancelAnimationFrame(this.frame)
     this.leave()
     this.pose.pet = this.pose.tilt = 0
+    this.pose.carry = 0
     this.pose.notification = false
   }
 
@@ -39,6 +43,7 @@ export class AssistantCatMotion {
     clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => {
       this.pose.sleeping = true
+      this.stopBlink()
       this.pose.x = this.pose.y = 0
       this.draw()
     }, idleDelay)
@@ -48,8 +53,42 @@ export class AssistantCatMotion {
     this.queueSleep()
     if (this.pose.sleeping) {
       this.pose.sleeping = false
+      this.queueBlink()
       this.draw()
     }
+  }
+
+  stopBlink() {
+    clearTimeout(this.blinkTimer)
+    this.blinkTimer = undefined
+    this.pose.blink = false
+  }
+
+  queueBlink() {
+    if (this.reduced || this.pose.sleeping || this.blinkTimer !== undefined) return
+    this.blinkTimer = setTimeout(() => {
+      this.pose.blink = true
+      this.draw()
+      this.blinkTimer = setTimeout(() => {
+        this.stopBlink()
+        this.draw()
+        this.queueBlink()
+      }, 130)
+    }, 3_500 + Math.random() * 2_500)
+  }
+
+  drag(direction) {
+    if (this.reduced) return
+    this.stopPaw()
+    this.leave()
+    this.pose.carry = direction || .01
+    this.draw()
+  }
+
+  release() {
+    if (!this.pose.carry) return
+    this.pose.carry = 0
+    this.pet(0)
   }
 
   gaze(x, y) {
@@ -65,7 +104,7 @@ export class AssistantCatMotion {
   }
 
   pointer(event) {
-    this.activity()
+    if (this.pose.sleeping || this.pose.carry) return
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
@@ -109,8 +148,7 @@ export class AssistantCatMotion {
   }
 
   tapPaw(side) {
-    if (this.reduced || this.pose.paw) return
-    this.activity()
+    if (this.reduced || this.pose.paw || this.pose.sleeping || this.pose.carry) return
     const start = performance.now()
     const animate = now => {
       const progress = Math.min(1, (now - start) / 210)

@@ -27,6 +27,8 @@ async function renderDocument(bytes: Buffer, job: PreviewJob): Promise<CaseFolde
   const workerUrl = job.format === 'pdf' ? './case-folder-pdf-worker.js' : './case-folder-office-worker.js'
   const worker = new Worker(new URL(workerUrl, import.meta.url), {
     workerData: { ...job, bytes: Uint8Array.from(bytes) },
+    // The worker is compiled JavaScript and does not need the parent process loaders.
+    execArgv: [],
     resourceLimits: { maxOldGenerationSizeMb: 128 },
   })
   activePreviews++
@@ -41,6 +43,10 @@ async function renderDocument(bytes: Buffer, job: PreviewJob): Promise<CaseFolde
   } finally {
     await worker.terminate().finally(() => { activePreviews-- })
   }
+}
+
+export function previewPdfBytes(bytes: Buffer, page: number) {
+  return renderDocument(bytes, { format: 'pdf', page })
 }
 
 export async function previewFolderFile(name: string, file: FileHandle, info: Stats, page = 1): Promise<CaseFolderPreview> {
@@ -63,7 +69,7 @@ export async function previewFolderFile(name: string, file: FileHandle, info: St
   const bytes = buffer.subarray(0, Math.min(offset, limit))
   if (text) return { kind: 'text', text: decodeText(bytes, truncated), ...(truncated ? { truncated } : {}) }
   if (truncated) return { kind: 'unsupported' }
-  if (pdf) return renderDocument(bytes, { format: 'pdf', page })
+  if (pdf) return previewPdfBytes(bytes, page)
   if (office) return renderDocument(bytes, { format: extension === '.docx' ? 'docx' : 'xlsx' })
   return { kind: 'image', src: `data:${mime};base64,${bytes.toString('base64')}` }
 }

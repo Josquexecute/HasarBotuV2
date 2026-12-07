@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { withConsistentPcloudDatabase } from './pcloud-maintenance-window-gate.mjs'
 import {
   fileSha256,
+  CONFLICT_NAME_PATTERN,
   getCurrentFileRow,
+  getTaskReferenceCount,
   resolveFolderIdByRelativeDirParts,
 } from './pcloud-post-sync-diff-forensics.mjs'
 
@@ -66,6 +68,33 @@ export function resolveTopLevelFolderId(database, topLevelFolderName) {
   ).get(topLevelFolderName)
   assert(row, 'PCLOUD_TOP_LEVEL_FOLDER_NOT_FOUND')
   return row.id_text
+}
+
+export function validValueLossProviderPath(value) {
+  return typeof value === 'string' && value.split('/').every(part => part && part !== '.' && part !== '..'
+    && !/[\\<>:"|?*\x00-\x1f]/u.test(part) && !/[. ]$/u.test(part))
+}
+
+export function resolveValueLossFolder(database, root, parts) {
+  const find = database.prepare('SELECT CAST(id AS TEXT) AS id FROM folder WHERE parentfolderid = ? AND name = ?')
+  let current = root
+  for (const part of parts) {
+    const rows = find.all(BigInt(current), part)
+    assert(rows.length <= 1, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
+    if (rows.length === 0) return null
+    current = rows[0].id
+  }
+  return current
+}
+
+export function resolveValueLossSourceScope(database, topLevelFolderName, scope) {
+  const account = database.prepare("SELECT CAST(value AS TEXT) AS id FROM setting WHERE id = 'userid'").get()
+  assert(account?.id === scope.accountId, 'PCLOUD_ACCOUNT_IDENTITY_MISMATCH')
+  const top = resolveValueLossFolder(database, 0, [topLevelFolderName])
+  assert(top !== null, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
+  const folder = resolveValueLossFolder(database, top, scope.path.split('/'))
+  assert(folder !== null && folder === scope.folderId, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
+  return { top, folder }
 }
 
 /**
@@ -158,6 +187,7 @@ export async function buildAttestationRecords({
   topLevelFolderName,
   caseRelativePath,
   attestedBy,
+  valueLossSource,
 }) {
   assert(typeof sourceCaseRoot === 'string' && sourceCaseRoot.length > 0, 'SOURCE_CASE_ROOT_REQUIRED')
   assert(typeof databasePath === 'string' && databasePath.length > 0, 'DATABASE_PATH_REQUIRED')
@@ -168,18 +198,56 @@ export async function buildAttestationRecords({
   const caseDirStat = await stat(sourceCaseRoot).catch(() => null)
   assert(caseDirStat && caseDirStat.isDirectory(), 'SOURCE_CASE_ROOT_NOT_FOUND')
 
-  const files = await enumerateFilesRecursive(sourceCaseRoot)
   const caseRelativeParts = caseRelativePath.split(/[\\/]+/).filter((part) => part.length > 0)
+  let files
+  if (valueLossSource) {
+    const { path: scope, folderId, accountId, fileName, peerRoot } = valueLossSource
+    assert(validValueLossProviderPath(scope) && validValueLossProviderPath(caseRelativePath)
+      && (caseRelativePath === scope || caseRelativePath.startsWith(scope + '/'))
+      && /^[1-9][0-9]*$/u.test(folderId) && /^[1-9][0-9]*$/u.test(accountId), 'PCLOUD_VALUE_LOSS_SCOPE_INVALID')
+    assert(validValueLossProviderPath(fileName) && !fileName.includes('/') && !isTemporarySourceEntry(fileName)
+      && !CONFLICT_NAME_PATTERN.test(fileName), 'PCLOUD_VALUE_LOSS_FILE_INVALID')
+    assert(path.isAbsolute(sourceCaseRoot) && typeof peerRoot === 'string' && path.isAbsolute(peerRoot), 'SOURCE_AND_PEER_ROOTS_REQUIRED')
+    const sourceSuffix = path.sep + path.join(topLevelFolderName, ...caseRelativeParts)
+    assert(validValueLossProviderPath(topLevelFolderName) && !topLevelFolderName.includes('/')
+      && foldWindows(path.resolve(sourceCaseRoot)).endsWith(foldWindows(sourceSuffix)), 'PCLOUD_VALUE_LOSS_SOURCE_PATH_MISMATCH')
+    const fullPath = path.join(sourceCaseRoot, fileName)
+    const peerPath = path.join(peerRoot, fileName)
+    const [sourceFile, peerFile, sourceRealPath, peerRealPath] = await Promise.all([
+      lstat(fullPath), lstat(peerPath), realpath(fullPath), realpath(peerPath),
+    ])
+    assert(sourceFile.isFile() && peerFile.isFile() && sourceFile.nlink === 1 && peerFile.nlink === 1, 'PCLOUD_VALUE_LOSS_FILE_INVALID')
+    assert(foldWindows(sourceRealPath) !== foldWindows(peerRealPath)
+      && !(sourceFile.ino && sourceFile.ino === peerFile.ino && sourceFile.dev === peerFile.dev), 'SOURCE_AND_PEER_MUST_DIFFER')
+    files = [{ relativePath: fileName, fullPath, sizeBytes: sourceFile.size, sourceFile, peerPath, peerFile }]
+  } else files = await enumerateFilesRecursive(sourceCaseRoot)
   const nowIso = new Date().toISOString()
+
+  function resolveCaseFolder(database) {
+    const topId = valueLossSource ? resolveValueLossSourceScope(database, topLevelFolderName, valueLossSource).top
+      : resolveTopLevelFolderId(database, topLevelFolderName)
+    const resolveFolder = valueLossSource ? resolveValueLossFolder : resolveFolderIdByRelativeDirParts
+    const caseFolderId = resolveFolder(database, topId, caseRelativeParts)
+    assert(caseFolderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
+    return caseFolderId
+  }
+
+  function resolveSource(database, caseFolderId, relativePath) {
+    if (valueLossSource) {
+      const rows = database.prepare('SELECT id FROM file WHERE parentfolderid = ? AND name = ?').all(BigInt(caseFolderId), relativePath)
+      assert(rows.length === 1, 'PCLOUD_FOLDER_IDENTITY_MISMATCH')
+    }
+    const resolved = resolveFileDbInfo(database, caseFolderId, relativePath)
+    if (valueLossSource) assert(getTaskReferenceCount(database, resolved.fileId) === 0, 'PCLOUD_VALUE_LOSS_FILE_SYNC_PENDING')
+    return resolved
+  }
 
   // PRE fence: one batched, consistent snapshot for the whole case.
   const dbInfoByRelativePath = await withConsistentPcloudDatabase(databasePath, (database) => {
-    const topId = resolveTopLevelFolderId(database, topLevelFolderName)
-    const caseFolderId = resolveFolderIdByRelativeDirParts(database, topId, caseRelativeParts)
-    assert(caseFolderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
+    const caseFolderId = resolveCaseFolder(database)
     const resolved = new Map()
     for (const file of files) {
-      resolved.set(file.relativePath, resolveFileDbInfo(database, caseFolderId, file.relativePath))
+      resolved.set(file.relativePath, resolveSource(database, caseFolderId, file.relativePath))
     }
     return resolved
   })
@@ -200,7 +268,9 @@ export async function buildAttestationRecords({
     )
 
     // Keep hashing sequential so each file's POST fence immediately follows its hash.
+    const peerSha256 = file.peerPath ? await fileSha256(file.peerPath) : undefined
     const sha256 = await fileSha256(file.fullPath)
+    if (peerSha256 !== undefined) assert(sha256 === peerSha256, 'PCLOUD_VALUE_LOSS_PEER_CONTENT_MISMATCH')
 
     // Test-only, opt-in-only deterministic pause between hash completion
     // and the POST re-check -- gives a test a reliable window to inject a
@@ -217,18 +287,19 @@ export async function buildAttestationRecords({
     // from a FRESH DB snapshot taken AFTER hashing completed, and re-stat
     // the source file itself, closing the race window a slow hash of a
     // large file would otherwise leave open.
-    const postDbInfo = await withConsistentPcloudDatabase(databasePath, (database) => {
-      const topId = resolveTopLevelFolderId(database, topLevelFolderName)
-      const caseFolderId = resolveFolderIdByRelativeDirParts(database, topId, caseRelativeParts)
-      assert(caseFolderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
-      return resolveFileDbInfo(database, caseFolderId, file.relativePath)
-    })
+    const postDbInfo = await withConsistentPcloudDatabase(databasePath, database => resolveSource(database, resolveCaseFolder(database), file.relativePath))
     assert(postDbInfo.fileId === dbInfo.fileId, 'IDENTITY_FENCE_FILE_ID_CHANGED_DURING_HASH')
     assert(postDbInfo.pCloudHash === dbInfo.pCloudHash, 'IDENTITY_FENCE_REVISION_CHANGED_DURING_HASH')
     assert(Number(postDbInfo.dbSizeBytes) === file.sizeBytes, 'IDENTITY_FENCE_DB_SIZE_CHANGED_DURING_HASH')
     const postStat = await stat(file.fullPath).catch(() => null)
     assert(postStat !== null, 'IDENTITY_FENCE_SOURCE_FILE_MISSING_AFTER_HASH')
     assert(postStat.size === file.sizeBytes, 'IDENTITY_FENCE_SOURCE_SIZE_CHANGED_DURING_HASH')
+    if (file.sourceFile) {
+      const sameVersion = (initial, current) => current.isFile() && current.nlink === 1 && current.dev === initial.dev
+        && current.ino === initial.ino && current.size === initial.size && current.mtimeMs === initial.mtimeMs && current.ctimeMs === initial.ctimeMs
+      assert(sameVersion(file.sourceFile, await lstat(file.fullPath)), 'IDENTITY_FENCE_SOURCE_CHANGED_DURING_HASH')
+      assert(sameVersion(file.peerFile, await lstat(file.peerPath)), 'IDENTITY_FENCE_PEER_CHANGED_DURING_HASH')
+    }
 
     records.push({
       SchemaVersion: ATTESTATION_RECORD_SCHEMA_VERSION,

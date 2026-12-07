@@ -243,6 +243,7 @@ export function resolveConfiguredDataSource(input: {
 }
 
 export function getConfiguredDataSource(): DataSourceKind {
+  if (import.meta.env.VITE_LOCAL_PILOT === '1') return 'api'
   let storedValue: string | null = null
   try {
     storedValue = window.localStorage.getItem(DATA_SOURCE_STORAGE_KEY)

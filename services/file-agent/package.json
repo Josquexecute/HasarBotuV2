@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "@hasarbotu/file-agent",
   "version": "0.0.0",
   "private": true,
@@ -19,6 +19,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./value-loss-research": {
+      "types": "./dist/value-loss-research/index.d.ts",
+      "import": "./dist/value-loss-research/index.js"
     }
   },
   "scripts": {
@@ -38,7 +42,8 @@
     "libheif-js": "1.23.5",
     "pdfjs-dist": "6.4.299",
     "saxes": "6.0.0",
-    "tesseract.js": "7.0.0"
+    "tesseract.js": "7.0.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

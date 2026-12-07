@@ -1,3 +1,5 @@
+import { parseListingUrl } from '@hasarbotu/contracts'
+
 /**
  * Harici bağlantı (openExternal) allowlist'i — SAF politika (D3).
  *
@@ -85,7 +87,27 @@ export function resolveExternalOpen(rawUrl: string): ExternalOpenDecision {
   if (url.username.length > 0 || url.password.length > 0) {
     return { action: 'deny', reason: 'credentials_present' }
   }
-  if (!EXTERNAL_HOST_ALLOWLIST.includes(url.hostname.toLowerCase())) {
+  const publicResearchPage = [
+    'https://www.tsb.org.tr/tr/kasko-deger-listesi',
+    'https://www.tsb.org.tr/tr/kasko-arsiv-listesi',
+    'https://safeoto.com/',
+  ].includes(url.href)
+  const filters = [...url.searchParams]
+  const publicListingSearch = !url.hash && (
+    (url.origin === 'https://www.arabam.com'
+      && /^\/ikinci-el\/otomobil\/[a-z0-9]+(?:-[a-z0-9]+)+$/u.test(url.pathname)
+      && filters.length <= 4 && filters.every(([key, value]) =>
+        /^(?:minYear|maxYear|minMileage|maxMileage|minkm|maxkm)$/u.test(key) && /^\d{1,7}$/u.test(value)))
+    || (url.origin === 'https://www.kimbulur.com' && /^\/vasita\/otomobil\/[a-z0-9-]+\/[a-z0-9-]+$/u.test(url.pathname)
+      && filters.length <= 8 && filters.every(([key, value]) =>
+        /^(?:yil_min|yil_max|km_min|km_max)$/u.test(key) ? /^\d{1,7}$/u.test(value)
+          : /^(?:q|yakit|vites|kasa)$/u.test(key) && value.length <= 250 && !hasControlChar(value)))
+    || (url.origin === 'https://www.sahibinden.com' && url.pathname === '/otomobil'
+      && url.searchParams.has('query_text') && filters.length <= 5 && filters.every(([key, value]) =>
+        key === 'query_text' ? value.length <= 500 && !hasControlChar(value)
+          : /^a[45]_(?:min|max)$/u.test(key) && /^\d{1,7}$/u.test(value)))
+  )
+  if (!EXTERNAL_HOST_ALLOWLIST.includes(url.hostname.toLowerCase()) && !publicResearchPage && !publicListingSearch && !parseListingUrl(url.href)) {
     return { action: 'deny', reason: 'host_not_allowed' }
   }
   // Normalizasyon sonrası uzunluk da sınırın altında kalmalıdır.
