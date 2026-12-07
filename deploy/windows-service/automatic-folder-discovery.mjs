@@ -28,6 +28,9 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     ? (await load('services/api/dist/cases/office-folder-inventory.js')).reconcileOfficeFolderInventory : undefined
   const { planSourceFolderRelocation, applySourceFolderRelocation, readTrackedFolderIdentity, readWorkspaceFolderIdentity } = await load('services/api/dist/cases/source-folder-relocation.js')
   const { completeFolderChecks, hasFolderCheckRequestedDuringScan } = await load('services/api/dist/cases/folder-recovery-store.js')
+  const { folderManagementJoin, pendingPlateCorrection, plateCorrectionIssue } = await load('services/api/dist/cases/folder-management-store.js')
+  const { createAuditService } = await load('services/api/dist/audit/service.js')
+  const audit = createAuditService()
   const { readV1Sidecar } = await load('services/api/dist/v1-import/store.js')
   const { buildV1SourceIdentityMaterial, parseSourcePlateFolderName, plateSearchKey } = await load('services/api/node_modules/@hasarbotu/domain/dist/index.js')
   const { withConsistentPcloudDatabase } = await load('tools/pcloud-maintenance-window-gate.mjs')
@@ -153,6 +156,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     const expected = new Set(['source_changed', 'source_unavailable', 'source_previous_path_exists', 'folder_relocation_operation_active',
       'folder_relocation_case_changed', 'folder_relocation_case_not_found', 'folder_relocation_location_changed', 'folder_relocation_plan_stale',
       'folder_relocation_location_in_use', 'folder_relocation_registered_identity_required', 'folder_relocation_plate_mismatch',
+      'folder_relocation_plate_correction_stale', 'folder_relocation_plate_in_use',
       'folder_relocation_content_identity_required', 'folder_relocation_content_changed', 'folder_relocation_already_registered',
       'folder_admin_required', 'folder_active_root_required', 'folder_relocation_workspace_identity_required'])
     for (const folder of discovered) {
@@ -214,6 +218,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           bindings: [{ caseId: row.case_id, sourceFolderId, relativePath: folder.relativePath,
             expectedCaseVersion: row.case_version, expectedLifecycleStatus: row.lifecycle_status, physicallyClosed: folder.physicallyUnderKapali,
             previousLocation: { id: row.location_id, storageRootKey: policy.storageRootKey, relativePath: row.relative_path, version: row.location_version },
+            ...(row.plate_correction_request_id ? { plateCorrectionRequestId: row.plate_correction_request_id } : {}),
             identity: workspaceIdentity ? { ...workspaceIdentity, manifestHash: contentIdentity.manifestHash } : contentIdentity ? { kind: 'tracked_files', manifestHash: contentIdentity.manifestHash,
               ...(contentIdentity.continuity ? { continuity: contentIdentity.continuity } : {}) } : { kind: 'registered' } }],
         })
@@ -304,14 +309,14 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         const baseline = new Set(policy.baselineSourceFolderIds)
         const registered = new Map((await pool.query(`SELECT r.source_folder_id,c.id AS case_id,c.version AS case_version,c.lifecycle_status,
           l.id AS location_id,l.relative_path,l.version AS location_version,
+          CASE WHEN ${pendingPlateCorrection} THEN m.id END plate_correction_request_id,
+          CASE WHEN ${pendingPlateCorrection} THEN ${plateCorrectionIssue} END plate_correction_issue,
           EXISTS(SELECT 1 FROM case_file_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status NOT IN ('ready','failed','stale','cancelled')) AS operation_active
           FROM case_folder_registrations r JOIN cases c ON c.organization_id=r.organization_id AND c.id=r.case_id
           JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id AND l.storage_root_key=r.storage_root_key
-          LEFT JOIN LATERAL (SELECT a.details->>'disposition' disposition FROM audit_events a
-            WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text AND a.action='case.folder_management_changed'
-            ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1) m ON true
-          WHERE r.organization_id=$1 AND r.storage_root_key=$2 AND coalesce(m.disposition,'')<>'removed'
-            AND (NOT c.is_archived OR ($3 AND (m.disposition='recovery_requested' OR coalesce((
+          ${folderManagementJoin}
+          WHERE r.organization_id=$1 AND r.storage_root_key=$2 AND coalesce(m.details->>'disposition','')<>'removed'
+            AND (NOT c.is_archived OR ($3 AND (m.details->>'disposition'='recovery_requested' OR coalesce((
               SELECT a.details->>'managedArchive' FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
                 AND a.action='case.office_inventory_reconciled' ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1),'false')='true')))`,
           [policy.organizationId, policy.storageRootKey, !!config.officeInventoryOnly])).rows.map(row => [row.source_folder_id, row]))
@@ -325,6 +330,23 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         }
         const duplicateMarkers = new Set([...markerCounts].filter(([, count]) => count > 1).map(([marker]) => marker))
         const moves = await reconcileMoves(moveInventory, ids, registered, markers, duplicateMarkers)
+        if (config.officeInventoryOnly && moveInventory.length && cloudIds.length === moveInventory.length) {
+          const pending = [...registered].filter(([, row]) => row.plate_correction_request_id)
+          if (pending.length) {
+            const pathsById = new Map([...ids].map(([path, sourceId]) => [String(sourceId), path]))
+            const issues = new Map(moves.relocationIssues.map(issue => [issue.sourceFolderId, issue.code]))
+            for (const [sourceId, row] of pending) {
+              const path = pathsById.get(sourceId)
+              const reason = issues.get(sourceId) ?? (!path ? 'folder_relocation_cloud_identity_missing'
+                : pathKey(path) === pathKey(row.relative_path) ? 'folder_relocation_plate_target_missing' : undefined)
+              if (reason && reason !== row.plate_correction_issue) await audit.record(pool, {
+                organizationId: policy.organizationId, actorUserId: policy.actorUserId,
+                action: 'case.plate_correction_deferred', entityType: 'case', entityId: row.case_id,
+                details: { correctionRequestId: row.plate_correction_request_id, reason },
+              })
+            }
+          }
+        }
         const observations = [], seen = new Set()
         let waitingForCloudIdentity = 0, settling = 0
         for (const folder of discovered) {

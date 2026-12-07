@@ -26,7 +26,9 @@ export function registerFolderRecoveryRoutes(app: FastifyInstance, { pool }: { p
     const result = await decideFolderManagement(pool, { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId: String(request.id) }, caseId.data, input.data)
     if (result === 'not_found') return reply.code(404).send(failureBody('not_found', 'Kayıt bulunamadı.', String(request.id)))
     if (result !== 'ok') return reply.code(409).send(failureBody('conflict', result === 'changed' ? 'Kayıt değişti. Bul ile güncelleyip tekrar deneyin.'
-      : result === 'active' ? 'Devam eden klasör veya fotoğraf işlemi var. Tamamlandıktan sonra tekrar deneyin.' : 'Bu işlem kaydın güncel durumuna uygun değil. Listeyi yenileyin.', String(request.id)))
+      : result === 'active' ? 'Devam eden klasör veya fotoğraf işlemi var. Tamamlandıktan sonra tekrar deneyin.'
+        : result === 'plate_owner' ? 'Doğru plaka başka bir ofis kaydında var. Klasör Bağlantıları ekranında bu plakayı arayıp dosya numaralarını karşılaştırın.'
+          : 'Bu işlem kaydın güncel durumuna uygun değil. Listeyi yenileyin.', String(request.id)))
     return reply.code(204).send()
   })
   app.get('/api/v1/administration/folder-recovery', async (request, reply) => {

@@ -11,6 +11,27 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(ty
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('operator folder recovery', () => {
+  it('requests a plate correction for an archived folder with a registered cloud identity', async () => {
+    const old = { ...row, plate: '998 - WKS123', archived: true }
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ items: [old], latestCheck: null }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(response({ items: [{ ...old, disposition: 'recovery_requested' }], latestCheck: null }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<FolderRecovery />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Plaka' }), { target: { value: '998WKS123' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bul' })) })
+    fireEvent.click(screen.getByRole('button', { name: 'Plakayı düzelt ve klasörü bağla' }))
+    const dialog = within(screen.getByRole('alertdialog'))
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Doğru plaka' }), { target: { value: '01 WKS 123' } })
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Açıklama' }), { target: { value: 'Ruhsat ile doğrulandı' } })
+    fireEvent.click(dialog.getByRole('checkbox'))
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'İşlemi onayla' })) })
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toMatchObject({
+      action: 'correct_plate', correctedPlate: '01 WKS 123', expectedVersion: 2, expectedLocationVersion: 1,
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Plaka düzeltme isteği kaydedildi')
+  })
   it('lists automatically archived foreign plates without writing or requiring a plate search', async () => {
     const fetcher = vi.fn().mockResolvedValue(response({ items: [
       { ...row, plate: '999SHGAA82', archived: true, registeredIdentity: 'workspace' },

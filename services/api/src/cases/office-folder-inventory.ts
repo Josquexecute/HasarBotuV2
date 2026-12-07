@@ -4,7 +4,7 @@ import { relativePathSchema } from '@hasarbotu/contracts'
 import { normalizeCaseStage, parseSourcePlateFolderName, plateSearchKey } from '@hasarbotu/domain'
 import { createAuditService } from '../audit/service.js'
 import { automaticFolderPolicySchema, type AutomaticFolderPolicy } from './automatic-folder-registration.js'
-import { folderManagementJoin } from './folder-management-store.js'
+import { folderManagementJoin, pendingPlateCorrection } from './folder-management-store.js'
 
 export interface OfficeFolderObservation {
   relativePath: string
@@ -42,7 +42,9 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
     if (!(await client.query('SELECT 1 FROM storage_roots WHERE organization_id=$1 AND root_key=$2 AND is_active',
       [policy.organizationId, policy.storageRootKey])).rowCount) throw new Error('folder_active_root_required')
     const rows = (await client.query(`SELECT c.id,c.plate_normalized,c.is_archived,c.lifecycle_status,c.workflow_stage,c.version,
-      l.relative_path,r.source_folder_id,m.details->>'disposition' management_disposition,
+      l.relative_path,l.verification_status,r.source_folder_id,m.details->>'disposition' management_disposition,
+      ${pendingPlateCorrection} AS correction_pending,
+      (m.details->>'action'='correct_plate' AND m.details->>'correctedPlateNormalized'=c.plate_normalized) AS correction_applied,
       EXISTS(SELECT 1 FROM case_workspace_provisionings w WHERE w.organization_id=c.organization_id
         AND w.case_id=c.id AND w.status='ready') AS ready_workspace,
       (SELECT a.details FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
@@ -69,6 +71,10 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       // Only this reconciler's archives may be automatically restored.
       if (row.management_disposition === 'removed'
         || row.is_archived && !row.previous_inventory?.managedArchive && row.management_disposition !== 'recovery_requested') continue
+      if (row.is_archived && (row.correction_pending || row.correction_applied && row.verification_status !== 'verified')) {
+        result.inventoryDeferred++
+        continue
+      }
       const observed = row.relative_path ? byPath.get(key(row.relative_path)) : undefined
       if (observed && (!row.source_folder_id || row.source_folder_id !== observed.sourceFolderId
         || registeredOwners.get(observed.sourceFolderId) !== row.id)) {

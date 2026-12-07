@@ -26,13 +26,21 @@ export const folderManagementQuerySchema = folderRecoveryQuerySchema.extend({
   archiveAudit: z.literal('true').optional(),
   after: idSchema.optional(),
 }).refine(input => Boolean(input.search) !== Boolean(input.archiveAudit) && (!input.after || Boolean(input.archiveAudit)))
-export const folderManagementDecisionSchema = z.strictObject({
-  action: z.enum(['remove', 'recover', 'dispute']),
+const folderManagementDecisionFields = {
   expectedVersion: z.number().int().positive(),
   expectedLocationVersion: z.number().int().positive().nullable(),
   reason: z.enum(['missing_folder', 'duplicate', 'wrong_link', 'other']),
   explanation: z.string().trim().min(3).max(1000),
-})
+}
+const turkishPlate = /^(0[1-9]|[1-7][0-9]|8[01])([A-Z]{1,3})([0-9]{2,4})$/
+export const folderManagementDecisionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ ...folderManagementDecisionFields, action: z.enum(['remove', 'recover', 'dispute']) }),
+  z.strictObject({ ...folderManagementDecisionFields, action: z.literal('correct_plate'),
+    expectedLocationVersion: z.number().int().positive(),
+    correctedPlate: z.string().trim().max(32).transform(value => value.toUpperCase().replace(/[\s-]+/g, ''))
+      .pipe(z.string().regex(turkishPlate)).transform(value => value.replace(turkishPlate, '$1 $2 $3')),
+  }),
+])
 export const folderManagementResponseSchema = z.strictObject({
   items: z.array(folderRecoveryResponseSchema.shape.items.element.extend({
     version: z.number().int().positive(),

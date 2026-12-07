@@ -34,6 +34,7 @@ export function FolderRecovery() {
   const [decision, setDecision] = useState<{ item: FolderManagementResponse['items'][number]; action: FolderManagementDecision['action'] } | null>(null)
   const [reason, setReason] = useState<FolderManagementDecision['reason']>('missing_folder')
   const [explanation, setExplanation] = useState('')
+  const [correctedPlate, setCorrectedPlate] = useState('')
   const [acknowledged, setAcknowledged] = useState(false)
   const [decisionError, setDecisionError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -87,8 +88,8 @@ export function FolderRecovery() {
   }
 
   function choose(item: FolderManagementResponse['items'][number], action: FolderManagementDecision['action']) {
-    setDecision({ item, action }); setReason(action === 'dispute' ? 'wrong_link' : 'missing_folder')
-    setExplanation(''); setAcknowledged(false); setDecisionError('')
+    setDecision({ item, action }); setReason(action === 'dispute' || action === 'correct_plate' ? 'wrong_link' : 'missing_folder')
+    setExplanation(''); setCorrectedPlate(''); setAcknowledged(false); setDecisionError('')
   }
 
   async function copyPath(path: string) {
@@ -100,17 +101,28 @@ export function FolderRecovery() {
 
   async function saveDecision() {
     if (!decision || !acknowledged || explanation.trim().length < 3 || controller.current) return
+    const fields = { expectedVersion: decision.item.version, reason, explanation: explanation.trim() }
+    const expectedLocationVersion = decision.item.locationVersion
+    const nextPlate = correctedPlate.trim()
+    if (decision.action === 'correct_plate' && (!expectedLocationVersion || !nextPlate)) return
+    const payload: FolderManagementDecision = decision.action === 'correct_plate'
+      ? { ...fields, action: decision.action, expectedLocationVersion: expectedLocationVersion!, correctedPlate: nextPlate }
+      : { ...fields, action: decision.action, expectedLocationVersion }
     const scanForMissingFolder = decision.action === 'dispute' && reason === 'missing_folder'
     const current = new AbortController()
     controller.current = current
     setBusy(true); setDecisionError(''); setError(''); setNotice('')
     let saved = false
     try {
-      await trackingRequest(`administration/folder-management/${encodeURIComponent(decision.item.caseId)}/decision`, {
-        action: decision.action, expectedVersion: decision.item.version, expectedLocationVersion: decision.item.locationVersion, reason, explanation: explanation.trim(),
-      } satisfies FolderManagementDecision, current.signal)
+      await trackingRequest(`administration/folder-management/${encodeURIComponent(decision.item.caseId)}/decision`, payload, current.signal)
       saved = true
       setDecision(null); setData(null)
+      if (decision.action === 'correct_plate') {
+        setSearch(nextPlate); setArchiveAudit(false)
+        setNotice('Plaka düzeltme isteği kaydedildi. Ofis taraması aynı klasörü doğruladıktan sonra kayıt açılır. Sonucu Bul ile yenileyebilir veya Kontrol et ve düzelt ile tarama isteyebilirsiniz.')
+        setData(await load(nextPlate, current.signal, false))
+        return
+      }
       if (scanForMissingFolder) {
         setChecking(true)
         await scan(search.trim(), archiveAudit, current.signal)
@@ -184,6 +196,9 @@ export function FolderRecovery() {
             <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'remove')}>Bottan kaldır</button>
           </>}
           {item.archived && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'recover')}>{item.disposition === 'removed' ? 'Kaldırmayı geri al' : 'Doğrulayarak geri getir'}</button>}
+          {item.archived && item.lifecycleStatus === 'open' && item.disposition !== 'removed' && item.sourceFolderId && item.locationVersion
+            && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations}
+              onClick={() => choose(item, 'correct_plate')}>Plakayı düzelt ve klasörü bağla</button>}
           </div>
         </details></td>
       </tr>)}</tbody>
@@ -191,22 +206,26 @@ export function FolderRecovery() {
     {data && data.items.length > 0 && <p className="folder-recovery__message">Durum son kayıtlı doğrulamayı gösterir. Aynı plakalı kayıtları dosya numarasıyla ayırt edin.</p>}
     {decision && <ModalFrame labelledBy="folder-decision-title" onClose={() => setDecision(null)} busy={busy} role="alertdialog">
       <form onSubmit={event => { event.preventDefault(); void saveDecision() }}>
-        <header className="modal-header"><h2 id="folder-decision-title">{decision.action === 'remove' ? 'Kaydı bottan kaldır' : decision.action === 'recover' ? 'Doğrulayarak geri getirme izni ver' : 'Kayıtlı klasörü yeniden doğrula'}</h2></header>
+        <header className="modal-header"><h2 id="folder-decision-title">{decision.action === 'correct_plate' ? 'Plakayı düzelt ve klasörü bağla'
+          : decision.action === 'remove' ? 'Kaydı bottan kaldır' : decision.action === 'recover' ? 'Doğrulayarak geri getirme izni ver' : 'Kayıtlı klasörü yeniden doğrula'}</h2></header>
         <div className="modal-body">
           <p><strong>{decision.item.plate} · {decision.item.officeNumber}</strong><br />{decision.item.relativePath ?? 'Klasör bağlantısı yok'}</p>
-          <p>{decision.action === 'remove' ? 'Yalnız bu kayıt tüm normal bot listelerinden kaldırılır ve tarama ile kendiliğinden geri gelmez. Diskteki klasörler, belgeler, notlar ve denetim geçmişi korunur. Kaldırılanları göstererek geri alabilirsiniz.'
+          <p>{decision.action === 'correct_plate' ? 'Ruhsattaki plakayı girin. Mevcut ofis klasörünün adı doğru plakayı taşımalı. Bot aynı pCloud klasörünü doğrulayınca dosyayı geri getirir.'
+            : decision.action === 'remove' ? 'Yalnız bu kayıt tüm normal bot listelerinden kaldırılır ve tarama ile kendiliğinden geri gelmez. Diskteki klasörler, belgeler, notlar ve denetim geçmişi korunur. Kaldırılanları göstererek geri alabilirsiniz.'
             : decision.action === 'recover' ? 'Kayıt, klasör kimliği doğrulanana kadar arşivde kalır. Ardından Kontrol et ve düzelt işlemini çalıştırın. Kapalı dosyanın iş durumu bu izinle değiştirilmez.'
               : reason === 'missing_folder'
                 ? 'Kayıtlı yol yeniden doğrulanır ve taşınmış klasörü bulmak için ofis taraması başlatılır. Bağlantı, klasör kimliği kanıtlandığında onarılır.'
                 : 'Bu bağlantıyla klasöre yeni yazma işlemleri doğrulama bekler. Arka planda kayıtlı dizinin varlığı denetlenir; yol veya dosya sahipliği değiştirilmez. Taşınan klasörleri bulmak için ayrıca Kontrol et ve düzelt işlemini kullanın.'}</p>
-          <label>Neden<select value={reason} disabled={busy} onChange={event => setReason(event.target.value as FolderManagementDecision['reason'])}>
+          {decision.action === 'correct_plate' ? <label>Doğru plaka<input value={correctedPlate} maxLength={32} required disabled={busy}
+            onChange={event => setCorrectedPlate(event.target.value)} placeholder="Örn. 01 ABC 123" /></label>
+          : <label>Neden<select value={reason} disabled={busy} onChange={event => setReason(event.target.value as FolderManagementDecision['reason'])}>
             <option value="missing_folder">Klasör bulunamıyor / silinmiş</option><option value="duplicate">Mükerrer kayıt</option><option value="wrong_link">Yanlış klasör bağlantısı</option><option value="other">Diğer / geri getirme</option>
-          </select></label>
+          </select></label>}
           <label>Açıklama<textarea value={explanation} minLength={3} maxLength={1000} required disabled={busy} onChange={event => setExplanation(event.target.value)} /></label>
           <label><input type="checkbox" checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />Plaka, dosya numarası ve klasörü karşılaştırdım; yalnız bu kayıt için işlemi onaylıyorum.</label>
           {decisionError && <p role="alert">{decisionError}</p>}
         </div>
-        <footer className="modal-footer"><button type="button" className="button button--secondary" disabled={busy} onClick={() => setDecision(null)}>Vazgeç</button><button type="submit" className="button button--primary" disabled={busy || !acknowledged || explanation.trim().length < 3}>{busy ? 'Kaydediliyor…' : 'İşlemi onayla'}</button></footer>
+        <footer className="modal-footer"><button type="button" className="button button--secondary" disabled={busy} onClick={() => setDecision(null)}>Vazgeç</button><button type="submit" className="button button--primary" disabled={busy || !acknowledged || explanation.trim().length < 3 || decision.action === 'correct_plate' && !correctedPlate.trim()}>{busy ? 'Kaydediliyor…' : 'İşlemi onayla'}</button></footer>
       </form>
     </ModalFrame>}
   </section>

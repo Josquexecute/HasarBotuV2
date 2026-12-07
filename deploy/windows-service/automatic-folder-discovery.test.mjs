@@ -9,6 +9,7 @@ import pg from 'pg'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
 import { startAutomaticFolderDiscovery } from './automatic-folder-discovery.mjs'
 import { latestCheck, requestFolderCheck } from '../../services/api/dist/cases/folder-recovery-store.js'
+import { decideFolderManagement, listFolderManagement } from '../../services/api/dist/cases/folder-management-store.js'
 import { attestationFileNameFor, writeAttestationRecord } from './pcloud-source-attestation.mjs'
 import { writeFile } from 'node:fs/promises'
 
@@ -256,6 +257,31 @@ test('real background scans discover folders, follow stable identity moves and r
     sqlite.exec("UPDATE folder SET name='34OWN123 - 2' WHERE id=200")
     assert.equal((await officeCycle()).relocated, 1)
     assert.equal((await pool.query('SELECT relative_path FROM case_locations WHERE case_id=$1', [manualCaseId])).rows[0].relative_path, renamedManualPath)
+    assert.equal((await pool.query('SELECT count(*)::int n FROM cases')).rows[0].n, caseCount)
+    await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [manualCaseId])
+    const correctionVersions = (await pool.query(`SELECT c.version AS "expectedVersion",l.version AS "expectedLocationVersion"
+      FROM cases c JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1`, [manualCaseId])).rows[0]
+    assert.equal(await decideFolderManagement(pool, { organizationId: org, actorUserId: admin, requestId: 'plate-correction-test' }, manualCaseId,
+      { ...correctionVersions, action: 'correct_plate', correctedPlate: '01 OWN 123', reason: 'wrong_link', explanation: 'Synthetic registration checked' }), 'ok')
+    const wrongPlatePath = '2026 OFİS/_EKSİK DOSYALAR/01WRG123'
+    await rename(join(source, renamedManualPath), join(source, wrongPlatePath))
+    sqlite.prepare('UPDATE folder SET name=? WHERE id=200').run('01WRG123')
+    const wrongPlateStatus = await officeCycle('ATTENTION')
+    assert.ok(wrongPlateStatus.relocationIssues.some(i => i.sourceFolderId === '200' && i.code === 'folder_relocation_plate_mismatch'))
+    const correctionStatus = await listFolderManagement(pool, org, '01OWN123', false)
+    assert.match(correctionStatus.items[0].explanation, /Bulunan klasörün adı doğru plakayla eşleşmiyor/)
+    assert.equal((await pool.query('SELECT plate_normalized FROM cases WHERE id=$1', [manualCaseId])).rows[0].plate_normalized, '34OWN123')
+    const correctedPath = '2026 OFİS/_EKSİK DOSYALAR/01OWN123'
+    await rename(join(source, wrongPlatePath), join(source, correctedPath))
+    sqlite.prepare('UPDATE folder SET name=? WHERE id=200').run('01OWN123')
+    const corrected = await officeCycle('ATTENTION')
+    assert.equal(corrected.relocated, 1)
+    assert.deepEqual((await pool.query('SELECT plate_normalized,is_archived FROM cases WHERE id=$1', [manualCaseId])).rows[0],
+      { plate_normalized: '01OWN123', is_archived: true })
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1 AND relative_path=$2", [manualCaseId, correctedPath])
+    assert.equal((await officeCycle()).restored, 1)
+    assert.deepEqual((await pool.query('SELECT plate_normalized,is_archived FROM cases WHERE id=$1', [manualCaseId])).rows[0],
+      { plate_normalized: '01OWN123', is_archived: false })
     assert.equal((await pool.query('SELECT count(*)::int n FROM cases')).rows[0].n, caseCount)
     // Legacy workspaces had no UUID marker or cloud registration before being moved.
     // Restore the original case only after every recorded file agrees at the new location.

@@ -130,6 +130,40 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
   const management = (plate: string, includeRemoved = false, cookie = adminCookie) => app.inject({
     url: '/api/v1/administration/folder-management?' + new URLSearchParams({ search: plate, includeRemoved: String(includeRemoved) }), headers: { cookie } })
   const removal = (expectedVersion = 1) => ({ action: 'remove', expectedVersion, expectedLocationVersion: 1, reason: 'duplicate', explanation: 'Synthetic duplicate without an actual office folder' })
+  it('queues an archived plate correction and applies it only to the verified registered folder', async () => {
+    const { input, caseId, fileId, plate } = await fixture()
+    const binding = input.bindings[0]!
+    await pool.query("UPDATE cases SET plate='998 - WKS123',plate_normalized='998WKS123',is_archived=true WHERE id=$1", [caseId])
+    const target = { ...binding, sourceFolderId: binding.identity.kind === 'workspace' ? binding.identity.previousSourceFolderId : '',
+      identity: { kind: 'registered' as const }, expectedCaseVersion: 2 }
+    const payload = { ...removal(), action: 'correct_plate', reason: 'wrong_link', correctedPlate: plate }
+    expect((await decision(caseId, payload, readerCookie)).statusCode).toBe(403)
+    expect((await decision(caseId, payload, foreignCookie)).statusCode).toBe(404)
+    expect((await decision(caseId, { ...payload, correctedPlate: '998WKS123' })).statusCode).toBe(400)
+    expect((await decision(caseId, payload)).statusCode).toBe(204)
+    expect((await decision(caseId, payload)).statusCode).toBe(409)
+    expect((await management(plate)).json().items).toEqual([expect.objectContaining({ caseId, archived: true, disposition: 'recovery_requested' })])
+    expect((await pool.query('SELECT plate,is_archived FROM cases WHERE id=$1', [caseId])).rows[0])
+      .toEqual({ plate: '998 - WKS123', is_archived: true })
+    const request = (await pool.query("SELECT id FROM audit_events WHERE resource_id=$1 AND action='case.folder_management_changed'", [caseId])).rows[0].id
+    await expect(planSourceFolderRelocation(pool, org, { ...input, bindings: [target] })).rejects.toThrow('folder_relocation_plate_mismatch')
+    const correctedBinding = { ...target, plateCorrectionRequestId: request }
+    await expect(planSourceFolderRelocation(pool, org, { ...input, bindings: [{ ...correctedBinding, sourceFolderId: '990001' }] }))
+      .rejects.toThrow('folder_relocation_plate_correction_stale')
+    const plan = await planSourceFolderRelocation(pool, org, { ...input, bindings: [correctedBinding] })
+    await expect(applySourceFolderRelocation(pool, actor(), plan, plan.planHash, async () => { throw new Error('source_changed') }))
+      .rejects.toThrow('source_changed')
+    expect((await pool.query('SELECT plate FROM cases WHERE id=$1', [caseId])).rows[0].plate).toBe('998 - WKS123')
+    expect(await applySourceFolderRelocation(pool, actor(), plan, plan.planHash, async () => {})).toMatchObject({ relocated: 1 })
+    await inventoryFor(caseId)
+    expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [caseId])).rows[0].is_archived).toBe(true)
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [caseId])
+    await inventoryFor(caseId)
+    expect((await pool.query('SELECT plate_normalized,is_archived FROM cases WHERE id=$1', [caseId])).rows[0])
+      .toEqual({ plate_normalized: plate, is_archived: false })
+    expect((await pool.query('SELECT relative_path FROM tracked_files WHERE id=$1', [fileId])).rows[0].relative_path)
+      .toBe(binding.previousLocation.relativePath + '/notice.pdf')
+  })
   async function inventoryFor(caseId: string) {
     const folder = (await pool.query('SELECT source_folder_id AS "sourceFolderId",source_relative_path AS "relativePath" FROM case_folder_registrations WHERE case_id=$1', [caseId])).rows[0]
     const scan = (await pool.query(`SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') scan`)).rows[0].scan

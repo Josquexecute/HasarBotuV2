@@ -7,6 +7,7 @@ import { uuidv7 } from '@hasarbotu/database'
 import { createAuditService } from '../audit/service.js'
 import { enqueueVerifyJob } from '../agent/enqueue.js'
 import { resolveFileLocations } from '../storage/file-location.js'
+import { activeFolderOperations, folderManagementJoin, pendingPlateCorrection } from './folder-management-store.js'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 export const sourceFolderRelocationSchema = z.strictObject({
@@ -19,6 +20,7 @@ export const sourceFolderRelocationSchema = z.strictObject({
     expectedCaseVersion: z.number().int().positive(),
     expectedLifecycleStatus: z.enum(['open', 'closed']),
     physicallyClosed: z.boolean(),
+    plateCorrectionRequestId: idSchema.optional(),
     previousLocation: z.strictObject({ id: idSchema, storageRootKey: storageRootKeySchema, relativePath: relativePathSchema, version: z.number().int().positive() }),
     identity: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('registered') }),
@@ -71,7 +73,7 @@ export async function readWorkspaceFolderIdentity(db: pg.Pool | pg.PoolClient, o
   return { files, manifestHash: hash(files) }
 }
 
-/** Source moves update locations only. Physical closed placement cannot authorize a business closure. */
+/** A source move follows proven identity. Only an operator decision can change a plate. */
 export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, organizationId: string, input: SourceFolderRelocation) {
   idSchema.parse(organizationId)
   const parsed = sourceFolderRelocationSchema.parse(input)
@@ -81,20 +83,31 @@ export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, or
   }
   if (!(await db.query('SELECT 1 FROM storage_roots WHERE organization_id=$1 AND root_key=$2 AND is_active', [organizationId, manifest.storageRootKey])).rowCount) fail('folder_active_root_required')
   for (const binding of manifest.bindings) {
-    const row = (await db.query('SELECT plate_normalized,lifecycle_status,version,is_archived FROM cases WHERE organization_id=$1 AND id=$2 FOR SHARE', [organizationId, binding.caseId])).rows[0]
+    const row = (await db.query(`SELECT c.plate_normalized,c.lifecycle_status,c.version,c.is_archived,
+      m.id AS management_id,m.details AS management,${pendingPlateCorrection} AS correction_pending
+      FROM cases c ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2 FOR SHARE OF c`, [organizationId, binding.caseId])).rows[0]
     if (!row) fail('folder_relocation_case_not_found')
     if (row.is_archived) {
       // The office inventory can restore its own archives after the same source ID reappears at a new path.
       const previous = (await db.query(`SELECT details FROM audit_events WHERE organization_id=$1 AND resource_id=$2
         AND action='case.office_inventory_reconciled' ORDER BY occurred_at DESC,id DESC LIMIT 1`, [organizationId, binding.caseId])).rows[0]
-      const management = (await db.query(`SELECT details->>'disposition' disposition FROM audit_events
-        WHERE organization_id=$1 AND resource_id=$2 AND action='case.folder_management_changed'
-        ORDER BY occurred_at DESC,id DESC LIMIT 1`, [organizationId, binding.caseId])).rows[0]?.disposition
+      const management = row.management?.disposition
       if (binding.identity.kind === 'v1' || management === 'removed'
         || previous?.details?.managedArchive !== true && management !== 'recovery_requested') fail('folder_relocation_case_not_found')
     }
     const plate = parseSourcePlateFolderName(binding.relativePath.split('/').at(-1)!)?.plate
-    if (!plate || plateSearchKey(plate) !== row.plate_normalized) fail('folder_relocation_plate_mismatch')
+    if (binding.plateCorrectionRequestId) {
+      const request = row.management
+      if (!row.correction_pending || row.management_id !== binding.plateCorrectionRequestId || !row.is_archived
+        || row.lifecycle_status !== 'open' || binding.physicallyClosed || binding.identity.kind !== 'registered'
+        || request.sourceFolderId !== binding.sourceFolderId || request.expectedLocationVersion !== binding.previousLocation.version
+        || request.correctedPlateNormalized === row.plate_normalized) fail('folder_relocation_plate_correction_stale')
+      if (!plate || plateSearchKey(plate) !== request.correctedPlateNormalized) fail('folder_relocation_plate_mismatch')
+      if ((await db.query('SELECT 1 FROM cases WHERE organization_id=$1 AND id<>$2 AND plate_normalized=$3 LIMIT 1',
+        [organizationId, binding.caseId, request.correctedPlateNormalized])).rowCount) fail('folder_relocation_plate_in_use')
+      if ((await db.query(`SELECT 1 FROM cases c WHERE c.organization_id=$1 AND c.id=$2 AND ${activeFolderOperations}`,
+        [organizationId, binding.caseId])).rowCount) fail('folder_relocation_operation_active')
+    } else if (row.correction_pending || !plate || plateSearchKey(plate) !== row.plate_normalized) fail('folder_relocation_plate_mismatch')
     if (row.version !== binding.expectedCaseVersion || row.lifecycle_status !== binding.expectedLifecycleStatus) fail('folder_relocation_case_changed')
     const closed = binding.relativePath.split('/').slice(0, -1).some(p => p.toLocaleUpperCase('tr').startsWith('KAPALI'))
     if (closed !== binding.physicallyClosed) fail('folder_relocation_placement_mismatch')
@@ -189,8 +202,23 @@ export async function applySourceFolderRelocation(pool: pg.Pool, actor: Actor,
     if ((await planSourceFolderRelocation(client, actor.organizationId, plan.manifest)).planHash !== approvedHash) fail('folder_relocation_plan_stale')
     const audit = createAuditService()
     for (const binding of plan.manifest.bindings) {
-      if (binding.identity.kind === 'reviewed_recreation' || binding.identity.kind === 'workspace') await verifySource(binding, plan.manifest.storageRootKey)
+      if (binding.identity.kind === 'reviewed_recreation' || binding.identity.kind === 'workspace' || binding.plateCorrectionRequestId) {
+        await verifySource(binding, plan.manifest.storageRootKey)
+      }
       const previous = binding.previousLocation, version = previous.version + 1
+      if (binding.plateCorrectionRequestId) {
+        const request = (await client.query('SELECT actor_user_id,details FROM audit_events WHERE organization_id=$1 AND id=$2',
+          [actor.organizationId, binding.plateCorrectionRequestId])).rows[0]
+        const changed = await client.query(`UPDATE cases SET plate=$3,plate_normalized=$4,version=version+1,updated_at=now()
+          WHERE organization_id=$1 AND id=$2 AND version=$5 AND is_archived RETURNING version`,
+        [actor.organizationId, binding.caseId, request.details.correctedPlate, request.details.correctedPlateNormalized, binding.expectedCaseVersion])
+        if (changed.rowCount !== 1) fail('folder_relocation_case_changed')
+        await audit.record(client, { ...actor, action: 'case.plate_folder_corrected', entityType: 'case', entityId: binding.caseId,
+          details: { correctionRequestId: binding.plateCorrectionRequestId, requestedByUserId: request.actor_user_id,
+            previousPlate: request.details.previousPlate, plate: request.details.correctedPlate,
+            previousRelativePath: previous.relativePath, relativePath: binding.relativePath,
+            sourceFolderId: binding.sourceFolderId, fromVersion: binding.expectedCaseVersion, toVersion: changed.rows[0].version } })
+      }
       await client.query(`UPDATE case_locations SET relative_path=$1,source='imported',verification_status='pending',version=version+1,updated_at=now()
         WHERE organization_id=$2 AND id=$3`, [binding.relativePath, actor.organizationId, previous.id])
       // Live identity + absent old path attest a completed physical move. Keep its path chain
