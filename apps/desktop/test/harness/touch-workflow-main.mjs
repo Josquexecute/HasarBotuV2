@@ -163,6 +163,7 @@ async function checkCat() {
       const rect = button.getBoundingClientRect()
       button.dispatchEvent(new PointerEvent('pointermove', {clientX: rect.left + x, clientY: rect.top + y}))
     }
+    window.kediPress = () => button.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))
     window.kediMove = move
     move(43, 44)
     move(67, 44)
@@ -178,13 +179,15 @@ async function checkCat() {
   await character(`(() => {
     const timeout = window.setTimeout
     window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 120_000 ? 150 : ms, ...args)
-    window.kediMove(60, 90)
+    window.kediPress()
     window.setTimeout = timeout
   })()`)
   await eventually(() => character(`${binding}.sleeping === "true"`), 'Kedi curls up and sleeps after the idle timer')
   const asleep = await catImage()
   await character('window.kediMove(58, 60)')
-  await eventually(async () => await character(`${binding}.sleeping === "false"`) && await catImage() !== asleep, 'Pointer interaction wakes Kedi and restores its seated pose')
+  check('Pointer movement keeps Kedi asleep', await character(`${binding}.sleeping === "true"`))
+  await character('window.kediPress()')
+  await eventually(async () => await character(`${binding}.sleeping === "false"`) && await catImage() !== asleep, 'Clicking wakes Kedi and restores its seated pose')
 
   check('isolated API creates an ordinary case notification', (await fetch(new URL('/test/cat-notification', process.env.HB_TOUCH_API), { method: 'POST' })).ok)
   await evaluate('window.dispatchEvent(new Event("tracking-updated"))')
