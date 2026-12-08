@@ -270,7 +270,7 @@ export async function startCaseFileServer(config: AgentConfig, connection: CaseF
         if (!await matchesCaseFolder(outputRoot, location.folder, location.folderIdentity, config.freshnessGate)) {
           throw new CaseFilesError(409, 'folder_identity_unverified')
         }
-        if (outputBinding && !await outputFresh(outputRoot, location.folder)) {
+        if (outputBinding && !await outputFresh(outputRoot, location.folder, 'workspace', workspaceId)) {
           throw new CaseFilesError(503, 'case_not_fresh')
         }
         const original = await currentArchivePdf(source, cancel.signal)

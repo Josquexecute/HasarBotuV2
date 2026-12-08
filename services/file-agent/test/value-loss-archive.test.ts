@@ -58,7 +58,7 @@ it('File Agent provisions only within the authorized fresh provider destination 
   database.exec('CREATE TABLE setting(id TEXT, value TEXT); INSERT INTO setting VALUES (\'userid\', \'123\');'
     + 'CREATE TABLE folder(id INTEGER, parentfolderid INTEGER, name TEXT);'
     + 'INSERT INTO folder VALUES (100, 0, \'Office\'), (200, 100, \'Pilot\');'
-    + 'CREATE TABLE file(id INTEGER, parentfolderid INTEGER, name TEXT);'
+    + 'CREATE TABLE file(id INTEGER, parentfolderid INTEGER, name TEXT, hash TEXT, size INTEGER);'
     + 'CREATE TABLE task(id INTEGER, itemid INTEGER, localitemid INTEGER, newitemid INTEGER);'
     + 'CREATE TABLE fstask(id INTEGER, fileid INTEGER);'
     + 'CREATE TABLE syncfolder(folderid INTEGER, localpath TEXT, synctype INTEGER);')
@@ -95,6 +95,22 @@ it('File Agent provisions only within the authorized fresh provider destination 
     database.exec('DELETE FROM task')
     expect((await place()).status).toBe(200)
     expect((await place()).status).toBe(200)
+    const folder = 'application-' + applicationId
+    database.prepare('INSERT INTO folder VALUES (300, 200, ?)').run(folder)
+    const research = () => fetch('http://127.0.0.1:' + port + '/value-loss-output/research', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + connection.secret, 'x-hb-office': connection.organizationId, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        applicationId, workspaceId, owner: randomUUID(),
+        source: { root: 'unbound', path: ['Report.pdf'], modifiedAt: new Date().toISOString(), size: 10 },
+        binding: { entryId: randomUUID(), reportSha256: 'a'.repeat(64), vehicleIndex: 0 },
+        operation: { action: 'market-candidates' },
+      }),
+    })
+    // An empty, verified workspace proceeds to the source check.
+    expect((await research()).status).toBe(404)
+    await writeFile(join(physicalRoot, folder, 'unverified.json'), '{}')
+    expect((await research()).status).toBe(503)
     const other = await place(randomUUID())
     expect(other.status).toBe(503)
     const output = await browseValueLossArchive(physicalRoot, [], AbortSignal.timeout(5000))
