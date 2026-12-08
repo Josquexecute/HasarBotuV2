@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
   onDeskInput: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Desk callback must be a function')
     const key = (_event: Electron.IpcRendererEvent, slot: unknown, label: unknown) => {
-      if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < -57 || (slot > 57 && slot !== 60)) return
+      if (typeof slot !== 'number' || !Number.isInteger(slot) || Math.abs(slot) > 126 || [58, 59].includes(Math.abs(slot)) || slot === -60) return
       if (slot <= 0) callback('key', slot)
       else if (typeof label === 'string' && /^[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{N}\p{P}\p{S} ]{0,31}$/u.test(label)) callback('key', slot, label)
     }

@@ -33,9 +33,9 @@ it('forwards localized keys and chords in the app and clears badges on blur', ()
   expect(send.mock.calls).toEqual([
     ['hasarbotu:assistant-key', 31, 'Ctrl+Shift+S'], ['hasarbotu:assistant-key', -31],
     ['hasarbotu:assistant-key', 24, 'Ş'], ['hasarbotu:assistant-key', -24],
-    ['hasarbotu:assistant-key', 60, 'Num 9'],
+    ['hasarbotu:assistant-key', 100, 'Num 9'],
     ['hasarbotu:assistant-key', 16, 'AltGr+@'], ['hasarbotu:assistant-key', -16],
-    ['hasarbotu:assistant-key', 60, 'F24'], ['hasarbotu:assistant-key', 0],
+    ['hasarbotu:assistant-key', 126, 'F24'], ['hasarbotu:assistant-key', 0],
   ])
 })
 
@@ -62,6 +62,23 @@ it('ignores repeated, synthetic, composition and sensitive-field presses', () =>
   input('keydown', 'KeyA', 'a', { isComposing: true })
   input('keydown', 'KeyA', 'a', { composedPath: () => [sensitive] })
   expect(send).not.toHaveBeenCalled()
+})
+
+it('gives navigation, function, modifier and keypad keys distinct physical positions and releases', () => {
+  const { input, send } = keyboardFixture()
+  const keys = [
+    ['KeyA', 'a'], ['KeyS', 's'], ['ArrowLeft', 'ArrowLeft'], ['ArrowRight', 'ArrowRight'],
+    ['F1', 'F1'], ['F2', 'F2'], ['ControlLeft', 'Control'], ['ControlRight', 'Control'],
+    ['Digit9', '9'], ['Numpad9', '9'], ['NumpadEnter', 'Enter'], ['Space', ' '],
+  ]
+  for (const [code, key] of keys) {
+    input('keydown', code, key)
+    input('keyup', code, key)
+  }
+  const slots = send.mock.calls.filter(([, slot]) => slot > 0).map(([, slot]) => slot)
+  expect(new Set(slots).size).toBe(keys.length)
+  expect(slots).not.toContain(60)
+  expect(send.mock.calls.filter(([, slot]) => slot < 0).map(([, slot]) => -slot)).toEqual(slots)
 })
 
 it('exposes only exact left and right paw payloads to the assistant renderer', () => {
@@ -92,12 +109,15 @@ it('accepts only bounded chords and all five mouse button flags', () => {
   const receive = vi.fn()
   const off = exposeInMainWorld.mock.calls[0][1].onDeskInput(receive)
   ipcRenderer.emit('hasarbotu:assistant-key', {}, 31, 'Ctrl+Shift+S')
-  ipcRenderer.emit('hasarbotu:assistant-key', {}, 60, 'Num 9')
+  ipcRenderer.emit('hasarbotu:assistant-key', {}, 100, 'Num 9')
+  ipcRenderer.emit('hasarbotu:assistant-key', {}, -100)
+  ipcRenderer.emit('hasarbotu:assistant-key', {}, 127, 'out')
+  ipcRenderer.emit('hasarbotu:assistant-key', {}, 58, 'reserved')
   ipcRenderer.emit('hasarbotu:assistant-key', {}, 31, 'one\ntwo')
   ipcRenderer.emit('hasarbotu:assistant-key', {}, 31, 'a'.repeat(33))
   ipcRenderer.emit('hasarbotu:assistant-mouse', {}, 31)
   ipcRenderer.emit('hasarbotu:assistant-mouse', {}, 32)
   off()
   ipcRenderer.emit('hasarbotu:assistant-mouse', {}, 4)
-  expect(receive.mock.calls).toEqual([['key', 31, 'Ctrl+Shift+S'], ['key', 60, 'Num 9'], ['mouse', 31]])
+  expect(receive.mock.calls).toEqual([['key', 31, 'Ctrl+Shift+S'], ['key', 100, 'Num 9'], ['key', -100], ['mouse', 31]])
 })

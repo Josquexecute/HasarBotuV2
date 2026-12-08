@@ -1,3 +1,5 @@
+import { catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
+
 // Original artwork in a 120 × 120 coordinate space shared by both renderers.
 const coats = {
   tuxedo: { fur: '#353539', shade: '#23242a', bib: '#f8efd9', iris: '#d0b05a', marks: 'blaze' },
@@ -54,42 +56,24 @@ function rgb(ctx, left, right, y) {
 }
 
 function drawDesk(ctx, pose, coat, accent) {
-  const left = 34
-  const top = 96
-  const width = 5.5
-  const rowWidths = [14, 14, 13, 13]
-  tile(ctx, 29, 94, 88, 24, 4, '#232937')
-  tile(ctx, 30, 97, 86, 19.5, 3, rgb(ctx, 30, 116, 109))
-  tile(ctx, 30, 94, 86, 21, 3, '#3d4559')
-  const paws = {}
-  const hit = (slot, x, y, span, side) => {
-    const press = pose.keys?.get(slot)?.press ?? 0
-    if (press > .025 && (!paws[side] || paws[side].press <= press)) paws[side] = { x: x + span / 2, y: y + 1.5, press }
-    tile(ctx, x, y + press, span, 3.3, .9, '#dbe5f0')
+  tile(ctx, 32, 89, 87, 29, 3.5, '#232937')
+  tile(ctx, 33, 94, 85, 22.5, 2.5, rgb(ctx, 33, 118, 111))
+  tile(ctx, 33, 89, 85, 26, 2.5, '#3d4559')
+  const presses = new Map()
+  for (const [slot, key] of pose.keys ?? []) {
+    const cap = catKeySlot(slot)
+    presses.set(cap, Math.max(presses.get(cap) ?? 0, key.press))
+  }
+  for (const { slot, x, y, width, height } of catKeyboard) {
+    const press = presses.get(slot) ?? 0
+    tile(ctx, x, y + press, width, height, .75, '#dbe5f0')
     if (press > 0) {
       ctx.globalAlpha = press
-      tile(ctx, x, y + press, span, 3.3, .9, accent)
+      tile(ctx, x, y + press, width, height, .75, accent)
       ctx.globalAlpha = 1
     }
   }
-  for (let row = 0; row < rowWidths.length; row++) {
-    for (let column = 0; column < rowWidths[row]; column++) {
-      hit(row * 14 + column + 1, left + column * width + row * .7, top + row * 3.6,
-        width - 1, column <= (row === 3 ? 6 : 5) ? 'left' : 'right')
-    }
-  }
-  tile(ctx, 34, 111, 10, 3, .9, '#b5c4d9')
-  tile(ctx, 46, 111, 8, 3, .9, '#b5c4d9')
-  hit(57, 56, 111, 34, 'right')
-  tile(ctx, 92, 111, 8, 3, .9, '#b5c4d9')
-  tile(ctx, 102, 111, 10, 3, .9, '#b5c4d9')
-  for (const [side, slot, x] of [['left', 58, 56], ['right', 59, 84]]) {
-    const press = pose.keys?.get(slot)?.press ?? 0
-    if (!paws[side] && press > .025) paws[side] = { x, y: 102, press }
-  }
-  const mouse = pose.mouse ?? 0
-  const mouseX = 16 + (pose.mouseX ?? 0) * mouse * 4
-  const mouseY = 103 + (pose.mouseY ?? 0) * mouse * 3
+  const { x: mouseX, y: mouseY } = catMouse(pose)
   ellipse(ctx, mouseX, mouseY + 1.5, 9, 11, '#232937')
   ellipse(ctx, mouseX, mouseY + .5, 8, 10, rgb(ctx, mouseX - 8, mouseX + 8, mouseY))
   ellipse(ctx, mouseX, mouseY - .7, 7, 8.1, '#3d4559')
@@ -118,23 +102,28 @@ function drawDesk(ctx, pose, coat, accent) {
       ctx.globalAlpha = 1
     }
   }
-  const mousePaw = paws.left ? 'right' : 'left'
-  if (mouse > .035 && !paws[mousePaw]) paws[mousePaw] = { x: mouseX, y: mouseY - 1, press: mouse }
   if (pose.sleeping || pose.reduced || pose.carry) return
-  for (const [side, paw] of Object.entries(paws)) {
-    const shoulder = side === 'left' ? 43 : 72
-    const x = shoulder + (paw.x - shoulder) * paw.press
-    const y = 80 + (paw.y - 84) * paw.press
+  for (const [side, paw] of Object.entries(pose.paws ?? {})) {
+    if (paw.reach <= .015) continue
+    const shoulder = side === 'left' ? 44 : 71
+    const x = paw.x
+    const y = paw.y - 3.8
+    const elbow = shoulder + (x - shoulder) * .44
+    ctx.save()
+    ctx.globalAlpha = Math.min(1, paw.reach * 1.6)
     ctx.beginPath()
-    ctx.moveTo(shoulder, 77)
-    ctx.quadraticCurveTo(shoulder + (x - shoulder) * .68, 85, x, y)
+    ctx.moveTo(shoulder - 4, 76)
+    ctx.bezierCurveTo(shoulder - 5, 86, elbow - 4, y - 8, x - 3.5, y)
+    ctx.quadraticCurveTo(x, y + 5.2, x + 3.5, y)
+    ctx.bezierCurveTo(elbow + 5, y - 9, shoulder + 6, 83, shoulder + 4, 76)
+    ctx.quadraticCurveTo(shoulder, 73, shoulder - 4, 76)
+    ctx.fillStyle = coat.fur
+    ctx.fill()
     ctx.strokeStyle = ink
-    ctx.lineWidth = 11
+    ctx.lineWidth = 1.4
     ctx.stroke()
-    ctx.strokeStyle = coat.fur
-    ctx.lineWidth = 7.8
-    ctx.stroke()
-    ellipse(ctx, x, y, 5.5, 3.9, coat.bib)
+    ellipse(ctx, x, y + .5, 3.1, 2.3, coat.bib)
+    ctx.restore()
   }
 }
 
@@ -184,6 +173,7 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   const tail = sleeping ? 'M89 92C114 100 81 104 70 101' : 'M81 95C99 99 111 84 99 73C94 68 88 73 93 78'
   if (!sleeping) {
     ctx.save()
+    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6)
     if (reaction?.kind === 'tail') {
       ctx.translate(82, 95)
       ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .62)
@@ -205,6 +195,7 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.restore()
   if (!sleeping) {
     ctx.save()
+    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.right.reach ?? 0) * 1.6)
     ctx.translate(0, reaction?.kind === 'wave' ? -16 * strength : 0)
     fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
     stroke(ctx, 'M46 101V103', shade, 1.4)

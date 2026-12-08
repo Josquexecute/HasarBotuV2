@@ -130,7 +130,9 @@ async function checkCatDesk(shell, win) {
     reduceMotion: false, character: 'cat', catCoat: 'blue-gray'
   })`))
   await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant").dataset.character === "cat"'), 'Cat character renders')
-  await win.webContents.executeJavaScript(`window.deskEvents = []; window.hasarbotuAssistant.onDeskInput((kind, value, label) => window.deskEvents.push([kind, value, label]));
+  await win.webContents.executeJavaScript(`(async () => {
+    const { catKeyboard, catKeySlot } = await import('/desktop-assistant-cat-motion.js');
+    window.deskEvents = []; window.hasarbotuAssistant.onDeskInput((kind, value, label) => window.deskEvents.push([kind, value, label]));
     window.deskPixel = (x, y) => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120
       const data = canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data
@@ -139,7 +141,11 @@ async function checkCatDesk(shell, win) {
     window.deskRegion = (x, y, width, height) =>
       Array.from({ length: width }, (_, dx) => x + dx).some(column =>
         Array.from({ length: height }, (_, dy) => y + dy).some(row => deskPixel(column, row)));
-    undefined`)
+    window.deskKeyLit = slot => {
+      const cap = catKeyboard.find(key => key.slot === catKeySlot(slot));
+      return deskRegion(Math.ceil(cap.x), Math.ceil(cap.y + 1), Math.floor(cap.width), Math.floor(cap.height));
+    };
+  })()`)
   const main = shell.window.webContents
   await main.executeJavaScript(`(() => { const field = document.createElement('input'); field.id = 'cat-desk-test'; document.body.append(field); field.focus() })()`)
   main.debugger.attach('1.3')
@@ -154,22 +160,22 @@ async function checkCatDesk(shell, win) {
       await new Promise(resolve => setTimeout(resolve, 250))
       await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-desk-typing.png'), (await win.webContents.capturePage()).toPNG())
     }
-    await until(() => win.webContents.executeJavaScript('deskPixel(43, 106) && deskPixel(76, 106)'), 'both physical keys light at once')
+    await until(() => win.webContents.executeJavaScript('deskKeyLit(30) && deskKeyLit(36)'), 'both physical keys light at once')
     check('overlapping A and J light independent physical keys without consuming text', await main.executeJavaScript('document.querySelector("#cat-desk-test").value === "aj"'))
     await keyboard('keyUp', 'KeyA', 'a')
-    await until(() => win.webContents.executeJavaScript('!deskPixel(43, 106) && deskPixel(76, 106)'), 'releasing A leaves J held')
+    await until(() => win.webContents.executeJavaScript('!deskKeyLit(30) && deskKeyLit(36)'), 'releasing A leaves J held')
     await keyboard('keyUp', 'KeyJ', 'j')
-    await until(() => win.webContents.executeJavaScript('!deskPixel(76, 106)'), 'releasing J settles the board')
+    await until(() => win.webContents.executeJavaScript('!deskKeyLit(36)'), 'releasing J settles the board')
     await keyboard('keyDown', 'Space', ' ')
     await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[2] === 'Space') &&
-      deskRegion(59, 111, 7, 5) && deskRegion(95, 19, 16, 8)`), 'Space lights the centered key and shows its own visible badge')
+      deskKeyLit(57) && deskRegion(95, 19, 16, 8)`), 'Space lights the centered key and shows its own visible badge')
     check('Space lights the centered key and shows its own visible badge', true)
     if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-space-rgb.png'), (await win.webContents.capturePage()).toPNG())
     await keyboard('keyUp', 'Space', ' ')
     await keyboard('keyDown', 'ArrowLeft', 'ArrowLeft', 37)
     await keyboard('keyUp', 'ArrowLeft', 'ArrowLeft', 37)
-    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[1] === 60 && e[2] === "←")'), 'navigation keys outside the board still receive labels')
-    check('navigation keys outside the board still receive labels', true)
+    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[1] === 91 && e[2] === "←")'), 'the arrow cluster receives its own physical key')
+    check('navigation keys light their own position and receive labels', true)
     await keyboard('keyDown', 'ControlLeft', 'Control', 17, 2)
     await keyboard('keyDown', 'ShiftLeft', 'Shift', 16, 10)
     await keyboard('rawKeyDown', 'KeyS', 'S', 83, 10)
@@ -183,6 +189,8 @@ async function checkCatDesk(shell, win) {
     await keyboard('keyDown', 'KeyO', 'ş', 222)
     await keyboard('keyUp', 'KeyO', 'ş', 222)
     await keyboard('keyDown', 'Numpad9', '9', 105)
+    await until(() => win.webContents.executeJavaScript('deskKeyLit(100) && !deskKeyLit(10)'), 'numeric 9 lights the keypad without lighting the main row')
+    check('numeric 9 and the main row use separate physical targets', true)
     await keyboard('keyUp', 'Numpad9', '9', 105)
     await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[2] === "Ş") && window.deskEvents.some(e => e[2] === "Num 9")'), 'layout characters and keypad are distinguished')
     check('localized layout characters and keypad have distinct labels', true)
@@ -199,8 +207,9 @@ async function checkCatDesk(shell, win) {
   }
   win.webContents.send('hasarbotu:assistant-mouse', 1)
   await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
-    Array.from({ length: 10 }, (_, dx) => dx + 7).some(x => [95, 96, 97, 98, 99, 100].some(y => deskPixel(x, y)))`), 'left mouse press lights the visible mouse button')
+    deskRegion(15, 93, 9, 8)`), 'left mouse press lights the visible mouse button')
   check('left click changes the cat mouse drawing', true)
+  if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-mouse-paw.png'), (await win.webContents.capturePage()).toPNG())
   for (const buttons of [2, 4, 8, 16, 31]) {
     win.webContents.send('hasarbotu:assistant-mouse', buttons)
     await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === ${buttons})`),

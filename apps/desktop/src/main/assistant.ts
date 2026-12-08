@@ -280,8 +280,8 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   const handleCatKey = (event: IpcMainEvent, slot: unknown, label: unknown) => {
     if (event.sender !== mainContents || event.senderFrame !== mainContents.mainFrame
         || !event.senderFrame?.url.startsWith(options.shell.origin + '/')) return
-    if (!catInputActive() || typeof slot !== 'number' || !Number.isInteger(slot) || slot < -57
-        || (slot > 57 && slot !== 60)) return
+    if (!catInputActive() || typeof slot !== 'number' || !Number.isInteger(slot) || Math.abs(slot) > 126
+        || [58, 59].includes(Math.abs(slot)) || slot === -60) return
     if (slot > 0) {
       if (!mainContents.isFocused() || typeof label !== 'string' || !/^[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{N}\p{P}\p{S} ]{0,31}$/u.test(label)) return
       window.webContents.send('hasarbotu:assistant-key', slot, label)

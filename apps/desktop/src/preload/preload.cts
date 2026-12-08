@@ -57,6 +57,14 @@ const catKeyRows = [
 ].map(row => row.split(' '))
 const catKeys = new Map(catKeyRows.flatMap((row, y) => row.map((code, x) => [code, y * 14 + x + 1] as const)))
 catKeys.set('Space', 57)
+const extraCatKeys = [
+  'Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12',
+  'ControlLeft MetaLeft AltLeft AltRight MetaRight ContextMenu ControlRight',
+  'PrintScreen ScrollLock Pause Insert Home PageUp Delete End PageDown ArrowUp ArrowLeft ArrowDown ArrowRight',
+  'NumLock NumpadDivide NumpadMultiply NumpadSubtract Numpad7 Numpad8 Numpad9 NumpadAdd Numpad4 Numpad5 Numpad6 Numpad1 Numpad2 Numpad3 NumpadEnter Numpad0 NumpadDecimal NumpadEqual',
+  'IntlYen IntlRo NumpadComma F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24',
+].join(' ').split(' ')
+extraCatKeys.forEach((code, index) => catKeys.set(code, 61 + index))
 const keyLabels: Readonly<Record<string, string>> = {
   ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
   Backspace: '⌫', Enter: '↵', Escape: 'Esc', Delete: 'Del', Insert: 'Ins', Tab: 'Tab',

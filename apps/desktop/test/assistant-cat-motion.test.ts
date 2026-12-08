@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const source = readFileSync(new URL('../../../public/desktop-assistant-cat-motion.js', import.meta.url), 'utf8')
-const Cat = new Function(source.replace('export class', 'class') + '; return AssistantCatMotion')()
+const { Cat, board } = new Function(source.replace(/^export /gm, '') + '; return { Cat: AssistantCatMotion, board: catKeyboard }')()
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -62,6 +62,41 @@ it('keeps overlapping keys, eases pointer movement, and clears all input on paus
   cat.pause()
   expect(cat.pose.keys.size).toBe(0)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('moves the same paw between actual keys and keeps the mouse on its own side', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  vi.stubGlobal('requestAnimationFrame', (step: FrameRequestCallback) => setTimeout(() => step(performance.now()), 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  const cat = new Cat({}, vi.fn())
+  cat.mouseButtons(1)
+  cat.deskKey(36, 'J')
+  vi.advanceTimersByTime(180)
+  expect(cat.pose.paws.left.x).toBeLessThan(30)
+  expect(cat.pose.paws.right.x).toBeGreaterThan(60)
+  cat.deskKey(30, 'A')
+  vi.advanceTimersByTime(180)
+  const a = cat.pose.paws.left.x
+  expect(a).toBeGreaterThan(34)
+  expect(cat.pose.keyBadge.label).toBe('A')
+  cat.deskKey(31, 'S')
+  vi.advanceTimersByTime(32)
+  expect(cat.pose.paws.left.x).toBeGreaterThan(a)
+  expect(cat.pose.paws.left.x).toBeLessThan(a + 4)
+  vi.advanceTimersByTime(180)
+  expect(cat.pose.paws.left.x).toBeGreaterThan(a + 3.5)
+  const center = (slot: number) => {
+    const key = board.find((key: { slot: number }) => key.slot === slot)
+    return key.x + key.width / 2
+  }
+  expect(cat.pose.paws.left.x).toBeCloseTo(center(31), 1)
+  cat.deskKey(-31)
+  vi.advanceTimersByTime(250)
+  expect(cat.pose.paws.left.x).toBeCloseTo(center(30), 1)
+  cat.deskKey(-30)
+  vi.advanceTimersByTime(250)
+  expect(cat.pose.paws.left.x).toBeLessThan(30)
+  cat.pause()
 })
 
 it('varies click and idle poses without starting reactions in reduced motion', () => {
