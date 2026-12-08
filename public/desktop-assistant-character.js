@@ -137,9 +137,9 @@ if (assistant && context) {
     gestures.work(working)
     wake()
   }
-  const unsubscribe = assistant.onGaze(({ x, y, moved }) => {
+  const unsubscribe = assistant.onGaze(({ x, y, moved, dx, dy }) => {
     if (disposed || document.hidden) return
-    if (cat) { cat.gaze(x, y, moved); return }
+    if (cat) { cat.gaze(x, y, moved, dx, dy); return }
     // Screen Y grows downwards; the engine's pitch draws positive Y upwards.
     gestures.gaze(x, -y)
     if (still() || document.hidden || gestures.sleeping) return
@@ -202,6 +202,7 @@ if (assistant && context) {
     if (cat) {
       if (document.hidden) return
       if (value.type === 'notification') cat.notify()
+      else if (value.type === 'activity') cat.desktopActivity()
       else if (value.type === 'drag') cat.drag(value.x)
       else if (value.type === 'release') cat.release()
       return

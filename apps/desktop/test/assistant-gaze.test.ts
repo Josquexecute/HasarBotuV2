@@ -3,13 +3,13 @@ import { ASSISTANT_SIZE } from '../src/main/assistant-policy.js'
 import { createAssistantGazeTracker } from '../src/main/assistant-gaze.js'
 
 afterEach(() => vi.useRealTimers())
-function fixture() {
+function fixture(interactive = false) {
   vi.useFakeTimers()
   let point = { x: ASSISTANT_SIZE / 2, y: ASSISTANT_SIZE / 2 }
   let enabled = true
   const cursor = vi.fn(() => point)
   const send = vi.fn()
-  const tracker = createAssistantGazeTracker({ enabled: () => enabled, cursor, position: () => ({ x: 0, y: 0 }), send })
+  const tracker = createAssistantGazeTracker({ enabled: () => enabled, cursor, position: () => ({ x: 0, y: 0 }), interactive: () => interactive, send })
   return { tracker, cursor, send, move: (value: typeof point) => { point = value }, disable: () => { enabled = false } }
 }
 
@@ -22,6 +22,22 @@ it('samples distant activity 75% less often while unchanged gaze sends no repeat
   expect(ui.send).toHaveBeenCalledOnce()
   ui.tracker.stop()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('reports bounded motion on a negative-coordinate display even when normalized gaze stays unchanged', () => {
+  const ui = fixture(true)
+  ui.move({ x: -1200, y: 60 })
+  ui.tracker.start()
+  ui.move({ x: -1600, y: 60 })
+  vi.advanceTimersByTime(24)
+  expect(ui.send).toHaveBeenLastCalledWith({ x: -1, y: 0, moved: true, dx: -1, dy: 0 })
+  ui.move({ x: 1900, y: 60 })
+  vi.advanceTimersByTime(48)
+  expect(ui.send).toHaveBeenLastCalledWith({ x: 1, y: 0, moved: true, dx: 1, dy: 0 })
+  const count = ui.send.mock.calls.length
+  vi.advanceTimersByTime(320)
+  expect(ui.send).toHaveBeenCalledTimes(count)
+  ui.tracker.stop()
 })
 
 it('returns to 80ms updates as the cursor approaches, without waiting for main-window focus', () => {

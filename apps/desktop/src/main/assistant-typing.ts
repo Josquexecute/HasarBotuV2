@@ -44,7 +44,7 @@ public static class CatTyping {
       if (element.Current.ControlType == ControlType.Document) inDocument = true;
       if (element.Current.NativeWindowHandle == window.ToInt64()) break;
     }
-    if (app != "WINWORD" && !inDocument) return null;
+    if (app != "WINWORD" && app != "NOTEPAD" && !inDocument) return null;
     object text, value;
     if (!field.TryGetCurrentPattern(TextPattern.Pattern, out text)) return null;
     if (field.TryGetCurrentPattern(ValuePattern.Pattern, out value))
@@ -59,7 +59,7 @@ public static class CatTyping {
     if (pid == 0) return null;
     using (var process = Process.GetProcessById((int)pid)) {
       var app = process.ProcessName.ToUpperInvariant();
-      if (app != "WINWORD" && app != "BRAVE" && app != "CHROME" && app != "MSEDGE") return null;
+      if (app != "WINWORD" && app != "NOTEPAD" && app != "BRAVE" && app != "CHROME" && app != "MSEDGE" && app != "FIREFOX") return null;
       return Editable(window, app, pid);
     }
   }
@@ -85,7 +85,10 @@ public static class CatTyping {
       // Only mouse buttons are read. Keyboard observation remains text-change based.
       int buttons = GetForegroundWindow() == IntPtr.Zero ? 0 :
         ((GetAsyncKeyState(1) & 0x8000) != 0 ? 1 : 0) |
-        ((GetAsyncKeyState(2) & 0x8000) != 0 ? 2 : 0);
+        ((GetAsyncKeyState(2) & 0x8000) != 0 ? 2 : 0) |
+        ((GetAsyncKeyState(4) & 0x8000) != 0 ? 4 : 0) |
+        ((GetAsyncKeyState(5) & 0x8000) != 0 ? 8 : 0) |
+        ((GetAsyncKeyState(6) & 0x8000) != 0 ? 16 : 0);
       if (buttons != previous) {
         previous = buttons;
         Console.WriteLine("mouse:" + buttons);
@@ -144,7 +147,7 @@ export function listenForCatInput(externalTyping: boolean, send: (paw: Paw) => v
   output.on('line', line => {
     if (stopped) return
     if (line === 'left' || line === 'right') send(line)
-    else if (/^mouse:[0-3]$/.test(line)) mouse(Number(line.slice(-1)))
+    else if (/^mouse:(?:[0-9]|[12][0-9]|3[01])$/.test(line)) mouse(Number(line.slice(6)))
     else if (line === 'motion-disabled') cancel()
   })
   child.on('error', () => { if (!stopped) console.warn('Cat typing observer could not start') })

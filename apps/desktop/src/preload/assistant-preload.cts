@@ -45,10 +45,10 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
     const key = (_event: Electron.IpcRendererEvent, slot: unknown, label: unknown) => {
       if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < -57 || (slot > 57 && slot !== 60)) return
       if (slot <= 0) callback('key', slot)
-      else if (typeof label === 'string' && /^[\p{L}\p{N}\p{P}\p{S}]{1,10}$/u.test(label)) callback('key', slot, label)
+      else if (typeof label === 'string' && /^[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{N}\p{P}\p{S} ]{0,31}$/u.test(label)) callback('key', slot, label)
     }
     const mouse = (_event: Electron.IpcRendererEvent, buttons: unknown) => {
-      if (typeof buttons === 'number' && Number.isInteger(buttons) && buttons >= 0 && buttons <= 3) callback('mouse', buttons)
+      if (typeof buttons === 'number' && Number.isInteger(buttons) && buttons >= 0 && buttons <= 31) callback('mouse', buttons)
     }
     ipcRenderer.on('hasarbotu:assistant-key', key)
     ipcRenderer.on('hasarbotu:assistant-mouse', mouse)
@@ -61,10 +61,14 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
     if (typeof callback !== 'function') throw new TypeError('Gaze callback must be a function')
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (typeof value !== 'object' || value === null) return
-      const { x, y, moved } = value as Record<string, unknown>
+      const { x, y, moved, dx, dy } = value as Record<string, unknown>
       if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
         || Math.abs(x) > 1 || Math.abs(y) > 1) return
-      callback(typeof moved === 'boolean' ? { x, y, moved } : { x, y })
+      callback(typeof moved === 'boolean' ? {
+        x, y, moved,
+        dx: typeof dx === 'number' && Number.isFinite(dx) && Math.abs(dx) <= 1 ? dx : 0,
+        dy: typeof dy === 'number' && Number.isFinite(dy) && Math.abs(dy) <= 1 ? dy : 0,
+      } : { x, y })
     }
     ipcRenderer.on('hasarbotu:assistant-gaze', listener)
     return () => ipcRenderer.removeListener('hasarbotu:assistant-gaze', listener)
@@ -93,7 +97,7 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (typeof value !== 'object' || value === null) return
       const { type, x } = value as Record<string, unknown>
-      if (type === 'release' || type === 'success' || type === 'notification' || type === 'celebrate') callback({ type })
+      if (type === 'release' || type === 'success' || type === 'notification' || type === 'celebrate' || type === 'activity') callback({ type })
       else if ((type === 'working' || type === 'error') && typeof (value as Record<string, unknown>).active === 'boolean') callback({ type, active: (value as Record<string, unknown>).active })
       else if ((type === 'drag' || type === 'edge') && typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 1) {
         if (type === 'edge') { callback({ type, x }); return }

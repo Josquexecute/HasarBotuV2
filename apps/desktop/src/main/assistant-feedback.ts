@@ -1,4 +1,5 @@
 export type AssistantMotionEvent =
+  | { type: 'activity' }
   | { type: 'drag'; x: number; dx: number; dy: number; elapsed: number }
   | { type: 'edge'; x: number }
   | { type: 'working' | 'error'; active: boolean }

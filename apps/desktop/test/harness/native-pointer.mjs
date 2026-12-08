@@ -33,9 +33,10 @@ public static class TestPointer {
 }
 '@
 $p=[TestPointer]::Position(${physical.x},${physical.y})
+$movedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $clip=New-Object TestPointer+Rect
 if(-not [TestPointer]::GetClipCursor([ref]$clip)){throw 'Cannot observe native pointer clipping'}
-@{x=$p.X;y=$p.Y;clip=$clip} | ConvertTo-Json -Compress`
+@{x=$p.X;y=$p.Y;clip=$clip;movedAt=$movedAt} | ConvertTo-Json -Compress`
   const result = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 10000 })
   const observed = JSON.parse(result.stdout.trim())
   if (verify && (observed.x !== physical.x || observed.y !== physical.y)) throw new Error(`Native test pointer did not reach its requested position: ${JSON.stringify({ requestedDip: point, physical, observed })}`)

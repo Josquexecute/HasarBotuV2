@@ -63,8 +63,30 @@ const keyLabels: Readonly<Record<string, string>> = {
   PageUp: 'PgUp', PageDown: 'PgDn', Home: 'Home', End: 'End', CapsLock: 'Caps', NumLock: 'Num',
   ScrollLock: 'Scroll', Pause: 'Pause', PrintScreen: 'PrtSc', ContextMenu: 'Menu', Shift: 'Shift',
   Control: 'Ctrl', Alt: 'Alt', AltGraph: 'AltGr', Meta: 'Win', Dead: '◌',
+  Clear: 'Clear', Select: 'Select', Help: 'Help',
+  AudioVolumeDown: 'Ses −', AudioVolumeUp: 'Ses +', AudioVolumeMute: 'Sessiz',
+  MediaPlayPause: '⏯', MediaStop: '⏹', MediaTrackNext: '⏭', MediaTrackPrevious: '⏮',
+  BrowserBack: 'Tarayıcı ←', BrowserForward: 'Tarayıcı →', BrowserRefresh: 'Yenile',
+  BrowserHome: 'Ana Sayfa', BrowserSearch: 'Ara', BrowserStop: 'Durdur', BrowserFavorites: 'Favoriler',
 }
 const pressedCatKeys = new Set<number>()
+let catInputShown = false
+function catKeyLabel(event: KeyboardEvent) {
+  const key = event.key
+  const name = Object.hasOwn(keyLabels, key) ? keyLabels[key]
+    : /^F(?:[1-9]|1\d|2[0-4])$/.test(key) ? key
+      : /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? key.toUpperCase() : undefined
+  if (!name) return
+  const altGraph = event.getModifierState('AltGraph')
+  const modifiers = [
+    event.metaKey && key !== 'Meta' && 'Win',
+    event.ctrlKey && !altGraph && key !== 'Control' && 'Ctrl',
+    altGraph && key !== 'AltGraph' && 'AltGr',
+    event.altKey && !altGraph && key !== 'Alt' && 'Alt',
+    event.shiftKey && key !== 'Shift' && 'Shift',
+  ].filter(Boolean)
+  return [...modifiers, event.code.startsWith('Numpad') ? 'Num ' + name : name].join('+')
+}
 function sendCatKey(event: KeyboardEvent) {
   if (!event.isTrusted) return
   const slot = catKeys.get(event.code)
@@ -75,17 +97,17 @@ function sendCatKey(event: KeyboardEvent) {
   if (event.repeat || event.isComposing) return
   const target = event.composedPath()[0]
   if (target instanceof Element && target.closest('input[type="password"], input[autocomplete~="one-time-code"], input[autocomplete~="current-password"], input[autocomplete~="new-password"]')) return
-  const key = event.key
-  const label = Object.hasOwn(keyLabels, key) ? keyLabels[key] : /^F(?:[1-9]|1\d|2[0-4])$/.test(key) ? key
-    : /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? key.toUpperCase() : undefined
+  const label = catKeyLabel(event)
   if (!label) return
   if (slot !== undefined) pressedCatKeys.add(slot)
+  catInputShown = true
   ipcRenderer.send('hasarbotu:assistant-key', slot ?? 60, label)
 }
 window.addEventListener('keydown', sendCatKey, true)
 window.addEventListener('keyup', sendCatKey, true)
 window.addEventListener('blur', () => {
-  if (!pressedCatKeys.size) return
+  if (!catInputShown) return
+  catInputShown = false
   pressedCatKeys.clear()
   ipcRenderer.send('hasarbotu:assistant-key', 0)
 })

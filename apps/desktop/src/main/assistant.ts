@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, screen, shell as systemShell, type IpcMainEvent } from 'electron'
 import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -240,6 +240,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   let typingEnabled = false
   try { typingEnabled = readFileSync(typingPath, 'utf8') === 'true' } catch { /* Missing preference defaults to off. */ }
   let stopInput: (() => void) | undefined
+  let desktopActivityTimer: ReturnType<typeof setInterval> | undefined
   let observedExternalTyping = false
   const catInputActive = () => !disposed
     && !window.isDestroyed() && window.isVisible() && appearance.character === 'cat'
@@ -252,6 +253,8 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (stopInput && (!watch || observedExternalTyping !== typingEnabled)) {
       stopInput()
       stopInput = undefined
+      clearInterval(desktopActivityTimer)
+      desktopActivityTimer = undefined
       cancelPaw()
     }
     if (watch && !stopInput) {
@@ -261,6 +264,14 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       }, buttons => {
         if (catInputActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
       }, cancelPaw)
+      if (typingEnabled) {
+        let idle = false
+        desktopActivityTimer = setInterval(() => {
+          const state = powerMonitor.getSystemIdleState(3)
+          if (idle && state === 'active' && !mainContents.isFocused() && !menuWindow.isFocused()) sendMotion({ type: 'activity' })
+          idle = state === 'idle'
+        }, 500)
+      }
     }
   }
   window.on('show', syncTyping)
@@ -272,7 +283,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (!catInputActive() || typeof slot !== 'number' || !Number.isInteger(slot) || slot < -57
         || (slot > 57 && slot !== 60)) return
     if (slot > 0) {
-      if (!mainContents.isFocused() || typeof label !== 'string' || !/^[\p{L}\p{N}\p{P}\p{S}]{1,10}$/u.test(label)) return
+      if (!mainContents.isFocused() || typeof label !== 'string' || !/^[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{N}\p{P}\p{S} ]{0,31}$/u.test(label)) return
       window.webContents.send('hasarbotu:assistant-key', slot, label)
     } else window.webContents.send('hasarbotu:assistant-key', slot)
   }
