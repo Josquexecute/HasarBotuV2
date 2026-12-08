@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const source = readFileSync(new URL('../../../public/desktop-assistant-cat-motion.js', import.meta.url), 'utf8')
-const { Cat, board } = new Function(source.replace(/^export /gm, '') + '; return { Cat: AssistantCatMotion, board: catKeyboard }')()
+const { Cat, board, mousePosition, arm } = new Function(source.replace(/^export /gm, '') +
+  '; return { Cat: AssistantCatMotion, board: catKeyboard, mousePosition: catMouse, arm: catArm }')()
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -96,6 +97,30 @@ it('moves the same paw between actual keys and keeps the mouse on its own side',
   cat.deskKey(-30)
   vi.advanceTimersByTime(250)
   expect(cat.pose.paws.left.x).toBeLessThan(30)
+  cat.pause()
+})
+
+it('keeps the left paw seated through mouse reversals while the right paw types', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  vi.stubGlobal('requestAnimationFrame', (step: FrameRequestCallback) => setTimeout(() => step(performance.now()), 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  const cat = new Cat({}, vi.fn())
+  cat.mouseButtons(1)
+  cat.deskKey(36, 'J')
+  vi.advanceTimersByTime(480)
+  for (const direction of [-1, 1, -1]) {
+    cat.gaze(direction, .3, true, direction, .5)
+    vi.advanceTimersByTime(32)
+    const mouse = mousePosition(cat.pose)
+    expect(cat.pose.paws.left.x).toBeCloseTo(mouse.x + 2, 1)
+    expect(cat.pose.paws.left.y).toBeCloseTo(mouse.y + 1, 1)
+    expect(cat.pose.paws.right.x).toBeGreaterThan(60)
+  }
+  const left = arm('left', cat.pose.paws.left)
+  const right = arm('right', cat.pose.paws.right)
+  expect(left.elbow.x).toBeLessThan(left.shoulder.x)
+  expect(right.elbow.x).toBeGreaterThan(right.shoulder.x)
+  expect(left.angle).not.toBe(right.angle)
   cat.pause()
 })
 

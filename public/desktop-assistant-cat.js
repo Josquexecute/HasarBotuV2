@@ -1,4 +1,4 @@
-import { catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
+import { catArm, catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
 
 // Original artwork in a 120 × 120 coordinate space shared by both renderers.
 const coats = {
@@ -105,24 +105,24 @@ function drawDesk(ctx, pose, coat, accent) {
   if (pose.sleeping || pose.reduced || pose.carry) return
   for (const [side, paw] of Object.entries(pose.paws ?? {})) {
     if (paw.reach <= .015) continue
-    const shoulder = side === 'left' ? 44 : 71
-    const x = paw.x
-    const y = paw.y - 3.8
-    const elbow = shoulder + (x - shoulder) * .44
+    const { shoulder, elbow, wrist, angle } = catArm(side, paw)
     ctx.save()
     ctx.globalAlpha = Math.min(1, paw.reach * 1.6)
     ctx.beginPath()
-    ctx.moveTo(shoulder - 4, 76)
-    ctx.bezierCurveTo(shoulder - 5, 86, elbow - 4, y - 8, x - 3.5, y)
-    ctx.quadraticCurveTo(x, y + 5.2, x + 3.5, y)
-    ctx.bezierCurveTo(elbow + 5, y - 9, shoulder + 6, 83, shoulder + 4, 76)
-    ctx.quadraticCurveTo(shoulder, 73, shoulder - 4, 76)
-    ctx.fillStyle = coat.fur
-    ctx.fill()
+    ctx.moveTo(shoulder.x, shoulder.y)
+    ctx.quadraticCurveTo(elbow.x, elbow.y, (elbow.x + wrist.x) / 2, (elbow.y + wrist.y) / 2)
+    ctx.lineTo(wrist.x, wrist.y)
     ctx.strokeStyle = ink
-    ctx.lineWidth = 1.4
+    ctx.lineWidth = 8.5
     ctx.stroke()
-    ellipse(ctx, x, y + .5, 3.1, 2.3, coat.bib)
+    ctx.strokeStyle = coat.fur
+    ctx.lineWidth = 6.5
+    ctx.stroke()
+    ctx.translate(wrist.x, wrist.y)
+    ctx.rotate(angle)
+    ellipse(ctx, 0, .45, 3.8, 3.05, ink)
+    ellipse(ctx, 0, .45, 3.05, 2.25, coat.bib)
+    stroke(ctx, 'M-.9 1.2L-1 2.1M.9 1.2L1 2.1', coat.shade, .55)
     ctx.restore()
   }
 }
@@ -173,7 +173,6 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   const tail = sleeping ? 'M89 92C114 100 81 104 70 101' : 'M81 95C99 99 111 84 99 73C94 68 88 73 93 78'
   if (!sleeping) {
     ctx.save()
-    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6)
     if (reaction?.kind === 'tail') {
       ctx.translate(82, 95)
       ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .62)
@@ -195,12 +194,13 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.restore()
   if (!sleeping) {
     ctx.save()
-    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.right.reach ?? 0) * 1.6)
+    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6)
     ctx.translate(0, reaction?.kind === 'wave' ? -16 * strength : 0)
     fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
     stroke(ctx, 'M46 101V103', shade, 1.4)
     ctx.restore()
     ctx.save()
+    ctx.globalAlpha = 1 - Math.min(1, (pose.paws?.right.reach ?? 0) * 1.6)
     fill(ctx, 'M62 91Q60 96 61 101Q64 106 73 104Q79 103 77 98L74 90', bib, true)
     stroke(ctx, 'M69 101V103', shade, 1.4)
     ctx.restore()

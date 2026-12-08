@@ -8,8 +8,8 @@ const mouseRest = 550
 const smoothstep = value => value * value * (3 - 2 * value)
 const restPaws = { left: { x: 47, y: 89 }, right: { x: 69, y: 89 } }
 const newPaws = () => ({
-  left: { ...restPaws.left, reach: 0 },
-  right: { ...restPaws.right, reach: 0 },
+  left: { ...restPaws.left, reach: 0, grip: 0, lift: 0 },
+  right: { ...restPaws.right, reach: 0, grip: 0, lift: 0 },
 })
 
 // The slot is the physical location reported by the desktop preload.
@@ -58,6 +58,28 @@ export const catMouse = pose => ({
   x: 23 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 3.5,
   y: 100 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 2.6,
 })
+
+export function catArm(side, paw) {
+  const left = side === 'left'
+  const wrist = { x: paw.x, y: paw.y - 4 - paw.lift }
+  const shoulder = { x: left ? 43 : 72, y: 75 }
+  // Let the shoulder roll forward for the outermost keys.
+  shoulder.x += Math.max(-7, Math.min(7, (wrist.x - shoulder.x) * .23))
+  shoulder.y += Math.min(6, Math.max(0, (wrist.y - 90) * .25))
+  const dx = wrist.x - shoulder.x
+  const dy = wrist.y - shoulder.y
+  const distance = Math.max(1, Math.hypot(dx, dy))
+  const upper = Math.max(9, distance * .51 + 1.1)
+  const lower = Math.max(10, distance * .53 + 1.1)
+  const along = (upper * upper - lower * lower + distance * distance) / (2 * distance)
+  const bend = Math.sqrt(Math.max(0, upper * upper - along * along)) * (left ? 1 : -1)
+  const elbow = {
+    x: shoulder.x + (along * dx - bend * dy) / distance,
+    y: shoulder.y + (along * dy + bend * dx) / distance,
+  }
+  const angle = Math.atan2(elbow.x - wrist.x, Math.max(3, wrist.y - elbow.y))
+  return { shoulder, elbow, wrist, angle: angle * (1 - paw.grip * .65) }
+}
 
 export class AssistantCatMotion {
   constructor(button, draw) {
@@ -242,6 +264,7 @@ export class AssistantCatMotion {
       previous = now
       const approach = (value, target, factor = ease) => Math.abs(value - target) < .012 ? target : value + (target - value) * factor
       const pose = this.pose
+      const previousMouse = catMouse(pose)
       pose.x = approach(pose.x, this.target.x)
       pose.y = approach(pose.y, this.target.y)
       const mouse = pose.mouseButtons || now < this.mouseUntil ? 1 : 0
@@ -280,19 +303,27 @@ export class AssistantCatMotion {
       for (const [slot, key] of pose.keys) {
         if (!key.down && now >= key.until) continue
         const cap = keys.get(catKeySlot(slot))
-        if (cap) targets[cap.side] = { x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 + key.press, reach: 1 }
+        if (cap) targets[cap.side] = { x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 + key.press, reach: 1, key: true }
         else if (slot === 58 || slot === 59) targets[slot === 58 ? 'left' : 'right'] = { x: slot === 58 ? 45 : 77, y: 100, reach: 1 }
       }
+      const mousePosition = catMouse(pose)
       if (!targets.left && pose.mouse > 0) {
-        const mousePosition = catMouse(pose)
-        targets.left = { x: mousePosition.x + 2, y: mousePosition.y - 1, reach: pose.mouse }
+        targets.left = { x: mousePosition.x + 2, y: mousePosition.y + 1, reach: pose.mouse, grip: pose.mouse }
       }
       for (const [side, paw] of Object.entries(pose.paws)) {
         const target = targets[side] ?? { ...restPaws[side], reach: 0 }
+        if (target.grip) {
+          paw.x += (mousePosition.x - previousMouse.x) * paw.grip
+          paw.y += (mousePosition.y - previousMouse.y) * paw.grip
+        }
+        const lift = target.key ? Math.min(3.5, Math.abs(target.x - paw.x) * .42) : 0
         paw.x = approach(paw.x, target.x, reachEase)
         paw.y = approach(paw.y, target.y, reachEase)
         paw.reach = approach(paw.reach, target.reach)
-        if (paw.x !== target.x || paw.y !== target.y || paw.reach !== target.reach) updating = true
+        paw.grip = approach(paw.grip, target.grip ?? 0, reachEase)
+        paw.lift = approach(paw.lift, lift, reachEase)
+        if (paw.x !== target.x || paw.y !== target.y || paw.reach !== target.reach
+          || paw.grip !== (target.grip ?? 0) || paw.lift) updating = true
       }
       this.draw()
       if (updating || pose.x !== this.target.x || pose.y !== this.target.y) this.deskFrame = requestAnimationFrame(tick)
