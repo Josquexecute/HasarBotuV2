@@ -11,7 +11,7 @@ import { createAssistantGazeTracker } from './assistant-gaze.js'
 import { AssistantFeedbackState, type AssistantMotionEvent } from './assistant-feedback.js'
 import { SECURE_WEB_PREFERENCES } from './security.js'
 import { guardAssistantTopmost } from './assistant-topmost.js'
-import { listenForTypingPaws } from './assistant-typing.js'
+import { listenForCatInput } from './assistant-typing.js'
 import { parseTouchPlayCommand, parseTouchPlayState, type TouchPlayState } from './assistant-play.js'
 import { hardenSession, type DesktopShell } from './shell.js'
 
@@ -109,6 +109,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     enabled: () => !disposed && !window.isDestroyed() && window.isVisible() && !appearance.reduceMotion && !playState?.reducedMotion && (appearance.character === 'cat' || !playState?.paused),
     cursor: () => screen.getCursorScreenPoint(),
     position: () => position,
+    interactive: () => appearance.character === 'cat',
     send: gaze => window.webContents.send('hasarbotu:assistant-gaze', gaze),
   })
   window.on('show', startGaze)
@@ -238,27 +239,42 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   const typingPath = join(options.userDataPath, 'assistant-typing.json')
   let typingEnabled = false
   try { typingEnabled = readFileSync(typingPath, 'utf8') === 'true' } catch { /* Missing preference defaults to off. */ }
-  let stopTyping: (() => void) | undefined
-  const canDetectTyping = () => process.platform === 'win32' && typingEnabled && !disposed
+  let stopInput: (() => void) | undefined
+  let observedExternalTyping = false
+  const catInputActive = () => !disposed
     && !window.isDestroyed() && window.isVisible() && appearance.character === 'cat'
-    && !appearance.reduceMotion && playState?.reducedMotion === false
+    && !appearance.reduceMotion && playState?.reducedMotion !== true
   const cancelPaw = () => {
     if (!window.isDestroyed()) window.webContents.send('hasarbotu:assistant-paw-cancel')
   }
   const syncTyping = () => {
-    if (canDetectTyping()) {
-      stopTyping ??= listenForTypingPaws(paw => {
-        if (canDetectTyping()) window.webContents.send('hasarbotu:assistant-paw', paw)
-      }, cancelPaw)
-    } else if (stopTyping) {
-      stopTyping()
-      stopTyping = undefined
+    const watch = process.platform === 'win32' && catInputActive()
+    if (stopInput && (!watch || observedExternalTyping !== typingEnabled)) {
+      stopInput()
+      stopInput = undefined
       cancelPaw()
+    }
+    if (watch && !stopInput) {
+      observedExternalTyping = typingEnabled
+      stopInput = listenForCatInput(typingEnabled, paw => {
+        if (typingEnabled && catInputActive()) window.webContents.send('hasarbotu:assistant-paw', paw)
+      }, buttons => {
+        if (catInputActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
+      }, cancelPaw)
     }
   }
   window.on('show', syncTyping)
   window.on('hide', syncTyping)
   const trustedTypingUi = (event: Electron.IpcMainInvokeEvent) => trustedPlayUi(event) && event.sender === mainContents
+  const handleCatKey = (event: IpcMainEvent, slot: unknown) => {
+    if (event.sender !== mainContents || event.senderFrame !== mainContents.mainFrame
+        || !event.senderFrame?.url.startsWith(options.shell.origin + '/')) return
+    if (catInputActive() && typeof slot === 'number' && Number.isInteger(slot) && Math.abs(slot) <= 57
+        && (slot <= 0 || mainContents.isFocused())) {
+      window.webContents.send('hasarbotu:assistant-key', slot)
+    }
+  }
+  ipcMain.on('hasarbotu:assistant-key', handleCatKey)
   ipcMain.handle('hasarbotu:assistant-typing-get', event => trustedTypingUi(event) && process.platform === 'win32' ? typingEnabled : null)
   ipcMain.handle('hasarbotu:assistant-typing-set', (event, value: unknown) => {
     if (!trustedTypingUi(event) || process.platform !== 'win32' || typeof value !== 'boolean') return false
@@ -346,12 +362,13 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       if (!drag) { sendMotion({ type: 'release' }); return }
       updateDrag()
       const moved = drag.moved
+      const startedAt = drag.startedAt
       drag = undefined
       sendMotion({ type: 'release' })
       if (moved) {
         persist()
         sendMotion({ type: 'edge', x: assistantEdge(position, screen.getDisplayNearestPoint(position).workArea) })
-      } else activate()
+      } else if (appearance.character !== 'cat' || performance.now() - startedAt < 360) activate()
     } else if (command === 'cancel') {
       if (drag?.moved) persist()
       drag = undefined
@@ -373,6 +390,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     syncTyping()
     ipcMain.removeHandler('hasarbotu:assistant-typing-get')
     ipcMain.removeHandler('hasarbotu:assistant-typing-set')
+    ipcMain.removeListener('hasarbotu:assistant-key', handleCatKey)
     persist()
     cleanup = positionStore.flush().catch(() => {
       console.warn('desktop assistant could not save final position')

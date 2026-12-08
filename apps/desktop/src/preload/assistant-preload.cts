@@ -40,14 +40,29 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
     ipcRenderer.on('hasarbotu:assistant-paw-cancel', listener)
     return () => ipcRenderer.removeListener('hasarbotu:assistant-paw-cancel', listener)
   },
+  onDeskInput: (callback: unknown) => {
+    if (typeof callback !== 'function') throw new TypeError('Desk callback must be a function')
+    const key = (_event: Electron.IpcRendererEvent, slot: unknown) => {
+      if (typeof slot === 'number' && Number.isInteger(slot) && Math.abs(slot) <= 57) callback('key', slot)
+    }
+    const mouse = (_event: Electron.IpcRendererEvent, buttons: unknown) => {
+      if (typeof buttons === 'number' && Number.isInteger(buttons) && buttons >= 0 && buttons <= 3) callback('mouse', buttons)
+    }
+    ipcRenderer.on('hasarbotu:assistant-key', key)
+    ipcRenderer.on('hasarbotu:assistant-mouse', mouse)
+    return () => {
+      ipcRenderer.removeListener('hasarbotu:assistant-key', key)
+      ipcRenderer.removeListener('hasarbotu:assistant-mouse', mouse)
+    }
+  },
   onGaze: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Gaze callback must be a function')
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (typeof value !== 'object' || value === null) return
-      const { x, y } = value as Record<string, unknown>
+      const { x, y, moved } = value as Record<string, unknown>
       if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
         || Math.abs(x) > 1 || Math.abs(y) > 1) return
-      callback({ x, y })
+      callback(typeof moved === 'boolean' ? { x, y, moved } : { x, y })
     }
     ipcRenderer.on('hasarbotu:assistant-gaze', listener)
     return () => ipcRenderer.removeListener('hasarbotu:assistant-gaze', listener)

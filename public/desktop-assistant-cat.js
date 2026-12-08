@@ -37,13 +37,76 @@ function ellipse(ctx, x, y, rx, ry, color) {
   ctx.fill()
 }
 
+function tile(ctx, x, y, width, height, radius, color) {
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.roundRect(x, y, width, height, radius)
+  ctx.fill()
+}
+
+function drawDesk(ctx, pose, coat, accent) {
+  const left = 34
+  const top = 96
+  const width = 5.5
+  const rowWidths = [14, 14, 13, 13]
+  // A compact desk with staggered rows and an activity light matching the user's accent.
+  tile(ctx, 29, 94, 88, 24, 4, '#394051')
+  tile(ctx, 29, 94, 88, 21, 4, '#515a70')
+  const paws = {}
+  const hit = (slot, x, y, span, side) => {
+    const press = pose.keys?.get(slot)?.press ?? 0
+    if (press > .025 && (!paws[side] || paws[side].press <= press)) paws[side] = { x: x + span / 2, y: y + 1.5, press }
+    tile(ctx, x, y + press, span, 3.3, .9, press > .12 ? accent : '#e2e8f1')
+  }
+  for (let row = 0; row < rowWidths.length; row++) {
+    for (let column = 0; column < rowWidths[row]; column++) {
+      hit(row * 14 + column + 1, left + column * width + row * .7, top + row * 3.6,
+        width - 1, column <= (row === 3 ? 6 : 5) ? 'left' : 'right')
+    }
+  }
+  hit(57, 61, 111, 29, 'right')
+  for (const [side, slot, x] of [['left', 58, 56], ['right', 59, 84]]) {
+    const press = pose.keys?.get(slot)?.press ?? 0
+    if (!paws[side] && press > .025) paws[side] = { x, y: 102, press }
+  }
+  const mouse = pose.mouse ?? 0
+  const buttons = pose.mouseButtons ?? 0
+  const mouseX = 16 + (pose.x ?? 0) * mouse * 2.5
+  const mouseY = 104 + (pose.y ?? 0) * mouse * 2.5
+  ellipse(ctx, mouseX, mouseY + 2, 9, 11, '#394051')
+  ellipse(ctx, mouseX, mouseY, 8, 10, '#cbd9e9')
+  tile(ctx, mouseX - 5.8, mouseY - 5.8, 5, 6, 1.4, buttons & 1 ? accent : '#eff5fc')
+  tile(ctx, mouseX + .8, mouseY - 5.8, 5, 6, 1.4, buttons & 2 ? accent : '#eff5fc')
+  tile(ctx, mouseX - .75, mouseY - 5.2, 1.5, 3.2, .65, '#515a70')
+  const mousePaw = paws.left ? 'right' : 'left'
+  if (mouse > .035 && !paws[mousePaw]) paws[mousePaw] = { x: mouseX, y: mouseY - 1, press: mouse }
+  if (pose.sleeping || pose.reduced || pose.carry) return
+  for (const [side, paw] of Object.entries(paws)) {
+    const shoulder = side === 'left' ? 43 : 72
+    const x = shoulder + (paw.x - shoulder) * paw.press
+    const y = 80 + (paw.y - 84) * paw.press
+    ctx.beginPath()
+    ctx.moveTo(shoulder, 77)
+    ctx.quadraticCurveTo(shoulder + (x - shoulder) * .68, 85, x, y)
+    ctx.strokeStyle = ink
+    ctx.lineWidth = 11
+    ctx.stroke()
+    ctx.strokeStyle = coat.fur
+    ctx.lineWidth = 7.8
+    ctx.stroke()
+    ellipse(ctx, x, y, 5.5, 3.9, coat.bib)
+  }
+}
+
 export function drawAssistantCat(ctx, size, coat, pose = {}) {
-  const { fur, shade, bib, iris, marks } = coats[coat] ?? coats.tuxedo
+  const palette = coats[coat] ?? coats.tuxedo
+  const { fur, shade, bib, iris, marks } = palette
   const { sleeping = false, pet = 0, tilt = 0, x = 0, y = 0, carry = 0, blink = false, notification = false, reduced = false, accent = '#635bff' } = pose
   ctx.save()
   ctx.scale(size / 120, size / 120)
   ctx.lineCap = ctx.lineJoin = 'round'
-  ellipse(ctx, 62, 105, 43, 5, '#211d3430')
+  ctx.save()
+  ctx.translate(0, -11)
   const reaction = !sleeping && !reduced ? pose.reaction : undefined
   const strength = reaction?.strength ?? 0
   if (reaction?.kind === 'hop') ctx.translate(0, -10 * strength)
@@ -61,16 +124,18 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
 
   const tail = sleeping ? 'M89 92C114 100 81 104 70 101' : 'M81 95C99 99 111 84 99 73C94 68 88 73 93 78'
   if (!sleeping) {
+    ctx.save()
+    if (reaction?.kind === 'tail') {
+      ctx.translate(82, 95)
+      ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .62)
+      ctx.translate(-82, -95)
+    }
     stroke(ctx, tail, ink, 14)
     stroke(ctx, tail, shade, 9.4)
+    ctx.restore()
   }
 
   ctx.save()
-  if (reaction?.kind === 'tail') {
-    ctx.translate(82, 95)
-    ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .62)
-    ctx.translate(-82, -95)
-  }
   if (sleeping) { ctx.translate(1, 31); ctx.scale(1.1, .7) }
   fill(ctx, body, fur, true)
   ctx.save()
@@ -80,14 +145,12 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   fill(ctx, 'M33 97Q48 93 44 77L71 75Q64 93 76 102L59 109H36Z', bib)
   ctx.restore()
   if (!sleeping) {
-    const paw = pose.paw
     ctx.save()
-    ctx.translate(0, paw?.side === 'left' ? -paw.lift : reaction?.kind === 'wave' ? -16 * strength : 0)
+    ctx.translate(0, reaction?.kind === 'wave' ? -16 * strength : 0)
     fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
     stroke(ctx, 'M46 101V103', shade, 1.4)
     ctx.restore()
     ctx.save()
-    ctx.translate(0, paw?.side === 'right' ? -paw.lift : 0)
     fill(ctx, 'M62 91Q60 96 61 101Q64 106 73 104Q79 103 77 98L74 90', bib, true)
     stroke(ctx, 'M69 101V103', shade, 1.4)
     ctx.restore()
@@ -96,8 +159,8 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
 
   ctx.save()
   if (sleeping) { ctx.translate(-6, 27); ctx.rotate(.08) }
-  ctx.translate(58, 73 + (reduced ? 0 : pet * 3))
-  ctx.rotate(tilt)
+  ctx.translate(58 + x * 4, 73 + y * 2 + (reduced ? 0 : pet * 3))
+  ctx.rotate(tilt + x * .085)
   if (reaction?.kind === 'tilt') ctx.rotate(strength * .28)
   if (reaction?.kind === 'shake') ctx.rotate(Math.sin(reaction.progress * Math.PI * 6) * strength * .25)
   ctx.translate(-58, -73)
@@ -145,8 +208,10 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
     stroke(ctx, tail, shade, 8.5)
   }
   if (notification) {
-    fill(ctx, 'M93 12H111V25H93Z', accent, true)
-    stroke(ctx, 'M95 15L102 20L109 15', '#ffffff', 2.1)
+    fill(ctx, 'M93 23H111V36H93Z', accent, true)
+    stroke(ctx, 'M95 26L102 31L109 26', '#ffffff', 2.1)
   }
+  ctx.restore()
+  drawDesk(ctx, pose, palette, accent)
   ctx.restore()
 }

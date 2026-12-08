@@ -137,9 +137,9 @@ if (assistant && context) {
     gestures.work(working)
     wake()
   }
-  const unsubscribe = assistant.onGaze(({ x, y }) => {
+  const unsubscribe = assistant.onGaze(({ x, y, moved }) => {
     if (disposed || document.hidden) return
-    if (cat) { cat.gaze(x, y); return }
+    if (cat) { cat.gaze(x, y, moved); return }
     // Screen Y grows downwards; the engine's pitch draws positive Y upwards.
     gestures.gaze(x, -y)
     if (still() || document.hidden || gestures.sleeping) return
@@ -157,7 +157,7 @@ if (assistant && context) {
   const pet = event => { if (!document.hidden) cat?.pointer(event) }
   const press = (event) => {
     if (cat) {
-      if (event.button === 0 && !document.hidden) cat.press()
+      if (event.button === 0 && !document.hidden) { cat.press(); cat.pressHead(event) }
       return
     }
     if (event.button === 0 && still() && !disposed && !document.hidden) {
@@ -186,6 +186,12 @@ if (assistant && context) {
     if (!disposed && !document.hidden && !reduced()) cat?.tapPaw(side)
   })
   const unsubscribePawCancel = assistant.onPawCancel?.(() => cat?.stopPaw())
+  const unsubscribeDesk = assistant.onDeskInput?.((kind, value) => {
+    if (!cat || disposed || document.hidden || reduced()) return
+    if (kind === 'key') cat.deskKey(value)
+    else cat.mouseButtons(value)
+  })
+  const releaseHead = () => cat?.releaseHead()
   const unsubscribeMotion = assistant.onMotion(value => {
     if (disposed) return
     if (value.type === 'working') working = value.active
@@ -265,11 +271,15 @@ if (assistant && context) {
     unsubscribeMotion()
     unsubscribePaw?.()
     unsubscribePawCancel?.()
+    unsubscribeDesk?.()
     unsubscribePlay()
     button.removeEventListener('pointerenter', greetOnHover)
     button.removeEventListener('pointerleave', leave)
     button.removeEventListener('pointermove', pet)
     button.removeEventListener('pointerdown', press)
+    button.removeEventListener('pointerup', releaseHead)
+    button.removeEventListener('pointercancel', releaseHead)
+    button.removeEventListener('lostpointercapture', releaseHead)
     button.removeEventListener('click', activate)
     document.removeEventListener('visibilitychange', onVisibility)
     motion.removeEventListener('change', resume)
@@ -288,6 +298,9 @@ if (assistant && context) {
   button.addEventListener('pointerleave', leave)
   button.addEventListener('pointermove', pet)
   button.addEventListener('pointerdown', press)
+  button.addEventListener('pointerup', releaseHead)
+  button.addEventListener('pointercancel', releaseHead)
+  button.addEventListener('lostpointercapture', releaseHead)
   button.addEventListener('click', activate)
   document.addEventListener('visibilitychange', onVisibility)
   motion.addEventListener('change', resume)

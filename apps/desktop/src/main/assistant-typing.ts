@@ -13,6 +13,7 @@ using System.Windows.Automation;
 
 public static class CatTyping {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int button);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
   static readonly object gate = new object();
@@ -68,7 +69,7 @@ public static class CatTyping {
       try {
         if (subscribed == null || !subscribed.Equals(sender) || GetForegroundWindow() != foreground) return;
         var now = Stopwatch.GetTimestamp();
-        if (now - last < Stopwatch.Frequency / 4 || !subscribed.Equals(Current(foreground)) ||
+        if (now - last < Stopwatch.Frequency / 20 || !subscribed.Equals(Current(foreground)) ||
             GetForegroundWindow() != foreground) return;
         last = now;
         left = !left;
@@ -78,8 +79,28 @@ public static class CatTyping {
     }
   }
 
-  public static void Run(int parentId) {
+  static void WatchMouse(Process parent) {
+    int previous = 0;
+    while (!parent.HasExited) {
+      // Only mouse buttons are read. Keyboard observation remains text-change based.
+      int buttons = GetForegroundWindow() == IntPtr.Zero ? 0 :
+        ((GetAsyncKeyState(1) & 0x8000) != 0 ? 1 : 0) |
+        ((GetAsyncKeyState(2) & 0x8000) != 0 ? 2 : 0);
+      if (buttons != previous) {
+        previous = buttons;
+        Console.WriteLine("mouse:" + buttons);
+        Console.Out.Flush();
+      }
+      Thread.Sleep(16);
+    }
+  }
+
+  public static void Run(int parentId, bool externalTyping) {
     using (var parent = Process.GetProcessById(parentId)) {
+      var mouse = new Thread(() => WatchMouse(parent));
+      mouse.IsBackground = true;
+      mouse.Start();
+      if (!externalTyping) { mouse.Join(); return; }
       bool animationsWereEnabled = true;
       while (!parent.HasExited) {
         bool animations = AnimationsEnabled();
@@ -113,8 +134,8 @@ public static class CatTyping {
   }
 }`
 
-export function listenForTypingPaws(send: (paw: Paw) => void, cancel: () => void): () => void {
-  const script = `$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\n${source}\n'@ -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase\n[CatTyping]::Run(${process.pid})`
+export function listenForCatInput(externalTyping: boolean, send: (paw: Paw) => void, mouse: (buttons: number) => void, cancel: () => void): () => void {
+  const script = `$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\n${source}\n'@ -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase\n[CatTyping]::Run(${process.pid}, $${externalTyping})`
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Mta', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
     windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
   })
@@ -123,6 +144,7 @@ export function listenForTypingPaws(send: (paw: Paw) => void, cancel: () => void
   output.on('line', line => {
     if (stopped) return
     if (line === 'left' || line === 'right') send(line)
+    else if (/^mouse:[0-3]$/.test(line)) mouse(Number(line.slice(-1)))
     else if (line === 'motion-disabled') cancel()
   })
   child.on('error', () => { if (!stopped) console.warn('Cat typing observer could not start') })

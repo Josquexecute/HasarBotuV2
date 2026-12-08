@@ -2,12 +2,16 @@ const idleDelay = 120_000
 const petDuration = 850
 const clickReactions = ['wink', 'wave', 'hop', 'tilt', 'surprise', 'smile']
 const idleReactions = ['stretch', 'yawn', 'tail', 'shake', 'breathe']
+const keyFlash = 110
+const mouseRest = 550
 
 export class AssistantCatMotion {
   constructor(button, draw) {
     this.button = button
     this.draw = draw
-    this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, notification: false }
+    this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, keys: new Map(),
+      mouse: 0, mouseButtons: 0, notification: false }
+    this.target = { x: 0, y: 0 }
     this.clickIndex = Math.floor(Math.random() * clickReactions.length)
     this.idleIndex = Math.floor(Math.random() * idleReactions.length)
     this.leave()
@@ -21,6 +25,8 @@ export class AssistantCatMotion {
       this.stopBlink()
       this.stopIdle()
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
+      this.target = { x: 0, y: 0 }
+      this.releaseHead()
       this.pose.carry = 0
     }
     this.draw()
@@ -38,6 +44,7 @@ export class AssistantCatMotion {
     clearTimeout(this.idleTimer)
     clearTimeout(this.petTimer)
     clearTimeout(this.notificationTimer)
+    this.releaseHead()
     cancelAnimationFrame(this.frame)
     this.leave()
     this.pose.pet = this.pose.tilt = 0
@@ -51,7 +58,9 @@ export class AssistantCatMotion {
       this.pose.sleeping = true
       this.stopBlink()
       this.stopIdle()
+      this.stopPaw()
       this.pose.x = this.pose.y = 0
+      this.target = { x: 0, y: 0 }
       this.draw()
     }, idleDelay)
   }
@@ -62,7 +71,8 @@ export class AssistantCatMotion {
       this.pose.sleeping = false
       this.queueBlink()
       this.queueIdle()
-      this.draw()
+      if (!this.reduced) this.react('shake', 460)
+      else this.draw()
     }
   }
 
@@ -88,7 +98,7 @@ export class AssistantCatMotion {
     clearTimeout(this.idleReactionTimer)
     if (this.reduced || this.pose.sleeping) return
     this.idleReactionTimer = setTimeout(() => {
-      if (!this.pose.carry && !this.pose.paw && !this.pose.pet && !this.pose.reaction) {
+      if (!this.pose.carry && !this.pose.keys.size && !this.pose.mouse && !this.pose.pet && !this.pose.reaction) {
         this.react(idleReactions[this.idleIndex++ % idleReactions.length], 1_400)
       }
       this.queueIdle()
@@ -133,6 +143,7 @@ export class AssistantCatMotion {
     if (this.reduced) return
     this.stopReaction()
     this.stopPaw()
+    this.releaseHead()
     this.leave()
     this.pose.carry = direction || .01
     this.draw()
@@ -145,11 +156,67 @@ export class AssistantCatMotion {
     this.pet(0)
   }
 
-  gaze(x, y) {
-    if (this.reduced || this.pose.sleeping || (this.pose.x === x && this.pose.y === y)) return
-    this.pose.x = x
-    this.pose.y = y
-    this.draw()
+  gaze(x, y, moved) {
+    if (this.reduced || this.pose.sleeping) return
+    this.target = { x, y }
+    if (moved && !this.pose.carry && !this.headHeld) {
+      this.mouseUntil = performance.now() + mouseRest
+      this.activity()
+    }
+    this.queueDesk()
+  }
+
+  queueDesk() {
+    if (this.deskFrame !== undefined) return
+    let previous = performance.now()
+    const tick = now => {
+      this.deskFrame = undefined
+      const ease = 1 - Math.exp(-Math.max(8, Math.min(50, now - previous)) / 36)
+      previous = now
+      const approach = (value, target) => Math.abs(value - target) < .012 ? target : value + (target - value) * ease
+      const pose = this.pose
+      pose.x = approach(pose.x, this.target.x)
+      pose.y = approach(pose.y, this.target.y)
+      const mouse = pose.mouseButtons || now < this.mouseUntil ? 1 : 0
+      pose.mouse = approach(pose.mouse, mouse)
+      let updating = pose.mouse !== mouse || Boolean(mouse && !pose.mouseButtons)
+      for (const [slot, key] of pose.keys) {
+        const pressed = key.down || now < key.until ? 1 : 0
+        key.press = approach(key.press, pressed)
+        if (!key.press && !pressed) pose.keys.delete(slot)
+        else if (!key.down || key.press !== pressed) updating = true
+      }
+      this.draw()
+      if (updating || pose.x !== this.target.x || pose.y !== this.target.y) this.deskFrame = requestAnimationFrame(tick)
+    }
+    this.deskFrame = requestAnimationFrame(tick)
+  }
+
+  deskKey(value) {
+    if (this.reduced || this.pose.carry) return
+    if (!value) {
+      this.pose.keys.clear()
+      this.draw()
+      return
+    }
+    const slot = Math.abs(value)
+    if (value > 0) {
+      this.activity()
+      this.pose.keys.set(slot, { down: true, until: performance.now() + keyFlash, press: this.pose.keys.get(slot)?.press ?? 0 })
+    } else {
+      const key = this.pose.keys.get(slot)
+      if (!key) return
+      key.down = false
+    }
+    this.queueDesk()
+  }
+
+  mouseButtons(buttons) {
+    if (this.reduced || this.pose.carry || this.headHeld || (!buttons && this.pose.sleeping)) return
+    if (buttons) this.activity()
+    this.pose.mouseButtons = buttons
+    this.mouseUntil = performance.now() + mouseRest
+    this.queueDesk()
   }
 
   leave() {
@@ -162,7 +229,7 @@ export class AssistantCatMotion {
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
-    if (event.buttons || ((x - 58) / 29) ** 2 + ((y - 44) / 25) ** 2 > 1) {
+    if (event.buttons || ((x - 58) / 29) ** 2 + ((y - 33) / 25) ** 2 > 1) {
       this.leave()
       return
     }
@@ -175,6 +242,23 @@ export class AssistantCatMotion {
       }
     }
     this.previousPoint = { x, y }
+  }
+
+  pressHead(event) {
+    const rect = this.button.getBoundingClientRect()
+    const x = (event.clientX - rect.left) * 120 / rect.width
+    const y = (event.clientY - rect.top) * 120 / rect.height
+    if (((x - 58) / 29) ** 2 + ((y - 33) / 27) ** 2 > 1) return
+    this.headHeld = true
+    this.pose.mouseButtons = 0
+    this.holdTimer = setTimeout(() => this.pet(x < 58 ? -1 : 1), 200)
+  }
+
+  releaseHead() {
+    clearTimeout(this.holdTimer)
+    if (!this.headHeld) return
+    this.headHeld = false
+    if (this.pose.pet) this.pet(0)
   }
 
   pet(direction) {
@@ -193,7 +277,7 @@ export class AssistantCatMotion {
     const animate = now => {
       const elapsed = Math.max(0, now - start)
       const rise = Math.min(1, elapsed / 120)
-      const settle = Math.max(0, Math.min(1, (petDuration - elapsed) / 260))
+      const settle = this.headHeld ? 1 : Math.max(0, Math.min(1, (petDuration - elapsed) / 260))
       this.pose.pet = (initial * (1 - rise) + rise) * settle
       this.pose.tilt = (initialTilt * (1 - rise) + direction * .12 * rise) * settle
       this.draw()
@@ -203,23 +287,17 @@ export class AssistantCatMotion {
   }
 
   tapPaw(side) {
-    if (this.reduced || this.pose.paw || this.pose.sleeping || this.pose.carry) return
-    const start = performance.now()
-    const animate = now => {
-      const progress = Math.min(1, (now - start) / 210)
-      if (progress >= 1) { this.stopPaw(); return }
-      this.pose.paw = { side, lift: Math.sin(progress * Math.PI) * 9 }
-      this.draw()
-      this.pawFrame = requestAnimationFrame(animate)
-    }
-    this.pose.paw = { side, lift: 0 }
-    this.pawFrame = requestAnimationFrame(animate)
+    const slot = side === 'left' ? 58 : 59
+    this.deskKey(slot)
+    this.deskKey(-slot)
   }
 
   stopPaw() {
-    if (!this.pose.paw) return
-    cancelAnimationFrame(this.pawFrame)
-    delete this.pose.paw
+    cancelAnimationFrame(this.deskFrame)
+    this.deskFrame = undefined
+    this.pose.keys.clear()
+    this.pose.mouse = this.pose.mouseButtons = 0
+    this.mouseUntil = 0
     this.draw()
   }
 

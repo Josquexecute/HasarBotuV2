@@ -47,6 +47,38 @@ contextBridge.exposeInMainWorld('hasarbotuCatTyping', Object.freeze({
   get: () => ipcRenderer.invoke('hasarbotu:assistant-typing-get'),
   set: (value: boolean) => typeof value === 'boolean' && ipcRenderer.invoke('hasarbotu:assistant-typing-set', value),
 }))
+
+// Forward a physical key position inside this window. Typed text stays in the field.
+const catKeyRows = [
+  'Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace',
+  'Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Backslash',
+  'CapsLock KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Enter',
+  'ShiftLeft IntlBackslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight',
+].map(row => row.split(' '))
+const catKeys = new Map(catKeyRows.flatMap((row, y) => row.map((code, x) => [code, y * 14 + x + 1] as const)))
+catKeys.set('Space', 57)
+const pressedCatKeys = new Set<number>()
+function sendCatKey(event: KeyboardEvent) {
+  if (!event.isTrusted) return
+  const slot = catKeys.get(event.code)
+  if (!slot) return
+  if (event.type === 'keyup') {
+    if (pressedCatKeys.delete(slot)) ipcRenderer.send('hasarbotu:assistant-key', -slot)
+    return
+  }
+  if (event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.composedPath()[0]
+  if (target instanceof Element && target.closest('input[type="password"], input[autocomplete="one-time-code"], input[autocomplete$="password"]')) return
+  pressedCatKeys.add(slot)
+  ipcRenderer.send('hasarbotu:assistant-key', slot)
+}
+window.addEventListener('keydown', sendCatKey, true)
+window.addEventListener('keyup', sendCatKey, true)
+window.addEventListener('blur', () => {
+  if (!pressedCatKeys.size) return
+  pressedCatKeys.clear()
+  ipcRenderer.send('hasarbotu:assistant-key', 0)
+})
 contextBridge.exposeInMainWorld('hasarbotuAppearance', Object.freeze({
   set: (value: unknown) => ipcRenderer.invoke('hasarbotu:assistant-appearance', value),
   onReady: (callback: unknown) => {

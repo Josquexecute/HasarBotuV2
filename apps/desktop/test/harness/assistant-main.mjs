@@ -121,6 +121,75 @@ async function sampleGestures(withSkin = false) {
     else delete performance.now
   }
 }
+async function checkCatDesk(shell, win) {
+  shell.window.show()
+  shell.window.focus()
+  await until(() => shell.window.isFocused(), 'cat desk uses the focused HasarBotu window')
+  check('trusted appearance switches to the Cat', await shell.window.webContents.executeJavaScript(`window.hasarbotuAppearance.set({
+    scheme: 'system', textSize: 'normal', accentColor: '#fa36ab', characterColor: '#f4f4f4',
+    reduceMotion: false, character: 'cat', catCoat: 'blue-gray'
+  })`))
+  await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant").dataset.character === "cat"'), 'Cat character renders')
+  await win.webContents.executeJavaScript(`window.deskEvents = []; window.hasarbotuAssistant.onDeskInput((kind, value) => window.deskEvents.push([kind, value]));
+    window.deskPixel = (x, y) => {
+      const canvas = document.querySelector('canvas'), ratio = canvas.width / 120
+      const data = canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data
+      return data[0] > 180 && data[0] - data[1] > 55 && data[2] - data[1] > 35
+    }; undefined`)
+  const main = shell.window.webContents
+  await main.executeJavaScript(`(() => { const field = document.createElement('input'); field.id = 'cat-desk-test'; document.body.append(field); field.focus() })()`)
+  main.debugger.attach('1.3')
+  const keyboard = async (type, code, key) => main.debugger.sendCommand('Input.dispatchKeyEvent', {
+    type, code, key, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), ...(type === 'keyDown' ? { text: key } : {})
+  })
+  try {
+    await keyboard('keyDown', 'KeyA', 'a')
+    await keyboard('keyDown', 'KeyJ', 'j')
+    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[0] === "key" && e[1] === 30) && window.deskEvents.some(e => e[0] === "key" && e[1] === 36)'), 'real A and J press reaches the cat')
+    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-desk-typing.png'), (await win.webContents.capturePage()).toPNG())
+    }
+    await until(() => win.webContents.executeJavaScript('deskPixel(43, 106) && deskPixel(76, 106)'), 'both physical keys light at once')
+    check('overlapping A and J light independent physical keys without consuming text', await main.executeJavaScript('document.querySelector("#cat-desk-test").value === "aj"'))
+    await keyboard('keyUp', 'KeyA', 'a')
+    await until(() => win.webContents.executeJavaScript('!deskPixel(43, 106) && deskPixel(76, 106)'), 'releasing A leaves J held')
+    await keyboard('keyUp', 'KeyJ', 'j')
+    await until(() => win.webContents.executeJavaScript('!deskPixel(76, 106)'), 'releasing J settles the board')
+    const events = await win.webContents.executeJavaScript('window.deskEvents.filter(e => e[0] === "key").length')
+    await main.executeJavaScript(`(() => { const field = document.querySelector('#cat-desk-test'); field.type = 'password'; field.value = ''; field.focus() })()`)
+    await keyboard('keyDown', 'KeyA', 'a')
+    await keyboard('keyUp', 'KeyA', 'a')
+    await new Promise(resolve => setTimeout(resolve, 120))
+    check('password fields produce no cat key events', await main.executeJavaScript('document.querySelector("#cat-desk-test").value === "a"') &&
+      await win.webContents.executeJavaScript(`window.deskEvents.filter(e => e[0] === "key").length === ${events}`))
+  } finally {
+    main.debugger.detach()
+    await main.executeJavaScript('document.querySelector("#cat-desk-test")?.remove()')
+  }
+  win.webContents.send('hasarbotu:assistant-mouse', 1)
+  await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
+    Array.from({ length: 10 }, (_, dx) => dx + 7).some(x => [95, 96, 97, 98, 99, 100].some(y => deskPixel(x, y)))`), 'left mouse press lights the visible mouse button')
+  check('left click changes the cat mouse drawing', true)
+  win.webContents.send('hasarbotu:assistant-mouse', 0)
+  const desktop = win.webContents
+  const hadDebugger = desktop.debugger.isAttached()
+  if (!hadDebugger) desktop.debugger.attach('1.3')
+  try {
+    const sample = 'document.querySelector("canvas").toDataURL()'
+    const resting = await desktop.executeJavaScript(sample)
+    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: 57, y: 32, button: 'left', buttons: 1, clickCount: 1 })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const held = await desktop.executeJavaScript(sample)
+    check('holding the cat head produces a visible reaction', held !== resting)
+    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-head-hold.png'), (await desktop.capturePage()).toPNG())
+    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 57, y: 32, button: 'left', buttons: 0, clickCount: 1 })
+    await until(() => desktop.executeJavaScript(`${sample} !== ${JSON.stringify(held)}`), 'head reaction releases')
+  } finally {
+    if (!hadDebugger) desktop.debugger.detach()
+  }
+}
+
 app.enableSandbox()
 // Keep the harness alive until the result file has finished writing.
 app.on('window-all-closed', () => {})
@@ -145,6 +214,11 @@ void app.whenReady().then(async () => {
     const options = { shell, assetRoot: process.env.HB_ASSISTANT_ASSETS, userDataPath: app.getPath('userData'), quit: () => {} }
     seedTestAssistantPosition()
     assistant = await startDesktopAssistant(options)
+    if (process.env.HB_ASSISTANT_CAT_ONLY === '1') {
+      assistant.show()
+      await checkCatDesk(shell, assistant.window)
+      return
+    }
     const rootKey = 'test-office'
     const relativePath = '2026 OFİS/_EKSİK DOSYALAR/34TST501'
     const identity = { kind: 'workspace', workspaceId: '01900000-0000-7000-8000-000000000501' }
@@ -366,7 +440,7 @@ void app.whenReady().then(async () => {
     }
     check('fixed 120 DIP character', win.getBounds().width === 120 && win.getBounds().height === 120 && !win.isResizable())
     const surface = await win.webContents.executeJavaScript('({ node: typeof require, process: typeof process, ready: !document.querySelector("button").disabled, keys: Object.keys(window.hasarbotuAssistant) })')
-    check('sandbox renderer and bounded preload', surface.node === 'undefined' && surface.process === 'undefined' && surface.ready && surface.keys.sort().join(',') === 'activate,cancel,drag,menu,move,onAppearance,onGaze,onMotion,onPaw,onPawCancel,onPlay,playState,press,release')
+    check('sandbox renderer and bounded preload', surface.node === 'undefined' && surface.process === 'undefined' && surface.ready && surface.keys.sort().join(',') === 'activate,cancel,drag,menu,move,onAppearance,onDeskInput,onGaze,onMotion,onPaw,onPawCancel,onPlay,playState,press,release')
     await win.webContents.executeJavaScript('window.motionEvents = []; window.motionOff = window.hasarbotuAssistant.onMotion(value => window.motionEvents.push(value)); undefined')
     for (const value of [null, {}, { type: 'drag', x: Infinity }, { type: 'drag', x: 2 }, { type: 'drag', x: '1' }, { type: 'drag', x: 1, dx: Infinity, dy: 0, elapsed: 10 }, { type: 'drag', x: 1, dx: 10, dy: 0, elapsed: -1 }, { type: 'unknown' }]) {
       win.webContents.send('hasarbotu:assistant-motion', value)
@@ -644,6 +718,7 @@ void app.whenReady().then(async () => {
       await until(() => hiddenCursorReads > 0)
       check('showing helper restarts gaze', true)
     } finally { screen.getCursorScreenPoint = readCursor }
+    await checkCatDesk(shell, win)
     const rendererErrors = await win.webContents.executeJavaScript('window.rendererErrors')
     check(rendererErrors.length ? `renderer interaction reported uncaught errors: ${rendererErrors.join('\n')}`
       : 'renderer interaction has no uncaught errors', rendererErrors.length === 0)
