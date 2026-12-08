@@ -266,13 +266,15 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   window.on('show', syncTyping)
   window.on('hide', syncTyping)
   const trustedTypingUi = (event: Electron.IpcMainInvokeEvent) => trustedPlayUi(event) && event.sender === mainContents
-  const handleCatKey = (event: IpcMainEvent, slot: unknown) => {
+  const handleCatKey = (event: IpcMainEvent, slot: unknown, label: unknown) => {
     if (event.sender !== mainContents || event.senderFrame !== mainContents.mainFrame
         || !event.senderFrame?.url.startsWith(options.shell.origin + '/')) return
-    if (catInputActive() && typeof slot === 'number' && Number.isInteger(slot) && Math.abs(slot) <= 57
-        && (slot <= 0 || mainContents.isFocused())) {
-      window.webContents.send('hasarbotu:assistant-key', slot)
-    }
+    if (!catInputActive() || typeof slot !== 'number' || !Number.isInteger(slot) || slot < -57
+        || (slot > 57 && slot !== 60)) return
+    if (slot > 0) {
+      if (!mainContents.isFocused() || typeof label !== 'string' || !/^[\p{L}\p{N}\p{P}\p{S}]{1,10}$/u.test(label)) return
+      window.webContents.send('hasarbotu:assistant-key', slot, label)
+    } else window.webContents.send('hasarbotu:assistant-key', slot)
   }
   ipcMain.on('hasarbotu:assistant-key', handleCatKey)
   ipcMain.handle('hasarbotu:assistant-typing-get', event => trustedTypingUi(event) && process.platform === 'win32' ? typingEnabled : null)

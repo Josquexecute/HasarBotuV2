@@ -32,7 +32,7 @@ export function createAssistantGazeTracker(options: {
     }
     previousCursor = cursor
     const distance = Math.hypot(cursor.x - position.x - ASSISTANT_SIZE / 2, cursor.y - position.y - ASSISTANT_SIZE / 2)
-    timer = setTimeout(tick, interactive ? (performance.now() < activeUntil ? 16 : 48)
+    timer = setTimeout(tick, interactive ? (performance.now() < activeUntil ? 16 : 24)
       : distance <= INTERACTION_RADIUS ? ASSISTANT_NEAR_GAZE_MS : ASSISTANT_FAR_GAZE_MS)
   }
   return {

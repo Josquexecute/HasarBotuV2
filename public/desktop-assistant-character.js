@@ -186,9 +186,9 @@ if (assistant && context) {
     if (!disposed && !document.hidden && !reduced()) cat?.tapPaw(side)
   })
   const unsubscribePawCancel = assistant.onPawCancel?.(() => cat?.stopPaw())
-  const unsubscribeDesk = assistant.onDeskInput?.((kind, value) => {
+  const unsubscribeDesk = assistant.onDeskInput?.((kind, value, label) => {
     if (!cat || disposed || document.hidden || reduced()) return
-    if (kind === 'key') cat.deskKey(value)
+    if (kind === 'key') cat.deskKey(value, label)
     else cat.mouseButtons(value)
   })
   const releaseHead = () => cat?.releaseHead()

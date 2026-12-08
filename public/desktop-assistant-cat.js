@@ -44,19 +44,33 @@ function tile(ctx, x, y, width, height, radius, color) {
   ctx.fill()
 }
 
+function rgb(ctx, left, right, y) {
+  const gradient = ctx.createLinearGradient(left, y, right, y)
+  gradient.addColorStop(0, '#70edff')
+  gradient.addColorStop(.36, '#767bff')
+  gradient.addColorStop(.7, '#ff61bf')
+  gradient.addColorStop(1, '#ffbd76')
+  return gradient
+}
+
 function drawDesk(ctx, pose, coat, accent) {
   const left = 34
   const top = 96
   const width = 5.5
   const rowWidths = [14, 14, 13, 13]
-  // A compact desk with staggered rows and an activity light matching the user's accent.
-  tile(ctx, 29, 94, 88, 24, 4, '#394051')
-  tile(ctx, 29, 94, 88, 21, 4, '#515a70')
+  tile(ctx, 29, 94, 88, 24, 4, '#232937')
+  tile(ctx, 30, 97, 86, 19.5, 3, rgb(ctx, 30, 116, 109))
+  tile(ctx, 30, 94, 86, 21, 3, '#3d4559')
   const paws = {}
   const hit = (slot, x, y, span, side) => {
     const press = pose.keys?.get(slot)?.press ?? 0
     if (press > .025 && (!paws[side] || paws[side].press <= press)) paws[side] = { x: x + span / 2, y: y + 1.5, press }
-    tile(ctx, x, y + press, span, 3.3, .9, press > .12 ? accent : '#e2e8f1')
+    tile(ctx, x, y + press, span, 3.3, .9, '#dbe5f0')
+    if (press > 0) {
+      ctx.globalAlpha = press
+      tile(ctx, x, y + press, span, 3.3, .9, accent)
+      ctx.globalAlpha = 1
+    }
   }
   for (let row = 0; row < rowWidths.length; row++) {
     for (let column = 0; column < rowWidths[row]; column++) {
@@ -64,20 +78,31 @@ function drawDesk(ctx, pose, coat, accent) {
         width - 1, column <= (row === 3 ? 6 : 5) ? 'left' : 'right')
     }
   }
-  hit(57, 61, 111, 29, 'right')
+  tile(ctx, 34, 111, 10, 3, .9, '#b5c4d9')
+  tile(ctx, 46, 111, 8, 3, .9, '#b5c4d9')
+  hit(57, 56, 111, 34, 'right')
+  tile(ctx, 92, 111, 8, 3, .9, '#b5c4d9')
+  tile(ctx, 102, 111, 10, 3, .9, '#b5c4d9')
   for (const [side, slot, x] of [['left', 58, 56], ['right', 59, 84]]) {
     const press = pose.keys?.get(slot)?.press ?? 0
     if (!paws[side] && press > .025) paws[side] = { x, y: 102, press }
   }
   const mouse = pose.mouse ?? 0
-  const buttons = pose.mouseButtons ?? 0
-  const mouseX = 16 + (pose.x ?? 0) * mouse * 2.5
-  const mouseY = 104 + (pose.y ?? 0) * mouse * 2.5
-  ellipse(ctx, mouseX, mouseY + 2, 9, 11, '#394051')
-  ellipse(ctx, mouseX, mouseY, 8, 10, '#cbd9e9')
-  tile(ctx, mouseX - 5.8, mouseY - 5.8, 5, 6, 1.4, buttons & 1 ? accent : '#eff5fc')
-  tile(ctx, mouseX + .8, mouseY - 5.8, 5, 6, 1.4, buttons & 2 ? accent : '#eff5fc')
-  tile(ctx, mouseX - .75, mouseY - 5.2, 1.5, 3.2, .65, '#515a70')
+  const mouseX = 16 + (pose.x ?? 0) * mouse * 4
+  const mouseY = 103 + (pose.y ?? 0) * mouse * 3
+  ellipse(ctx, mouseX, mouseY + 1.5, 9, 11, '#232937')
+  ellipse(ctx, mouseX, mouseY + .5, 8, 10, rgb(ctx, mouseX - 8, mouseX + 8, mouseY))
+  ellipse(ctx, mouseX, mouseY - .7, 7, 8.1, '#3d4559')
+  for (const [index, offset] of [-5.8, .8].entries()) {
+    const click = pose.clicks?.[index] ?? 0
+    tile(ctx, mouseX + offset, mouseY - 5.8 + click * .7, 5, 6, 1.4, '#eff5fc')
+    if (click > 0) {
+      ctx.globalAlpha = click
+      tile(ctx, mouseX + offset, mouseY - 5.8 + click * .7, 5, 6, 1.4, accent)
+      ctx.globalAlpha = 1
+    }
+  }
+  tile(ctx, mouseX - .75, mouseY - 5.2, 1.5, 3.2, .65, '#70edff')
   const mousePaw = paws.left ? 'right' : 'left'
   if (mouse > .035 && !paws[mousePaw]) paws[mousePaw] = { x: mouseX, y: mouseY - 1, press: mouse }
   if (pose.sleeping || pose.reduced || pose.carry) return
@@ -96,6 +121,24 @@ function drawDesk(ctx, pose, coat, accent) {
     ctx.stroke()
     ellipse(ctx, x, y, 5.5, 3.9, coat.bib)
   }
+}
+
+function drawKeyBadge(ctx, badge, accent) {
+  if (!badge?.opacity) return
+  ctx.save()
+  ctx.globalAlpha = badge.opacity
+  ctx.font = '600 9px "Segoe UI", sans-serif'
+  const width = Math.min(55, Math.max(19, Math.ceil(ctx.measureText(badge.label).width) + 12))
+  const x = 115 - width
+  const y = 9 + badge.offset
+  tile(ctx, x, y + 2, width, 16, 5, '#16182788')
+  tile(ctx, x, y, width, 16, 5, '#263044')
+  tile(ctx, x + 5, y + 13.8, width - 10, 1.2, .6, accent)
+  ctx.fillStyle = '#f6f8ff'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(badge.label, x + width / 2, y + 7.8, width - 7)
+  ctx.restore()
 }
 
 export function drawAssistantCat(ctx, size, coat, pose = {}) {
@@ -213,5 +256,6 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   }
   ctx.restore()
   drawDesk(ctx, pose, palette, accent)
+  drawKeyBadge(ctx, pose.keyBadge, accent)
   ctx.restore()
 }

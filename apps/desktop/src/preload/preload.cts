@@ -48,7 +48,7 @@ contextBridge.exposeInMainWorld('hasarbotuCatTyping', Object.freeze({
   set: (value: boolean) => typeof value === 'boolean' && ipcRenderer.invoke('hasarbotu:assistant-typing-set', value),
 }))
 
-// Forward a physical key position inside this window. Typed text stays in the field.
+// Forward one key label from this window. The field's text stays in the field.
 const catKeyRows = [
   'Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace',
   'Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Backslash',
@@ -57,20 +57,30 @@ const catKeyRows = [
 ].map(row => row.split(' '))
 const catKeys = new Map(catKeyRows.flatMap((row, y) => row.map((code, x) => [code, y * 14 + x + 1] as const)))
 catKeys.set('Space', 57)
+const keyLabels: Readonly<Record<string, string>> = {
+  ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+  Backspace: '⌫', Enter: '↵', Escape: 'Esc', Delete: 'Del', Insert: 'Ins', Tab: 'Tab',
+  PageUp: 'PgUp', PageDown: 'PgDn', Home: 'Home', End: 'End', CapsLock: 'Caps', NumLock: 'Num',
+  ScrollLock: 'Scroll', Pause: 'Pause', PrintScreen: 'PrtSc', ContextMenu: 'Menu', Shift: 'Shift',
+  Control: 'Ctrl', Alt: 'Alt', AltGraph: 'AltGr', Meta: 'Win', Dead: '◌',
+}
 const pressedCatKeys = new Set<number>()
 function sendCatKey(event: KeyboardEvent) {
   if (!event.isTrusted) return
   const slot = catKeys.get(event.code)
-  if (!slot) return
   if (event.type === 'keyup') {
-    if (pressedCatKeys.delete(slot)) ipcRenderer.send('hasarbotu:assistant-key', -slot)
+    if (slot !== undefined && pressedCatKeys.delete(slot)) ipcRenderer.send('hasarbotu:assistant-key', -slot)
     return
   }
-  if (event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.repeat || event.isComposing) return
   const target = event.composedPath()[0]
-  if (target instanceof Element && target.closest('input[type="password"], input[autocomplete="one-time-code"], input[autocomplete$="password"]')) return
-  pressedCatKeys.add(slot)
-  ipcRenderer.send('hasarbotu:assistant-key', slot)
+  if (target instanceof Element && target.closest('input[type="password"], input[autocomplete~="one-time-code"], input[autocomplete~="current-password"], input[autocomplete~="new-password"]')) return
+  const key = event.key
+  const label = Object.hasOwn(keyLabels, key) ? keyLabels[key] : /^F(?:[1-9]|1\d|2[0-4])$/.test(key) ? key
+    : /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? key.toUpperCase() : undefined
+  if (!label) return
+  if (slot !== undefined) pressedCatKeys.add(slot)
+  ipcRenderer.send('hasarbotu:assistant-key', slot ?? 60, label)
 }
 window.addEventListener('keydown', sendCatKey, true)
 window.addEventListener('keyup', sendCatKey, true)

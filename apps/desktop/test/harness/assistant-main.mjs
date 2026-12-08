@@ -130,7 +130,7 @@ async function checkCatDesk(shell, win) {
     reduceMotion: false, character: 'cat', catCoat: 'blue-gray'
   })`))
   await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant").dataset.character === "cat"'), 'Cat character renders')
-  await win.webContents.executeJavaScript(`window.deskEvents = []; window.hasarbotuAssistant.onDeskInput((kind, value) => window.deskEvents.push([kind, value]));
+  await win.webContents.executeJavaScript(`window.deskEvents = []; window.hasarbotuAssistant.onDeskInput((kind, value, label) => window.deskEvents.push([kind, value, label]));
     window.deskPixel = (x, y) => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120
       const data = canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data
@@ -139,13 +139,13 @@ async function checkCatDesk(shell, win) {
   const main = shell.window.webContents
   await main.executeJavaScript(`(() => { const field = document.createElement('input'); field.id = 'cat-desk-test'; document.body.append(field); field.focus() })()`)
   main.debugger.attach('1.3')
-  const keyboard = async (type, code, key) => main.debugger.sendCommand('Input.dispatchKeyEvent', {
-    type, code, key, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), ...(type === 'keyDown' ? { text: key } : {})
+  const keyboard = async (type, code, key, virtualKey = key.toUpperCase().charCodeAt(0)) => main.debugger.sendCommand('Input.dispatchKeyEvent', {
+    type, code, key, windowsVirtualKeyCode: virtualKey, ...(type === 'keyDown' && key.length === 1 ? { text: key } : {})
   })
   try {
     await keyboard('keyDown', 'KeyA', 'a')
     await keyboard('keyDown', 'KeyJ', 'j')
-    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[0] === "key" && e[1] === 30) && window.deskEvents.some(e => e[0] === "key" && e[1] === 36)'), 'real A and J press reaches the cat')
+    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[0] === "key" && e[1] === 30 && e[2] === "A") && window.deskEvents.some(e => e[0] === "key" && e[1] === 36 && e[2] === "J")'), 'real A and J press reaches the cat with their labels')
     if (process.env.HB_CAPTURE_SCREENSHOTS === '1') {
       await new Promise(resolve => setTimeout(resolve, 250))
       await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-desk-typing.png'), (await win.webContents.capturePage()).toPNG())
@@ -156,6 +156,16 @@ async function checkCatDesk(shell, win) {
     await until(() => win.webContents.executeJavaScript('!deskPixel(43, 106) && deskPixel(76, 106)'), 'releasing A leaves J held')
     await keyboard('keyUp', 'KeyJ', 'j')
     await until(() => win.webContents.executeJavaScript('!deskPixel(76, 106)'), 'releasing J settles the board')
+    await keyboard('keyDown', 'Space', ' ')
+    await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[2] === 'Space') &&
+      deskPixel(73, 113) && [20, 21, 22, 23, 24, 25].some(y => deskPixel(104, y))`), 'Space lights the centered key and shows its own visible badge')
+    check('Space lights the centered key and shows its own visible badge', true)
+    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-space-rgb.png'), (await win.webContents.capturePage()).toPNG())
+    await keyboard('keyUp', 'Space', ' ')
+    await keyboard('keyDown', 'ArrowLeft', 'ArrowLeft', 37)
+    await keyboard('keyUp', 'ArrowLeft', 'ArrowLeft', 37)
+    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[1] === 60 && e[2] === "←")'), 'navigation keys outside the board still receive labels')
+    check('navigation keys outside the board still receive labels', true)
     const events = await win.webContents.executeJavaScript('window.deskEvents.filter(e => e[0] === "key").length')
     await main.executeJavaScript(`(() => { const field = document.querySelector('#cat-desk-test'); field.type = 'password'; field.value = ''; field.focus() })()`)
     await keyboard('keyDown', 'KeyA', 'a')
