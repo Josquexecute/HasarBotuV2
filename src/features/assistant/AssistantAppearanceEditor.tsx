@@ -91,7 +91,13 @@ export function AssistantAppearanceEditor({ appearance, systemDark, onSave, onRe
     if (busy || imageBusy) return
     setBusy(true); setNotice('')
     try { setDraft(await onSave(draft)); setNotice(`${characterName} görünümünüz hesabınıza kaydedildi.`) }
-    catch (error) { setNotice(error instanceof AssistantAppearanceError && error.kind === 'conflict' ? 'Ayarlar başka oturumda değişti. Yeniden yükleyin.' : 'Ayarlar kaydedilemedi. Bağlantınızı ve hesabınızı kontrol edin.') }
+    catch (error) {
+      if (error instanceof AssistantAppearanceError && error.kind === 'character_unconfirmed') {
+        setNotice(`Sunucu ${characterName} seçimini doğrulamadı. Seçiminiz önizlemede duruyor.`)
+      } else if (error instanceof AssistantAppearanceError && error.kind === 'conflict') {
+        setNotice('Ayarlar başka oturumda değişti. Yeniden yükleyin.')
+      } else setNotice('Ayarlar kaydedilemedi. Bağlantınızı ve hesabınızı kontrol edin.')
+    }
     finally { setBusy(false) }
   }
   return <form className="assistant-appearance-editor" onSubmit={submit}>

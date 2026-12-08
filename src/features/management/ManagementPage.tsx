@@ -173,7 +173,7 @@ function ManagementUsersAdminContent({ port }: { port?: UsersDataPort }) {
       {showCreate && <UserCreateForm saving={creating} onCreate={createUser} onCancel={() => setShowCreate(false)} onCreated={() => { setShowCreate(false); setNotice('Kullanıcı kaydedildi. Dosyalarda sorumlu veya eksper olarak seçebilirsiniz.') }} />}
       {notice && <p className="management-empty" role="status">{notice}</p>}
       <div className="table-scroll">
-        <table className="data-table">
+        <table className="data-table user-role-table">
           <thead><tr><th>Kullanıcı</th><th>Roller</th><th>Durum</th><th></th></tr></thead>
           <tbody>
             {items.map((user) => (

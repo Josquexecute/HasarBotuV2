@@ -1,15 +1,16 @@
 import type { FastifyInstance } from 'fastify'
 import { ASSISTANT_CHARACTER_HEADER } from '@hasarbotu/contracts'
 
-/** Packaged Electron supplies the product/version token; this is wire negotiation,
- * never authentication. Browsers and clients without a known version keep v1 data.
- */
-export function isLegacyDesktop(userAgent: string | undefined, maxPatch = 72): boolean {
-  if (!userAgent || !/\bElectron\/\d+\./.test(userAgent)) return false
+/** Packaged Electron supplies the product/version token for wire negotiation. */
+function desktopVersion(userAgent: string | undefined) {
+  if (!userAgent || !/\bElectron\/\d+\./.test(userAgent)) return undefined
   const version = /(?:^|\s)(?:HasarBotu|@hasarbotu\/desktop)\/(\d+)\.(\d+)\.(\d+)(?=\s|$)/.exec(userAgent)
-  if (!version) return false
-  const [major, minor, patch] = version.slice(1).map(Number)
-  return major === 0 && (minor === 0 || minor === 1 && patch! <= maxPatch)
+  return version ? { major: Number(version[1]), minor: Number(version[2]), patch: Number(version[3]) } : undefined
+}
+
+export function isLegacyDesktop(userAgent: string | undefined, maxPatch = 72): boolean {
+  const version = desktopVersion(userAgent)
+  return !!version && version.major === 0 && (version.minor === 0 || version.minor === 1 && version.patch <= maxPatch)
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -56,11 +57,15 @@ export function registerLegacyDesktopResponses(app: FastifyInstance): void {
     if (reply.statusCode >= 400 || !(route.startsWith('/api/v1/cases') || route.startsWith('/api/v1/eksist') || route === '/api/v1/me/assistant-appearance')) return payload
     if (route === '/api/v1/me/assistant-appearance' && object(payload) && object(payload.appearance)) {
       let appearance: unknown = payload.appearance
+      const capability = request.headers[ASSISTANT_CHARACTER_HEADER]
+      const userAgent = request.headers['user-agent']
+      // Desktop 0.1.115 introduced Kedi; older edges can drop the capability header.
+      const hasCharacter = capability === '1' || (capability === undefined && !!desktopVersion(userAgent) && !isLegacyDesktop(userAgent, 114))
       varyBy(reply, ASSISTANT_CHARACTER_HEADER)
-      if (request.headers[ASSISTANT_CHARACTER_HEADER] !== '1') appearance = omit(omit(appearance, 'character'), 'catCoat')
+      varyBy(reply, 'User-Agent')
+      if (!hasCharacter) appearance = omit(omit(appearance, 'character'), 'catCoat')
       if (Object.hasOwn(payload.appearance, 'eyeColor')) {
-        varyBy(reply, 'User-Agent')
-        if (isLegacyDesktop(request.headers['user-agent'], 76)) appearance = omit(appearance, 'eyeColor')
+        if (isLegacyDesktop(userAgent, 76)) appearance = omit(appearance, 'eyeColor')
       }
       payload = { ...payload, appearance }
     }

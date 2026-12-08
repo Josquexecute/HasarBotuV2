@@ -76,6 +76,20 @@ describe('Touch appearance', () => {
     view.unmount()
     expect(onPreview).toHaveBeenLastCalledWith(null)
   })
+  it('keeps the selected cat and reports a save that loses the character fields', async () => {
+    const port = {
+      load: vi.fn().mockResolvedValue({ userId: 'account-a', version: 0, appearance: DEFAULT_ASSISTANT_APPEARANCE }),
+      save: vi.fn().mockResolvedValue({ userId: 'account-a', version: 1, appearance: DEFAULT_ASSISTANT_APPEARANCE }),
+    }
+    render(<SessionContext.Provider value={session('account-a')}><AssistantAppearanceProvider port={port}>
+      <AssistantAppearanceSettings />
+    </AssistantAppearanceProvider></SessionContext.Provider>)
+    fireEvent.change(await screen.findByLabelText('Karakter'), { target: { value: 'cat' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Görünümü Kaydet' }))
+    expect(await screen.findByText('Sunucu Kedi seçimini doğrulamadı. Seçiminiz önizlemede duruyor.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Karakter')).toHaveValue('cat')
+    expect(screen.queryByText('Kedi görünümünüz hesabınıza kaydedildi.')).not.toBeInTheDocument()
+  })
   it('preserves color changes made while an uploaded image is being prepared', async () => {
     const customImage = 'data:image/png;base64,aGVsbG8='
     let complete!: (value: string) => void

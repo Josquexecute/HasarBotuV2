@@ -64,18 +64,19 @@ describe('0.1.72 strict desktop wire compatibility', () => {
       reply.header('Vary', 'x-hasarbotu-notice-sheet-fields')
       return { defaults: { fields: {} } }
     })
-    for (const version of ['0.1.72', '0.1.75', '0.1.76', '0.1.77', undefined]) {
+    for (const version of ['0.1.72', '0.1.75', '0.1.76', '0.1.77', '0.1.114', '0.1.115', '0.1.127', '1.0.0', undefined]) {
       const userAgent = version ? { 'user-agent': oldAgent.replace('0.1.72', version) } : {}
       for (const capability of [undefined, '0', '1']) {
         const headers = capability === undefined ? userAgent : { ...userAgent, [ASSISTANT_CHARACTER_HEADER]: capability }
         const response = await app.inject({ url: '/api/v1/me/assistant-appearance', headers })
         expect(response.statusCode).toBe(200)
         const { appearance } = response.json()
-        const hasEyeColor = version === '0.1.77' || version === undefined
+        const hasEyeColor = !['0.1.72', '0.1.75', '0.1.76'].includes(version ?? '')
         expect(Object.hasOwn(appearance, 'eyeColor')).toBe(hasEyeColor)
         expect(Object.hasOwn(appearance, 'customImage')).toBe(version !== '0.1.72')
-        expect(appearance.character).toBe(capability === '1' ? 'cat' : undefined)
-        expect(appearance.catCoat).toBe(capability === '1' ? 'tuxedo' : undefined)
+        const hasCharacter = capability === '1' || (capability === undefined && ['0.1.115', '0.1.127', '1.0.0'].includes(version ?? ''))
+        expect(appearance.character).toBe(hasCharacter ? 'cat' : undefined)
+        expect(appearance.catCoat).toBe(hasCharacter ? 'tuxedo' : undefined)
         const vary = response.headers.vary?.split(',').map(field => field.trim().toLowerCase())
         expect(vary?.sort()).toEqual(['accept-encoding', 'user-agent', ASSISTANT_CHARACTER_HEADER].sort())
         expect(assistantAppearanceSchema.omit({ eyeColor: true }).safeParse(appearance).success).toBe(!hasEyeColor)

@@ -49,6 +49,7 @@
 
 .management-content .table-scroll:has(> .data-table) { min-width: 0; flex: 0 1 auto; }
 .management-content .data-table, .management-content .data-table td { font-size: 14px; }
+.management-content .user-role-table { min-width: 0; overflow-wrap: anywhere; }
 .management-content .data-table :is(th, td) { padding: 10px 14px; }
 .management-content .data-table th { font-size: 12px; text-transform: none; letter-spacing: 0; }
 .management-content .data-table tbody > tr:last-child > td { border-bottom: 0; }

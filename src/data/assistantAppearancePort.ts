@@ -1,7 +1,7 @@
 import { ASSISTANT_CHARACTER_HEADER, type AssistantAppearance } from '@hasarbotu/contracts/assistant-appearance'
 
 export class AssistantAppearanceError extends Error {
-  constructor(readonly kind: 'unauthorized' | 'conflict' | 'unavailable' | 'account_changed') { super(kind) }
+  constructor(readonly kind: 'unauthorized' | 'conflict' | 'unavailable' | 'account_changed' | 'character_unconfirmed') { super(kind) }
 }
 export function createAssistantAppearancePort(fetchImpl: typeof fetch = fetch) {
   async function request(init: RequestInit & { headers?: Record<string, string> }) {

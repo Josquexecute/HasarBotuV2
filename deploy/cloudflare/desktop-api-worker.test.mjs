@@ -58,6 +58,27 @@ test('preserves sessions, idempotency, compatibility headers and body without fo
   assert.equal(response.status, 201)
 })
 
+test('preserves the cat appearance protocol on save and reload through the desktop edge', async () => {
+  const path = '/api/v1/me/assistant-appearance'
+  let saved
+  const edge = createDesktopEdge(service(async incoming => {
+    if (incoming.method === 'PUT') saved = (await incoming.json()).appearance
+    const appearance = { ...saved }
+    if (incoming.headers.get('x-hb-assistant') !== '1') {
+      delete appearance.character
+      delete appearance.catCoat
+    }
+    return Response.json({ appearance }, { headers: { vary: 'x-hb-assistant' } })
+  }), origin)
+  const appearance = { character: 'cat', catCoat: 'blue-gray', reduceMotion: false }
+  const headers = { 'x-hb-assistant': '1' }
+  const response = await edge(request(path, { method: 'PUT', headers, body: JSON.stringify({ appearance }) }))
+  assert.deepEqual((await response.json()).appearance, appearance)
+  assert.equal(response.headers.get('vary'), 'x-hb-assistant')
+  assert.deepEqual((await (await edge(request(path, { headers }))).json()).appearance, appearance)
+  assert.deepEqual((await (await edge(request(path))).json()).appearance, { reduceMotion: false })
+})
+
 test('only uses the Cloudflare visitor address supplied by the deployed runtime for proxy-aware limits', async () => {
   let ip
   const edge = createDesktopEdge(service(async incoming => { ip = incoming.headers.get('x-forwarded-for'); return new Response('{}') }), origin)

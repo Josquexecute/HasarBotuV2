@@ -1,7 +1,7 @@
 import { isGoogleResultRedirect } from '../../scripts/field-portal-routes.mjs'
 
 const bodyLimit = 16 * 1024 * 1024
-const requestHeaders = ['accept', 'user-agent', 'content-type', 'cookie', 'idempotency-key', 'x-hasarbotu-dashboard-stages', 'x-hasarbotu-notice-sheet-fields', 'range', 'if-range', 'if-match', 'if-none-match']
+const requestHeaders = ['accept', 'user-agent', 'content-type', 'cookie', 'idempotency-key', 'x-hasarbotu-dashboard-stages', 'x-hasarbotu-notice-sheet-fields', 'x-hb-assistant', 'range', 'if-range', 'if-match', 'if-none-match']
 const responseHeaders = ['content-type', 'content-length', 'content-disposition', 'content-encoding', 'content-range', 'accept-ranges', 'retry-after', 'vary', 'etag', 'last-modified', 'referrer-policy', 'content-security-policy', 'x-request-id']
 const securityHeaders = {
   'cache-control': 'private, no-store',

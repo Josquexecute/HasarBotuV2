@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_ASSISTANT_APPEARANCE, type AssistantAppearance } from '@hasarbotu/contracts/assistant-appearance'
+import { DEFAULT_ASSISTANT_APPEARANCE, DEFAULT_ASSISTANT_CAT_COAT, type AssistantAppearance } from '@hasarbotu/contracts/assistant-appearance'
 import { useSession } from '../../app/sessionContext'
 import { AssistantAppearanceError, createAssistantAppearancePort, type AssistantAppearancePort } from '../../data/assistantAppearancePort'
 
@@ -60,6 +60,14 @@ export function useAssistantAppearanceModel(suppliedPort?: AssistantAppearancePo
     const data = await port.save(userId, state.version, next)
     if (activeUser.current !== userId) throw new AssistantAppearanceError('account_changed')
     if (data.userId !== userId) { window.dispatchEvent(new Event('permissions-updated')); throw new AssistantAppearanceError('account_changed') }
+    const character = next.character ?? 'touch'
+    if ((data.appearance.character ?? 'touch') !== character ||
+        (character === 'cat' && data.appearance.catCoat !== (next.catCoat ?? DEFAULT_ASSISTANT_CAT_COAT))) {
+      // The write may have succeeded even when a proxy removes fields from its reply.
+      setState(current => current?.userId === userId && current.status === 'ready' && current.version < data.version
+        ? { ...current, version: data.version } : current)
+      throw new AssistantAppearanceError('character_unconfirmed')
+    }
     setState({ userId, status: 'ready', version: data.version, appearance: data.appearance })
     try { localStorage.setItem('hasarbotu-assistant-appearance-changed', JSON.stringify({ userId, version: data.version, at: Date.now() })) }
     catch { /* Server persistence succeeded; another window can refresh on focus if local signaling is unavailable. */ }
