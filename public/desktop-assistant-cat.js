@@ -44,6 +44,14 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.scale(size / 120, size / 120)
   ctx.lineCap = ctx.lineJoin = 'round'
   ellipse(ctx, 62, 105, 43, 5, '#211d3430')
+  const reaction = !sleeping && !reduced ? pose.reaction : undefined
+  const strength = reaction?.strength ?? 0
+  if (reaction?.kind === 'hop') ctx.translate(0, -10 * strength)
+  if (reaction?.kind === 'stretch' || reaction?.kind === 'breathe') {
+    ctx.translate(60, 105)
+    ctx.scale(1 + .09 * strength, 1 + (reaction.kind === 'stretch' ? -.16 : .035) * strength)
+    ctx.translate(-60, -105)
+  }
   if (carry && !reduced) {
     ctx.translate(60, 75)
     ctx.rotate(carry * .12)
@@ -58,6 +66,11 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   }
 
   ctx.save()
+  if (reaction?.kind === 'tail') {
+    ctx.translate(82, 95)
+    ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .62)
+    ctx.translate(-82, -95)
+  }
   if (sleeping) { ctx.translate(1, 31); ctx.scale(1.1, .7) }
   fill(ctx, body, fur, true)
   ctx.save()
@@ -69,7 +82,7 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   if (!sleeping) {
     const paw = pose.paw
     ctx.save()
-    ctx.translate(0, paw?.side === 'left' ? -paw.lift : 0)
+    ctx.translate(0, paw?.side === 'left' ? -paw.lift : reaction?.kind === 'wave' ? -16 * strength : 0)
     fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
     stroke(ctx, 'M46 101V103', shade, 1.4)
     ctx.restore()
@@ -85,6 +98,8 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   if (sleeping) { ctx.translate(-6, 27); ctx.rotate(.08) }
   ctx.translate(58, 73 + (reduced ? 0 : pet * 3))
   ctx.rotate(tilt)
+  if (reaction?.kind === 'tilt') ctx.rotate(strength * .28)
+  if (reaction?.kind === 'shake') ctx.rotate(Math.sin(reaction.progress * Math.PI * 6) * strength * .25)
   ctx.translate(-58, -73)
   fill(ctx, head, fur, true)
   ctx.save()
@@ -102,10 +117,14 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   fill(ctx, 'M33 26L44 35L32 44Z M81 25L83 44L72 35Z', '#c3878c')
 
   const eyeY = 53 + y * 1.5
-  if (sleeping || blink || pet > .18) {
+  if (sleeping || blink || pet > .18 || (reaction?.kind === 'smile' && strength > .16) || (reaction?.kind === 'yawn' && strength > .4)) {
     stroke(ctx, sleeping ? 'M38 53Q43 58 49 53M65 53Q70 58 76 53' : 'M38 55Q44 49 49 55M65 55Q71 49 76 55', marks === 'blaze' ? bib : ink, 2.2)
   } else {
     for (const eye of [44, 71]) {
+      if (eye === 44 && reaction?.kind === 'wink' && strength > .2) {
+        stroke(ctx, 'M38 55Q44 49 49 55', marks === 'blaze' ? bib : ink, 2.2)
+        continue
+      }
       ellipse(ctx, eye, 53, 5.6, 6.4, ink)
       ellipse(ctx, eye, 53, 4.5, 5.3, iris)
       ellipse(ctx, eye + x * 2.6, eyeY, 2, 4, '#22222c')
@@ -114,6 +133,9 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   }
   fill(ctx, 'M54 59Q57 57 61 59Q62 61 58 63Q55 62 54 59Z', '#925267')
   stroke(ctx, 'M58 62V65Q54 69 51 65M58 65Q62 69 65 65', ink, 1.35)
+  if (reaction?.kind === 'yawn' || reaction?.kind === 'surprise') {
+    ellipse(ctx, 58, 66, 3 + 3 * strength, 1 + 5 * strength, ink)
+  }
   const whiskers = marks === 'blaze' || marks === 'patches' ? '#e2b9a4' : '#725965'
   stroke(ctx, 'M36 61L22 57M35 65L23 66M80 61L94 57M81 65L93 66', whiskers, 1.6)
   ctx.restore()

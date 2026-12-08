@@ -1,11 +1,15 @@
 const idleDelay = 120_000
 const petDuration = 850
+const clickReactions = ['wink', 'wave', 'hop', 'tilt', 'surprise', 'smile']
+const idleReactions = ['stretch', 'yawn', 'tail', 'shake', 'breathe']
 
 export class AssistantCatMotion {
   constructor(button, draw) {
     this.button = button
     this.draw = draw
     this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, notification: false }
+    this.clickIndex = Math.floor(Math.random() * clickReactions.length)
+    this.idleIndex = Math.floor(Math.random() * idleReactions.length)
     this.leave()
   }
 
@@ -15,6 +19,7 @@ export class AssistantCatMotion {
       this.stopPaw()
       cancelAnimationFrame(this.frame)
       this.stopBlink()
+      this.stopIdle()
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
       this.pose.carry = 0
     }
@@ -22,13 +27,14 @@ export class AssistantCatMotion {
   }
 
   resume() {
-    if (!this.pose.sleeping) { this.queueSleep(); this.queueBlink() }
+    if (!this.pose.sleeping) { this.queueSleep(); this.queueBlink(); this.queueIdle() }
     this.draw()
   }
 
   pause() {
     this.stopPaw()
     this.stopBlink()
+    this.stopIdle()
     clearTimeout(this.idleTimer)
     clearTimeout(this.petTimer)
     clearTimeout(this.notificationTimer)
@@ -44,6 +50,7 @@ export class AssistantCatMotion {
     this.idleTimer = setTimeout(() => {
       this.pose.sleeping = true
       this.stopBlink()
+      this.stopIdle()
       this.pose.x = this.pose.y = 0
       this.draw()
     }, idleDelay)
@@ -54,8 +61,53 @@ export class AssistantCatMotion {
     if (this.pose.sleeping) {
       this.pose.sleeping = false
       this.queueBlink()
+      this.queueIdle()
       this.draw()
     }
+  }
+
+  press() {
+    const wasSleeping = this.pose.sleeping
+    this.activity()
+    this.queueIdle()
+    if (wasSleeping || this.reduced) return
+    this.react(clickReactions[this.clickIndex++ % clickReactions.length], 800)
+  }
+
+  stopReaction() {
+    cancelAnimationFrame(this.reactionFrame)
+    delete this.pose.reaction
+  }
+
+  stopIdle() {
+    clearTimeout(this.idleReactionTimer)
+    this.stopReaction()
+  }
+
+  queueIdle() {
+    clearTimeout(this.idleReactionTimer)
+    if (this.reduced || this.pose.sleeping) return
+    this.idleReactionTimer = setTimeout(() => {
+      if (!this.pose.carry && !this.pose.paw && !this.pose.pet && !this.pose.reaction) {
+        this.react(idleReactions[this.idleIndex++ % idleReactions.length], 1_400)
+      }
+      this.queueIdle()
+    }, 10_000 + Math.random() * 5_000)
+  }
+
+  react(kind, duration) {
+    this.stopReaction()
+    const start = performance.now()
+    const animate = now => {
+      const progress = Math.min(1, Math.max(0, (now - start) / duration))
+      if (progress === 1) this.stopReaction()
+      else {
+        this.pose.reaction = { kind, progress, strength: Math.sin(progress * Math.PI) }
+        this.reactionFrame = requestAnimationFrame(animate)
+      }
+      this.draw()
+    }
+    this.reactionFrame = requestAnimationFrame(animate)
   }
 
   stopBlink() {
@@ -79,6 +131,7 @@ export class AssistantCatMotion {
 
   drag(direction) {
     if (this.reduced) return
+    this.stopReaction()
     this.stopPaw()
     this.leave()
     this.pose.carry = direction || .01
@@ -88,6 +141,7 @@ export class AssistantCatMotion {
   release() {
     if (!this.pose.carry) return
     this.pose.carry = 0
+    this.queueIdle()
     this.pet(0)
   }
 
@@ -124,6 +178,7 @@ export class AssistantCatMotion {
   }
 
   pet(direction) {
+    this.stopReaction()
     clearTimeout(this.petTimer)
     cancelAnimationFrame(this.frame)
     if (this.reduced) {

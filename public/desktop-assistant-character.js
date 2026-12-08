@@ -157,7 +157,7 @@ if (assistant && context) {
   const pet = event => { if (!document.hidden) cat?.pointer(event) }
   const press = (event) => {
     if (cat) {
-      if (event.button === 0 && !document.hidden) { cat.activity(); cat.pet(0) }
+      if (event.button === 0 && !document.hidden) cat.press()
       return
     }
     if (event.button === 0 && still() && !disposed && !document.hidden) {
@@ -175,7 +175,7 @@ if (assistant && context) {
   }
   const activate = (event) => {
     if (event.detail !== 0 || disposed || document.hidden) return
-    if (cat) { cat.activity(); cat.pet(0); return }
+    if (cat) { cat.press(); return }
     if (still()) { gestures.activity(true); gestures.reset(); draw(); return }
     gestures.press()
     button.dataset.sleeping = 'false'
