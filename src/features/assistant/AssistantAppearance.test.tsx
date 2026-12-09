@@ -21,6 +21,32 @@ function Probe() {
   return <><span data-testid="accent">{model.appearance.accentColor}</span><span>{model.status}</span><button onClick={() => { void model.save({ ...model.appearance, accentColor: '#15803d' }) }}>Save</button></>
 }
 describe('Touch appearance', () => {
+  it('keeps the desktop Cat while the reopened main window resolves the session and appearance', async () => {
+    const cat = { ...DEFAULT_ASSISTANT_APPEARANCE, character: 'cat' as const, catCoat: 'blue-gray' as const }
+    type LoadedAppearance = { userId: string; version: number; appearance: typeof cat }
+    let finishLoad!: (result: LoadedAppearance) => void
+    const port = { load: vi.fn(() => new Promise<LoadedAppearance>(resolve => { finishLoad = resolve })), save: vi.fn() }
+    const native = { set: vi.fn().mockResolvedValue(true), onReady: vi.fn(() => () => {}) }
+    const authenticated = session('account-a')
+    const wrapper = (value: SessionContextValue) => <SessionContext.Provider value={value}>
+      <AssistantAppearanceProvider port={port}><Probe /></AssistantAppearanceProvider>
+    </SessionContext.Provider>
+    vi.stubGlobal('hasarbotuAppearance', native)
+    try {
+      const view = render(wrapper({ ...authenticated, status: 'bootstrapping', user: null }))
+      expect(native.set).not.toHaveBeenCalled()
+      view.rerender(wrapper(authenticated))
+      expect(port.load).toHaveBeenCalled()
+      expect(native.set).not.toHaveBeenCalled()
+      await act(async () => finishLoad({ userId: 'account-a', version: 1, appearance: cat }))
+      expect(native.set).toHaveBeenCalledExactlyOnceWith(cat)
+      view.rerender(wrapper({ ...authenticated, status: 'anonymous', user: null }))
+      expect(native.set).toHaveBeenLastCalledWith(DEFAULT_ASSISTANT_APPEARANCE)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('saves a named Cat palette and desktop presentation from the form', async () => {
     const save = vi.fn().mockResolvedValue(true)
     vi.stubGlobal('hasarbotuDesktopCat', { get: vi.fn().mockResolvedValue(DEFAULT_DESKTOP_CAT_SETTINGS), set: save })

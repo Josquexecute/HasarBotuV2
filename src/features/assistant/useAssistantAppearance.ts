@@ -5,7 +5,7 @@ import { AssistantAppearanceError, createAssistantAppearancePort, type Assistant
 
 export type AppearanceWindow = Window & { hasarbotuAppearance?: { set(appearance: AssistantAppearance): Promise<boolean>; onReady(callback: () => void): () => void } }
 export function useAssistantAppearanceModel(suppliedPort?: AssistantAppearancePort) {
-  const { user, reportUnauthorized } = useSession()
+  const { status: sessionStatus, user, reportUnauthorized } = useSession()
   const userId = user?.id ?? null
   const activeUser = useRef(userId)
   useEffect(() => { activeUser.current = userId }, [userId])
@@ -48,13 +48,16 @@ export function useAssistantAppearanceModel(suppliedPort?: AssistantAppearancePo
     return () => controller.abort()
   }, [port, userId, generation, reportUnauthorized])
   const appearance = state?.userId === userId && state.status === 'ready' ? state.appearance : DEFAULT_ASSISTANT_APPEARANCE
-  const nativeAppearance = state?.userId === userId && state.status === 'ready' && previewState?.userId === userId ? previewState.appearance : appearance
+  const pendingAppearance = sessionStatus === 'bootstrapping' || (userId !== null && state === null)
+  const previewAppearance = state?.userId === userId && state.status === 'ready' && previewState?.userId === userId ? previewState.appearance : appearance
   useEffect(() => {
+    // A native shortcut can reload the main renderer while the helper stays visible.
+    if (pendingAppearance) return
     const native = (window as AppearanceWindow).hasarbotuAppearance
-    const publish = () => { void native?.set(nativeAppearance).catch(() => { /* IPC can disappear during startup/shutdown; the ready event republishes authoritative server preferences. */ }) }
+    const publish = () => { void native?.set(previewAppearance).catch(() => { /* IPC can disappear during startup/shutdown; the ready event republishes authoritative server preferences. */ }) }
     publish()
     return native?.onReady(publish)
-  }, [nativeAppearance])
+  }, [pendingAppearance, previewAppearance])
   const save = useCallback(async (next: AssistantAppearance) => {
     if (!userId || state?.userId !== userId || state.status !== 'ready') throw new AssistantAppearanceError('unavailable')
     const data = await port.save(userId, state.version, next)

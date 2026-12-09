@@ -200,8 +200,32 @@ async function checkCat() {
   await eventually(() => helper.menuWindow.isVisible(), 'Kedi opens the same native shortcut window')
   const menu = code => helper.menuWindow.webContents.executeJavaScript(code)
   await eventually(() => menu('document.querySelector("header strong")?.textContent === "HasarBotu Kedi"'), 'Kedi uses the authenticated shortcut menu')
+  await character(`(() => {
+    const button = document.querySelector('#assistant')
+    window.catCharacterChanges = [];
+    const observer = new MutationObserver(records => {
+      window.catCharacterChanges.push(...records.map(record => record.oldValue), button.dataset.character)
+    })
+    observer.observe(button, { attributes: true, attributeFilter: ['data-character'], attributeOldValue: true })
+    window.stopCatCharacterCheck = () => { observer.disconnect(); return window.catCharacterChanges }
+  })()`)
+  await menu(`(() => {
+    const input = document.querySelector('.assistant-search input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '34 TEST')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await menu('document.querySelector(".assistant-search").requestSubmit()')
+  await eventually(() => menu('document.querySelectorAll(".assistant-result").length === 2'), 'Kedi finds the two test cases')
+  await menu('[...document.querySelectorAll(".assistant-result")].find(button => button.textContent.includes("34 TEST 01")).click()')
+  await eventually(() => menu('!![...document.querySelectorAll(".assistant-native-actions button")].find(button => button.textContent === "Uygulamayı aç")'), 'Kedi menu offers Uygulamayı aç')
+  await menu('[...document.querySelectorAll(".assistant-native-actions button")].find(button => button.textContent === "Uygulamayı aç").click()')
+  await until(`location.pathname === ${JSON.stringify(`/dosyalar/${process.env.HB_TOUCH_CASE}`)} && document.body.textContent.includes('34 TEST 01')`)
+  await character('document.querySelector("#assistant").click()')
+  await eventually(() => helper.menuWindow.isVisible(), 'Kedi opens the shortcut panel again after opening a case')
   await menu('[...document.querySelectorAll("nav button")].find(button => button.textContent === "Bildirimler").click()')
   await until('location.pathname === "/bildirimler" && document.body.textContent.includes("Kedi evrak bildirimi")')
+  check('Uygulamayı aç and notifications preserve Kedi without a Touch frame',
+    await character(`window.stopCatCharacterCheck().every(value => value === 'cat') && ${binding}.character === 'cat'`))
   check('Kedi menu opens the existing case notification feed', true)
 }
 app.disableHardwareAcceleration()
