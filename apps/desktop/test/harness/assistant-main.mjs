@@ -147,6 +147,15 @@ async function checkCatDesk(shell, win, menu) {
       const cap = catKeyboard.find(key => key.slot === catKeySlot(slot));
       return deskRegion(Math.ceil(cap.x), Math.ceil(cap.y + 1), Math.floor(cap.width), Math.floor(cap.height));
     };
+    window.keycapColors = slots => {
+      const canvas = document.querySelector('canvas'), ratio = canvas.width / 120;
+      const ctx = canvas.getContext('2d');
+      return slots.map(slot => {
+        const { x, y, width, height } = catKeyboard.find(key => key.slot === slot);
+        return [...ctx.getImageData(Math.floor((x + width / 2) * ratio), Math.floor((y + height / 2) * ratio), 1, 1).data]
+          .slice(0, 3).join(',');
+      });
+    };
     window.visibleKeyBadge = () => {
       const badge = document.querySelector('#assistant-key-badge');
       const style = getComputedStyle(badge), rect = badge.getBoundingClientRect();
@@ -186,6 +195,9 @@ async function checkCatDesk(shell, win, menu) {
       return hindPaws && pixel(104, 55)[3] > 240;
     })()`), 'both hind paws show above the keyboard and the tail extends beyond the body')
     check('both hind paws and raised tail are visible at desktop size', true)
+    check('Cat keyboard shows separate colors for letters, numbers, modifiers and Space',
+      await win.webContents.executeJavaScript(`new Set(keycapColors([30, 5, 74, 57])).size === 4 &&
+        keycapColors([30])[0] === keycapColors([36])[0] && !deskKeyLit(30) && !deskKeyLit(57)`))
     await captureCat('cat-seated.png')
     const rgb = await win.webContents.executeJavaScript('rgbPixels()')
     await keyboard('keyDown', 'KeyA', 'a')

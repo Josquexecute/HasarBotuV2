@@ -22,6 +22,15 @@ const ink = '#292631'
 const body = 'M44 72Q49 65 59 66Q71 65 76 73C78 79 85 79 89 86C98 102 77 102 59 99C43 102 23 101 29 88C32 81 40 82 44 72Z'
 const head = 'M28 51Q26 45 29 25Q30 18 35 22L48 34Q58 30 67 34L80 22Q85 18 86 26L87 48Q92 57 87 65Q80 76 59 77Q37 77 29 67Q23 60 28 51Z'
 const paths = new Map()
+// Physical slots for the larger edge keys in the four typing rows.
+const edgeKeySlots = new Set([14, 15, 28, 29, 41, 43, 55])
+
+function keycapColor(slot) {
+  if (slot === 57 || slot === 61 || (slot >= 90 && slot <= 93)) return '#ffb38a'
+  if (edgeKeySlots.has(slot) || (slot >= 62 && slot <= 89)) return '#b7a6ed'
+  if ((slot >= 2 && slot <= 11) || (slot >= 94 && slot <= 111)) return '#8ee1c7'
+  return '#b7d7f7'
+}
 
 function path(commands) {
   if (!paths.has(commands)) paths.set(commands, new Path2D(commands))
@@ -76,7 +85,7 @@ function drawDesk(ctx, pose, coat, accent) {
   }
   for (const { slot, x, y, width, height } of catKeyboard) {
     const press = presses.get(slot) ?? 0
-    tile(ctx, x, y + press, width, height, .75, '#dbe5f0')
+    tile(ctx, x, y + press, width, height, .75, keycapColor(slot))
     if (press > 0) {
       ctx.globalAlpha = press
       tile(ctx, x, y + press, width, height, .75, accent)
