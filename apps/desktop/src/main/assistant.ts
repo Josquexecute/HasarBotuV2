@@ -245,13 +245,14 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   const pressedKeys = new Set<number>()
   const catInputActive = () => !disposed
     && !window.isDestroyed() && window.isVisible() && appearance.character === 'cat'
+  const catMotionActive = () => catInputActive()
     && !appearance.reduceMotion && playState?.reducedMotion !== true
   const cancelPaw = () => {
     pressedKeys.clear()
     if (!window.isDestroyed()) window.webContents.send('hasarbotu:assistant-paw-cancel')
   }
   const syncTyping = () => {
-    const watch = process.platform === 'win32' && catInputActive()
+    const watch = process.platform === 'win32' && catMotionActive()
     if (stopInput && (!watch || observedExternalTyping !== typingEnabled)) {
       stopInput()
       stopInput = undefined
@@ -260,11 +261,11 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (watch && !stopInput) {
       observedExternalTyping = typingEnabled
       stopInput = listenForCatInput(typingEnabled, paw => {
-        if (typingEnabled && catInputActive() && !mainContents.isFocused() && !menuWindow.isFocused()) {
+        if (typingEnabled && catMotionActive() && !mainContents.isFocused() && !menuWindow.isFocused()) {
           window.webContents.send('hasarbotu:assistant-paw', paw)
         }
       }, buttons => {
-        if (catInputActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
+        if (catMotionActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
       })
     }
   }

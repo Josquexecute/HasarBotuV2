@@ -147,6 +147,19 @@ async function checkCatDesk(shell, win, menu) {
       const cap = catKeyboard.find(key => key.slot === catKeySlot(slot));
       return deskRegion(Math.ceil(cap.x), Math.ceil(cap.y + 1), Math.floor(cap.width), Math.floor(cap.height));
     };
+    window.visibleKeyBadge = () => {
+      const badge = document.querySelector('#assistant-key-badge');
+      const style = getComputedStyle(badge), rect = badge.getBoundingClientRect();
+      return !badge.hidden && Number(style.opacity) > .7 && style.display !== 'none' &&
+        rect.width > 0 && rect.x >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        ? badge.textContent : '';
+    };
+    window.rgbPixels = () => {
+      const canvas = document.querySelector('canvas'), ratio = canvas.width / 120;
+      const ctx = canvas.getContext('2d');
+      return [[17, 109], [62, 116]].map(([x, y]) =>
+        [...ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data].slice(0, 3).join(','));
+    };
   })()`)
   const main = shell.window.webContents
   await main.executeJavaScript(`(() => { const field = document.createElement('input'); field.id = 'cat-desk-test'; document.body.append(field); field.focus() })()`)
@@ -154,14 +167,24 @@ async function checkCatDesk(shell, win, menu) {
   const keyboard = async (type, code, key, virtualKey = key.toUpperCase().charCodeAt(0), modifiers = 0) => main.debugger.sendCommand('Input.dispatchKeyEvent', {
     type, code, key, modifiers, windowsVirtualKeyCode: virtualKey, ...(type === 'keyDown' && key.length === 1 && !modifiers ? { text: key } : {})
   })
+  const badgeIs = label => until(() => win.webContents.executeJavaScript(`visibleKeyBadge() === ${JSON.stringify(label)}`),
+    `visible Cat badge reads ${label}`)
+  const captureCat = async name => {
+    if (process.env.HB_CAPTURE_SCREENSHOTS !== '1') return
+    await new Promise(resolve => setTimeout(resolve, 180))
+    await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, name), (await win.webContents.capturePage()).toPNG())
+  }
   try {
+    const rgb = await win.webContents.executeJavaScript('rgbPixels()')
     await keyboard('keyDown', 'KeyA', 'a')
+    await badgeIs('a')
     await keyboard('keyDown', 'KeyJ', 'j')
+    await badgeIs('j')
+    await until(() => win.webContents.executeJavaScript(`rgbPixels().every((value, index) => value !== ${JSON.stringify(rgb)}[index])`),
+      'keyboard and mouse RGB pixels change during typing')
+    check('A and J render as text and both devices animate RGB', true)
     await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[0] === "key" && e[1] === 30 && e[2] === "a") && window.deskEvents.some(e => e[0] === "key" && e[1] === 36 && e[2] === "j")'), 'real A and J press reaches the cat with their labels')
-    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') {
-      await new Promise(resolve => setTimeout(resolve, 250))
-      await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-desk-typing.png'), (await win.webContents.capturePage()).toPNG())
-    }
+    await captureCat('cat-desk-typing.png')
     await until(() => win.webContents.executeJavaScript('deskKeyLit(30) && deskKeyLit(36)'), 'both physical keys light at once')
     check('overlapping A and J light independent physical keys without consuming text', await main.executeJavaScript('document.querySelector("#cat-desk-test").value === "aj"'))
     await keyboard('keyUp', 'KeyA', 'a')
@@ -169,10 +192,10 @@ async function checkCatDesk(shell, win, menu) {
     await keyboard('keyUp', 'KeyJ', 'j')
     await until(() => win.webContents.executeJavaScript('!deskKeyLit(36)'), 'releasing J settles the board')
     await keyboard('keyDown', 'Space', ' ')
-    await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[2] === 'Space') &&
-      deskKeyLit(57) && deskRegion(51, 23, 18, 6)`), 'Space lights the centered key and shows its own visible badge')
+    await badgeIs('Space')
+    await until(() => win.webContents.executeJavaScript('deskKeyLit(57)'), 'Space lights the physical key')
     check('Space lights the centered key and shows its own visible badge', true)
-    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-space-rgb.png'), (await win.webContents.capturePage()).toPNG())
+    await captureCat('cat-space-rgb.png')
     await keyboard('keyUp', 'Space', ' ')
     await keyboard('keyDown', 'ArrowLeft', 'ArrowLeft', 37)
     await keyboard('keyUp', 'ArrowLeft', 'ArrowLeft', 37)
@@ -181,16 +204,17 @@ async function checkCatDesk(shell, win, menu) {
     await keyboard('keyDown', 'ControlLeft', 'Control', 17, 2)
     await keyboard('keyDown', 'ShiftLeft', 'Shift', 16, 10)
     await keyboard('rawKeyDown', 'KeyS', 'S', 83, 10)
-    await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[2] === 'Ctrl+Shift+S') &&
-      deskRegion(51, 23, 18, 6)`), 'chord label reaches and renders in the cat window')
+    await badgeIs('Ctrl+Shift+S')
     check('Ctrl+Shift+S renders its complete label', true)
-    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-key-chord.png'), (await win.webContents.capturePage()).toPNG())
+    await captureCat('cat-key-chord.png')
     await keyboard('keyUp', 'KeyS', 'S', 83, 10)
     await keyboard('keyUp', 'ShiftLeft', 'Shift', 16, 2)
     await keyboard('keyUp', 'ControlLeft', 'Control', 17)
     await keyboard('keyDown', 'KeyO', 'ş', 222)
+    await badgeIs('ş')
     await keyboard('keyUp', 'KeyO', 'ş', 222)
     await keyboard('keyDown', 'Numpad9', '9', 105)
+    await badgeIs('Num 9')
     await until(() => win.webContents.executeJavaScript('deskKeyLit(100) && !deskKeyLit(10)'), 'numeric 9 lights the keypad without lighting the main row')
     check('numeric 9 and the main row use separate physical targets', true)
     await keyboard('keyUp', 'Numpad9', '9', 105)
@@ -214,17 +238,19 @@ async function checkCatDesk(shell, win, menu) {
     await until(() => menu.isFocused(), 'quick actions accepts keyboard focus')
     menu.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F7' })
     menu.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F7' })
-    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(event => event[2] === "F7")'), 'quick actions forwards a real key to the Cat')
+    await badgeIs('F7')
     check('quick actions routes key labels to Cat', true)
   } finally {
     menu.hide()
     shell.window.focus()
   }
+  await badgeIs('F7')
+  await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant-key-badge").hidden'), 'key badge fades clear')
   win.webContents.send('hasarbotu:assistant-mouse', 1)
   await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
-    deskRegion(96, 100, 8, 8)`), 'left mouse press lights the visible mouse button')
+    deskRegion(9, 100, 8, 8)`), 'left mouse press lights the mouse on the cat’s right')
   check('left click changes the cat mouse drawing', true)
-  if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-mouse-paw.png'), (await win.webContents.capturePage()).toPNG())
+  await captureCat('cat-mouse-paw.png')
   for (const buttons of [2, 4, 8, 16, 31]) {
     win.webContents.send('hasarbotu:assistant-mouse', buttons)
     await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === ${buttons})`),
@@ -270,7 +296,7 @@ async function checkCatDesk(shell, win, menu) {
       const command = `Add-Type 'using System;using System.Runtime.InteropServices;public static class TestKey{[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr info);}'; if ([TestKey]::GetForegroundWindow().ToInt64() -ne ${hwnd}) { exit 2 }; [TestKey]::keybd_event(119,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 70; [TestKey]::keybd_event(119,0,2,[UIntPtr]::Zero)`
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], { windowsHide: true, timeout: 7000 })
       await until(() => win.webContents.executeJavaScript('window.catActivity.length > 0'), 'native activity reaches the Cat outside HasarBotu')
-      check('external activity signal contains no key data', await win.webContents.executeJavaScript('window.catActivity.every(side => side === "left" || side === "right") && !window.deskEvents.some(event => event[2] === "F8")'))
+      check('external activity signal contains no key data or visible badge', await win.webContents.executeJavaScript('window.catActivity.every(side => side === "left" || side === "right") && !window.deskEvents.some(event => event[2] === "F8") && document.querySelector("#assistant-key-badge").hidden'))
     } finally {
       other.destroy()
       await main.executeJavaScript('window.hasarbotuCatTyping.set(false)')
@@ -293,6 +319,33 @@ async function checkCatDesk(shell, win, menu) {
   } finally {
     if (!hadDebugger) desktop.debugger.detach()
   }
+}
+
+async function checkCatSleep(win) {
+  const contents = win.webContents
+  await contents.executeJavaScript(`(() => {
+    const button = document.querySelector('#assistant');
+    const timeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 30000 ? 150 : ms, ...args);
+    try { button.click(); } finally { window.setTimeout = timeout; }
+    window.catYawn = () => {
+      const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
+      const pixel = canvas.getContext('2d').getImageData(Math.round(58 * ratio), Math.round(68 * ratio), 1, 1).data;
+      return pixel[0] === 41 && pixel[1] === 38 && pixel[2] === 49 && button.dataset.sleeping === 'false';
+    };
+  })()`)
+  await until(() => contents.executeJavaScript('catYawn()'), 'Cat opens its mouth before sleeping')
+  const capture = async name => {
+    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') {
+      await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, name), (await contents.capturePage()).toPNG())
+    }
+  }
+  await capture('cat-before-sleep.png')
+  await until(() => contents.executeJavaScript('document.querySelector("#assistant").dataset.sleeping === "true"'), 'Cat curls up and sleeps')
+  await capture('cat-asleep.png')
+  contents.send('hasarbotu:assistant-gaze', { x: -.6, y: .4, moved: true })
+  await until(() => contents.executeJavaScript('document.querySelector("#assistant").dataset.sleeping === "false"'), 'Cat wakes on pointer motion')
+  check('visible yawn, curl and wake run in Windows Electron', true)
 }
 
 app.enableSandbox()
@@ -322,6 +375,7 @@ void app.whenReady().then(async () => {
     if (process.env.HB_ASSISTANT_CAT_ONLY === '1') {
       assistant.show()
       await checkCatDesk(shell, assistant.window, assistant.menuWindow)
+      await checkCatSleep(assistant.window)
       return
     }
     const rootKey = 'test-office'

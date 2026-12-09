@@ -156,14 +156,14 @@ async function checkCat() {
   helper.window.webContents.send('hasarbotu:assistant-gaze', { x: -1, y: 0 })
   await eventually(async () => await catImage() !== still, 'Kedi visibly follows the relative cursor gaze')
 
-  // Check the visible pet frame and shorten only the two-minute idle timer.
+  // Check the visible pet frame and shorten only the 30-second Cat idle timer.
   await character(`(() => {
     const button = document.querySelector('#assistant')
     const move = (x, y) => {
       const rect = button.getBoundingClientRect()
       button.dispatchEvent(new PointerEvent('pointermove', {clientX: rect.left + x, clientY: rect.top + y}))
     }
-    window.kediPress = () => button.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))
+    window.kediPress = () => button.click()
     window.kediMove = move
     move(43, 44)
     move(67, 44)
@@ -178,7 +178,7 @@ async function checkCat() {
   await eventually(() => character(petEyes), 'Moving across the Kedi head visibly changes its expression')
   await character(`(() => {
     const timeout = window.setTimeout
-    window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 120_000 ? 150 : ms, ...args)
+    window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 30_000 ? 150 : ms, ...args)
     window.kediPress()
     window.setTimeout = timeout
   })()`)

@@ -7,6 +7,25 @@ button:active { cursor: grabbing; }
 button:focus-visible { outline: 2px solid var(--assistant-focus, #71b6ff); outline-offset: -3px; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 canvas { width: 120px; height: 120px; pointer-events: none; }
+#assistant-key-badge {
+  position: absolute;
+  top: 6px;
+  justify-self: center;
+  min-width: 31px;
+  max-width: 114px;
+  padding: 2px 6px 3px;
+  border: 1px solid #738299;
+  border-bottom: 2px solid var(--assistant-focus, #71b6ff);
+  border-radius: 7px;
+  color: #fff;
+  background: #171d29;
+  box-shadow: 0 2px 4px #0a102866;
+  font: 700 16px/1.1 "Segoe UI", sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#assistant-key-badge[data-length='word'] { font-size: 12px; }
+#assistant-key-badge[data-length='long'] { font-size: 10px; }
 .assistant-sleep { display: none; position: absolute; top: 6px; right: 8px; align-items: end; gap: 2px; color: var(--assistant-focus, #71b6ff); font: 700 15px/1 Arial, sans-serif; pointer-events: none; text-shadow: 0 1px 3px #0008; }
 [data-sleeping='true'] .assistant-sleep { display: flex; }
 [data-character='cat'] .assistant-sleep { top: 27px; right: 17px; }

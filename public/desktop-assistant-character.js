@@ -6,6 +6,7 @@ import { AssistantCatMotion } from './desktop-assistant-cat-motion.js'
 
 const button = document.querySelector('#assistant')
 const canvas = document.querySelector('#mochi')
+const keyBadge = document.querySelector('#assistant-key-badge')
 const assistant = window.hasarbotuAssistant
 const context = canvas.getContext('2d')
 
@@ -53,6 +54,17 @@ if (assistant && context) {
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     context.clearRect(0, 0, size, size)
     button.dataset.reducedMotion = String(reduced())
+    const badge = cat?.pose.keyBadge
+    keyBadge.hidden = !badge
+    if (badge) {
+      if (keyBadge.textContent !== badge.label) {
+        keyBadge.textContent = badge.label
+        const length = [...badge.label].length
+        keyBadge.dataset.length = length > 10 ? 'long' : length > 3 ? 'word' : 'short'
+      }
+      keyBadge.style.opacity = badge.opacity
+      keyBadge.style.transform = `translateY(${badge.offset}px)`
+    } else if (keyBadge.textContent) keyBadge.textContent = ''
     if (cat) {
       button.dataset.sleeping = String(cat.pose.sleeping)
       drawAssistantCat(context, size, catCoat, { ...cat.pose, reduced: reduced(), accent })
@@ -187,9 +199,9 @@ if (assistant && context) {
   })
   const unsubscribePawCancel = assistant.onPawCancel?.(() => cat?.stopPaw())
   const unsubscribeDesk = assistant.onDeskInput?.((kind, value, label) => {
-    if (!cat || disposed || document.hidden || reduced()) return
+    if (!cat || disposed || document.hidden) return
     if (kind === 'key') cat.deskKey(value, label)
-    else cat.mouseButtons(value)
+    else if (!reduced()) cat.mouseButtons(value)
   })
   const releaseHead = () => cat?.releaseHead()
   const unsubscribeMotion = assistant.onMotion(value => {

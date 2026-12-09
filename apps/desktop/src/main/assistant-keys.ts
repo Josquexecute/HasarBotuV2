@@ -34,7 +34,7 @@ export function catKeyEvent(code: string, key: string, modifiers: number, down: 
   const name = Object.hasOwn(keyLabels, key) ? keyLabels[key]
     : /^F(?:[1-9]|1\d|2[0-4])$/.test(key) ? key
       : /^[\p{L}\p{N}\p{P}\p{S}]$/u.test(key) ? key : undefined
-  if (!name) return slot === undefined ? undefined : { slot, label: '⌨' }
+  if (!name) return slot === undefined ? undefined : { slot }
   const altGraph = Boolean(modifiers & 16)
   const labels = [
     (modifiers & 8) && key !== 'Meta' && 'Win',
