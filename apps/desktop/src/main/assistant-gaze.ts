@@ -9,8 +9,9 @@ export function createAssistantGazeTracker(options: {
   enabled: () => boolean
   cursor: () => Point
   position: () => Point
+  size?: () => number
   interactive?: () => boolean
-  send: (gaze: Point & { moved?: boolean; dx?: number; dy?: number }) => void
+  send: (gaze: Point & { moved?: boolean; dx?: number; dy?: number; near?: number }) => void
 }) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let previous: Point | undefined
@@ -22,7 +23,9 @@ export function createAssistantGazeTracker(options: {
     if (!options.enabled()) return
     const cursor = options.cursor()
     const position = options.position()
-    const gaze = assistantGaze(cursor, position)
+    const size = options.size?.() ?? ASSISTANT_SIZE
+    const gaze = assistantGaze(cursor, position, size)
+    const distance = Math.hypot(cursor.x - position.x - size / 2, cursor.y - position.y - size / 2)
     const interactive = options.interactive?.()
     const dx = previousCursor ? cursor.x - previousCursor.x : 0
     const dy = previousCursor ? cursor.y - previousCursor.y : 0
@@ -31,10 +34,10 @@ export function createAssistantGazeTracker(options: {
     if (gaze.x !== previous?.x || gaze.y !== previous.y || interactive && moved) {
       previous = gaze
       const motion = (distance: number) => Math.max(-1, Math.min(1, distance / 28))
-      options.send(interactive ? { ...gaze, moved, dx: motion(dx), dy: motion(dy) } : gaze)
+      const near = Math.max(0, 1 - distance / (size * 1.5))
+      options.send(interactive ? { ...gaze, moved, dx: motion(dx), dy: motion(dy), near } : gaze)
     }
     previousCursor = cursor
-    const distance = Math.hypot(cursor.x - position.x - ASSISTANT_SIZE / 2, cursor.y - position.y - ASSISTANT_SIZE / 2)
     timer = setTimeout(tick, interactive ? (performance.now() < activeUntil ? 16 : 24)
       : distance <= INTERACTION_RADIUS ? ASSISTANT_NEAR_GAZE_MS : ASSISTANT_FAR_GAZE_MS)
   }

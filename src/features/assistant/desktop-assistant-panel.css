@@ -95,3 +95,8 @@
 .touch-play-actions { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 8px; }
 .touch-play-actions button { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); background: var(--surface-muted); cursor: pointer; }
 .touch-play-actions button:disabled { cursor: not-allowed; opacity: .55; }
+.assistant-cat-desktop { display: grid; gap: .55rem; }
+.assistant-cat-desktop summary { cursor: pointer; font-weight: 600; }
+.assistant-cat-desktop fieldset { margin-top: .65rem; }
+.assistant-cat-colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.assistant-cat-preview { width: fit-content; margin: .5rem auto; border-radius: .65rem; }

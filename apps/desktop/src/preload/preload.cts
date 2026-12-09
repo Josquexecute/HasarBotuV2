@@ -47,6 +47,10 @@ contextBridge.exposeInMainWorld('hasarbotuCatTyping', Object.freeze({
   get: () => ipcRenderer.invoke('hasarbotu:assistant-typing-get'),
   set: (value: boolean) => typeof value === 'boolean' && ipcRenderer.invoke('hasarbotu:assistant-typing-set', value),
 }))
+contextBridge.exposeInMainWorld('hasarbotuDesktopCat', Object.freeze({
+  get: () => ipcRenderer.invoke('hasarbotu:desktop-cat-get'),
+  set: (value: unknown) => ipcRenderer.invoke('hasarbotu:desktop-cat-set', value),
+}))
 
 // Only trusted input in this HasarBotu window can display a key label.
 function sendCatKey(event: KeyboardEvent) {

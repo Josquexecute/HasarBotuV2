@@ -175,6 +175,18 @@ async function checkCatDesk(shell, win, menu) {
     await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, name), (await win.webContents.capturePage()).toPNG())
   }
   try {
+    await until(() => win.webContents.executeJavaScript(`(() => {
+      const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
+      const context = canvas.getContext('2d');
+      const pixel = (x, y) => context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
+      const hindPaws = [31, 85].every(x => {
+        const [red, green, blue, alpha] = pixel(x, 84);
+        return red === 169 && green === 185 && blue === 199 && alpha === 255;
+      });
+      return hindPaws && pixel(104, 55)[3] > 240;
+    })()`), 'both hind paws show above the keyboard and the tail extends beyond the body')
+    check('both hind paws and raised tail are visible at desktop size', true)
+    await captureCat('cat-seated.png')
     const rgb = await win.webContents.executeJavaScript('rgbPixels()')
     await keyboard('keyDown', 'KeyA', 'a')
     await badgeIs('a')
@@ -257,6 +269,18 @@ async function checkCatDesk(shell, win, menu) {
       'mouse buttons reach the cat: ' + buttons)
   }
   check('the isolated Cat receives all five buttons and overlapping presses', true)
+  if (process.platform === 'win32' && process.env.HB_CAT_NATIVE_POINTER === '1') {
+    const wheel = `Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class CatTestWheel {
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, int amount, System.UIntPtr extra);
+}
+'@
+[CatTestWheel]::mouse_event(0x800, 0, 0, 120, [UIntPtr]::Zero)`
+    await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(wheel, 'utf16le').toString('base64')], { windowsHide: true, timeout: 7000 })
+    await until(() => win.webContents.executeJavaScript('window.deskEvents.some(e => e[0] === "wheel" && e[1] === -1)'), 'the real Windows wheel reaches the Cat as direction only')
+    check('native Windows wheel animates the Cat mouse', true)
+  }
   win.webContents.send('hasarbotu:assistant-mouse', 0)
   if (process.platform === 'win32' && process.env.HB_CAT_NATIVE_POINTER === '1') {
     const savedPoint = screen.getCursorScreenPoint()
@@ -348,6 +372,40 @@ async function checkCatSleep(win) {
   check('visible yawn, curl and wake run in Windows Electron', true)
 }
 
+async function checkCatPreferences(shell, assistant) {
+  const main = shell.window.webContents, win = assistant.window
+  const before = await main.executeJavaScript('window.hasarbotuDesktopCat.get()')
+  const next = {
+    ...before, coat: 'siamese', mini: true, opacity: 65, greenScreen: true, palette: 'Deneme',
+    palettes: [{ name: 'Deneme', colors: { fur: '#fff0dc', eyes: '#97daf0', keyboard: '#ff88aa', mouse: '#ffffaa' } }],
+  }
+  try {
+    check('Cat settings reject a missing active palette', !await main.executeJavaScript(
+      `window.hasarbotuDesktopCat.set(${JSON.stringify({ ...next, palette: 'Bilinmiyor' })})`))
+    check('trusted Cat settings save locally', await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify(next)})`))
+    await until(() => win.webContents.executeJavaScript(`(() => {
+      const button = document.querySelector('#assistant');
+      return button.getBoundingClientRect().width === 90 && getComputedStyle(button).opacity === '0.65'
+        && getComputedStyle(document.body).backgroundColor === 'rgb(0, 255, 0)';
+    })()`), 'the Cat window renders the mini size, opacity and green screen')
+    check('native Cat window is 90px and its chroma background is fully green', win.getBounds().width === 90 && win.getOpacity() === 1)
+    const lock = assistant.menu.getMenuItemById('cat-click-through')
+    check('tray exposes a click-through toggle while Cat is active', Boolean(lock?.enabled))
+    lock.click({ ...lock, checked: true }, win, {})
+    check('tray click-through toggle records the locked state', lock.checked)
+    lock.click({ ...lock, checked: false }, win, {})
+    check('tray click-through toggle can unlock the window', !lock.checked)
+    if (process.env.HB_CAPTURE_SCREENSHOTS === '1') {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-mini-green-screen.png'), (await win.webContents.capturePage()).toPNG())
+    }
+    const saved = JSON.parse(await readFile(join(app.getPath('userData'), 'desktop-cat.json'), 'utf8'))
+    check('named palette and window preferences reach the restart file', JSON.stringify(saved) === JSON.stringify(next))
+  } finally {
+    await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify(before)})`)
+  }
+}
+
 app.enableSandbox()
 // Keep the harness alive until the result file has finished writing.
 app.on('window-all-closed', () => {})
@@ -376,6 +434,7 @@ void app.whenReady().then(async () => {
       assistant.show()
       await checkCatDesk(shell, assistant.window, assistant.menuWindow)
       await checkCatSleep(assistant.window)
+      await checkCatPreferences(shell, assistant)
       return
     }
     const rootKey = 'test-office'
@@ -599,7 +658,7 @@ void app.whenReady().then(async () => {
     }
     check('fixed 120 DIP character', win.getBounds().width === 120 && win.getBounds().height === 120 && !win.isResizable())
     const surface = await win.webContents.executeJavaScript('({ node: typeof require, process: typeof process, ready: !document.querySelector("button").disabled, keys: Object.keys(window.hasarbotuAssistant) })')
-    check('sandbox renderer and bounded preload', surface.node === 'undefined' && surface.process === 'undefined' && surface.ready && surface.keys.sort().join(',') === 'activate,cancel,drag,menu,move,onAppearance,onDeskInput,onGaze,onMotion,onPaw,onPawCancel,onPlay,playState,press,release')
+    check('sandbox renderer and bounded preload', surface.node === 'undefined' && surface.process === 'undefined' && surface.ready && surface.keys.sort().join(',') === 'activate,cancel,drag,menu,move,onAppearance,onCatStyle,onDeskInput,onGaze,onMotion,onPaw,onPawCancel,onPlay,playState,press,release')
     await win.webContents.executeJavaScript('window.motionEvents = []; window.motionOff = window.hasarbotuAssistant.onMotion(value => window.motionEvents.push(value)); undefined')
     for (const value of [null, {}, { type: 'drag', x: Infinity }, { type: 'drag', x: 2 }, { type: 'drag', x: '1' }, { type: 'drag', x: 1, dx: Infinity, dy: 0, elapsed: 10 }, { type: 'drag', x: 1, dx: 10, dy: 0, elapsed: -1 }, { type: 'unknown' }]) {
       win.webContents.send('hasarbotu:assistant-motion', value)
@@ -878,6 +937,7 @@ void app.whenReady().then(async () => {
       check('showing helper restarts gaze', true)
     } finally { screen.getCursorScreenPoint = readCursor }
     await checkCatDesk(shell, win, assistant.menuWindow)
+    await checkCatPreferences(shell, assistant)
     const rendererErrors = await win.webContents.executeJavaScript('window.rendererErrors')
     check(rendererErrors.length ? `renderer interaction reported uncaught errors: ${rendererErrors.join('\n')}`
       : 'renderer interaction has no uncaught errors', rendererErrors.length === 0)

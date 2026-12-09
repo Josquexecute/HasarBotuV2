@@ -86,9 +86,11 @@ export class AssistantCatMotion {
     this.button = button
     this.draw = draw
     this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, keys: new Map(),
-      paws: newPaws(), mouse: 0, mouseX: 0, mouseY: 0, mouseButtons: 0, rgbHue: 0,
+      paws: newPaws(), mouse: 0, mouseX: 0, mouseY: 0, mouseButtons: 0, rgbHue: 0, near: 0, scroll: 0, daydream: 0,
       clicks: [0, 0, 0, 0, 0], notification: false }
     this.target = { x: 0, y: 0 }
+    this.nearTarget = 0
+    this.lastActivity = performance.now()
     this.rgbUntil = 0
     this.clickUntil = this.pose.clicks.map(() => 0)
     this.clickIndex = Math.floor(Math.random() * clickReactions.length)
@@ -105,6 +107,7 @@ export class AssistantCatMotion {
       this.stopBlink()
       this.stopIdle()
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
+      this.pose.near = this.nearTarget = 0
       this.target = { x: 0, y: 0 }
       this.releaseHead()
       this.pose.carry = 0
@@ -154,6 +157,8 @@ export class AssistantCatMotion {
   }
 
   activity() {
+    this.lastActivity = performance.now()
+    this.pose.daydream = 0
     this.queueSleep()
     if (!this.reduced) {
       this.rgbUntil = performance.now() + 900
@@ -195,6 +200,7 @@ export class AssistantCatMotion {
   stopIdle() {
     clearTimeout(this.idleReactionTimer)
     this.stopReaction()
+    this.pose.daydream = 0
   }
 
   queueIdle() {
@@ -203,7 +209,10 @@ export class AssistantCatMotion {
     this.idleReactionTimer = setTimeout(() => {
       if (!this.pose.carry && !this.headHeld && !this.pose.keys.size && !this.pose.mouse &&
           !this.pose.pet && !this.pose.reaction && performance.now() >= this.rgbUntil) {
-        this.react(idleReactions[this.idleIndex++ % idleReactions.length], 1_400)
+        if (performance.now() - this.lastActivity >= 17_000) {
+          this.pose.daydream = 1
+          this.draw()
+        } else this.react(idleReactions[this.idleIndex++ % idleReactions.length], 1_400)
       }
       this.queueIdle()
     }, 10_000 + Math.random() * 5_000)
@@ -264,9 +273,10 @@ export class AssistantCatMotion {
     this.pet(0)
   }
 
-  gaze(x, y, moved, dx = 0, dy = 0) {
+  gaze(x, y, moved, dx = 0, dy = 0, near = 0) {
     if (this.reduced || (this.pose.sleeping && !moved)) return
     this.target = { x, y }
+    this.nearTarget = near
     if (moved && !this.pose.carry && !this.headHeld) {
       const now = performance.now()
       this.mouseUntil = now + mouseRest
@@ -290,9 +300,19 @@ export class AssistantCatMotion {
       const previousMouse = catMouse(pose)
       pose.x = approach(pose.x, this.target.x)
       pose.y = approach(pose.y, this.target.y)
+      pose.near = approach(pose.near, this.nearTarget)
       const mouse = pose.mouseButtons || now < this.mouseUntil ? 1 : 0
       pose.mouse = approach(pose.mouse, mouse)
       let updating = pose.mouse !== mouse || Boolean(mouse && !pose.mouseButtons)
+      if (this.scrollStart !== undefined) {
+        const progress = Math.min(1, (now - this.scrollStart) / 240)
+        pose.scroll = this.scrollDirection * Math.sin(Math.PI * progress)
+        if (progress < 1) updating = true
+        else {
+          pose.scroll = 0
+          this.scrollStart = undefined
+        }
+      }
       if (now < this.rgbUntil) {
         pose.rgbHue = (pose.rgbHue + elapsed * .12) % 360
         updating = true
@@ -359,7 +379,7 @@ export class AssistantCatMotion {
           || paw.grip !== (target.grip ?? 0) || paw.lift) updating = true
       }
       this.draw()
-      if (updating || pose.x !== this.target.x || pose.y !== this.target.y) this.deskFrame = requestAnimationFrame(tick)
+      if (updating || pose.x !== this.target.x || pose.y !== this.target.y || pose.near !== this.nearTarget) this.deskFrame = requestAnimationFrame(tick)
     }
     this.deskFrame = requestAnimationFrame(tick)
   }
@@ -417,6 +437,14 @@ export class AssistantCatMotion {
     this.pose.mouseButtons = buttons
     this.mouseUntil = now + mouseRest
     this.queueDesk()
+  }
+
+  scrollWheel(direction) {
+    if (this.reduced || this.pose.carry || this.headHeld) return
+    this.activity()
+    this.scrollStart = performance.now()
+    this.scrollDirection = direction
+    this.mouseUntil = this.scrollStart + mouseRest
   }
 
   leave() {
@@ -503,6 +531,8 @@ export class AssistantCatMotion {
     delete this.pose.keyBadge
     this.pose.mouse = this.pose.mouseButtons = 0
     this.pose.mouseX = this.pose.mouseY = 0
+    this.pose.scroll = 0
+    this.scrollStart = undefined
     this.mouseTarget = undefined
     this.pose.clicks.fill(0)
     this.clickUntil.fill(0)

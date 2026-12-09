@@ -32,6 +32,7 @@ if (assistant && context) {
   let imageGeneration = 0
   let cat
   let catCoat
+  let catStyle
   const defaultTitle = button.title
   const defaultLabel = button.getAttribute('aria-label') || 'HasarBotu yardımcı menüsünü aç'
   let size = canvas.clientWidth
@@ -67,7 +68,7 @@ if (assistant && context) {
     } else if (keyBadge.textContent) keyBadge.textContent = ''
     if (cat) {
       button.dataset.sleeping = String(cat.pose.sleeping)
-      drawAssistantCat(context, size, catCoat, { ...cat.pose, reduced: reduced(), accent })
+      drawAssistantCat(context, size, catStyle?.coat ?? catCoat, { ...cat.pose, reduced: reduced(), accent, colors: catStyle?.colors })
       return
     }
     const pose = still() ? neutral : bot
@@ -149,9 +150,9 @@ if (assistant && context) {
     gestures.work(working)
     wake()
   }
-  const unsubscribe = assistant.onGaze(({ x, y, moved, dx, dy }) => {
+  const unsubscribe = assistant.onGaze(({ x, y, moved, dx, dy, near }) => {
     if (disposed || document.hidden) return
-    if (cat) { cat.gaze(x, y, moved, dx, dy); return }
+    if (cat) { cat.gaze(x, y, moved, dx, dy, near); return }
     // Screen Y grows downwards; the engine's pitch draws positive Y upwards.
     gestures.gaze(x, -y)
     if (still() || document.hidden || gestures.sleeping) return
@@ -201,9 +202,17 @@ if (assistant && context) {
   const unsubscribeDesk = assistant.onDeskInput?.((kind, value, label) => {
     if (!cat || disposed || document.hidden) return
     if (kind === 'key') cat.deskKey(value, label)
-    else if (!reduced()) cat.mouseButtons(value)
+    else if (!reduced() && kind === 'mouse') cat.mouseButtons(value)
+    else if (!reduced() && kind === 'wheel') cat.scrollWheel(value)
   })
   const releaseHead = () => cat?.releaseHead()
+  const unsubscribeCatStyle = assistant.onCatStyle?.(style => {
+    catStyle = style
+    document.body.classList.toggle('assistant-green-screen', Boolean(style?.greenScreen))
+    button.classList.toggle('assistant-mini', Boolean(style?.mini))
+    button.style.setProperty('--assistant-opacity', String(style?.opacity ?? 1))
+    draw()
+  })
   const unsubscribeMotion = assistant.onMotion(value => {
     if (disposed) return
     if (value.type === 'working') working = value.active
@@ -281,6 +290,7 @@ if (assistant && context) {
     cat?.pause()
     unsubscribe()
     unsubscribeAppearance()
+    unsubscribeCatStyle?.()
     unsubscribeMotion()
     unsubscribePaw?.()
     unsubscribePawCancel?.()

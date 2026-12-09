@@ -1,3 +1,4 @@
-import type { AssistantAppearance } from '@hasarbotu/contracts/assistant-appearance'
+import type { DesktopCatSettings, DesktopCatColors } from '@hasarbotu/contracts/assistant-appearance'
 
-export function drawAssistantCat(context: CanvasRenderingContext2D, size: number, coat?: AssistantAppearance['catCoat']): void
+export function drawAssistantCat(context: CanvasRenderingContext2D, size: number, coat?: NonNullable<DesktopCatSettings['coat']>,
+  pose?: { colors?: DesktopCatColors | undefined; accent?: string | undefined }): void

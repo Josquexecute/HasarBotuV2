@@ -12,18 +12,18 @@ export const ASSISTANT_MARGIN = 8
 export interface Point { readonly x: number; readonly y: number }
 export interface WorkArea extends Point { readonly width: number; readonly height: number }
 
-export function assistantEdge(position: Point, area: WorkArea): -1 | 0 | 1 {
+export function assistantEdge(position: Point, area: WorkArea, size = ASSISTANT_SIZE): -1 | 0 | 1 {
   if (position.x <= area.x + ASSISTANT_MARGIN + 16) return -1
-  if (position.x + ASSISTANT_SIZE >= area.x + area.width - ASSISTANT_MARGIN - 16) return 1
+  if (position.x + size >= area.x + area.width - ASSISTANT_MARGIN - 16) return 1
   return 0
 }
 
 /** Publish only relative gaze, never global desktop coordinates. */
-export function assistantGaze(cursor: Point, position: Point): Point {
-  const center = { x: position.x + ASSISTANT_SIZE / 2, y: position.y + ASSISTANT_SIZE / 2 }
+export function assistantGaze(cursor: Point, position: Point, size = ASSISTANT_SIZE): Point {
+  const center = { x: position.x + size / 2, y: position.y + size / 2 }
   const dx = cursor.x - center.x
   const dy = cursor.y - center.y
-  const scale = Math.max(ASSISTANT_SIZE, Math.hypot(dx, dy))
+  const scale = Math.max(size, Math.hypot(dx, dy))
   return { x: dx / scale, y: dy / scale }
 }
 
@@ -35,12 +35,12 @@ export function parseAssistantPosition(value: unknown): Point | undefined {
 }
 
 /** Electron screen coordinates and window bounds both use DIP, including negative monitors. */
-export function clampAssistantPosition(point: Point, area: WorkArea): Point {
-  const marginX = Math.min(ASSISTANT_MARGIN, Math.max(0, (area.width - ASSISTANT_SIZE) / 2))
-  const marginY = Math.min(ASSISTANT_MARGIN, Math.max(0, (area.height - ASSISTANT_SIZE) / 2))
+export function clampAssistantPosition(point: Point, area: WorkArea, size = ASSISTANT_SIZE): Point {
+  const marginX = Math.min(ASSISTANT_MARGIN, Math.max(0, (area.width - size) / 2))
+  const marginY = Math.min(ASSISTANT_MARGIN, Math.max(0, (area.height - size) / 2))
   return {
-    x: Math.round(Math.min(Math.max(point.x, area.x + marginX), area.x + Math.max(marginX, area.width - ASSISTANT_SIZE - marginX))),
-    y: Math.round(Math.min(Math.max(point.y, area.y + marginY), area.y + Math.max(marginY, area.height - ASSISTANT_SIZE - marginY))),
+    x: Math.round(Math.min(Math.max(point.x, area.x + marginX), area.x + Math.max(marginX, area.width - size - marginX))),
+    y: Math.round(Math.min(Math.max(point.y, area.y + marginY), area.y + Math.max(marginY, area.height - size - marginY))),
   }
 }
 

@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react'
-import type { AssistantAppearance } from '@hasarbotu/contracts/assistant-appearance'
+import type { AssistantAppearance, DesktopCatColors, DesktopCatSettings } from '@hasarbotu/contracts/assistant-appearance'
 import { AssistantSkinEngine, drawAssistantAppearance, assistantEyeColor } from '../../../public/desktop-assistant-appearance.js'
 import { drawAssistantCat } from '../../../public/desktop-assistant-cat.js'
 
-export function AssistantCharacterPreview({ appearance }: { appearance: AssistantAppearance }) {
+export function AssistantCharacterPreview({ appearance, coat, colors }: {
+  appearance: AssistantAppearance
+  coat?: DesktopCatSettings['coat'] | undefined
+  colors?: DesktopCatColors | undefined
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const target = canvas.current
@@ -13,7 +17,7 @@ export function AssistantCharacterPreview({ appearance }: { appearance: Assistan
     target.width = target.height = Math.round(120 * ratio)
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     if (appearance.character === 'cat') {
-      drawAssistantCat(context, 120, appearance.catCoat)
+      drawAssistantCat(context, 120, coat ?? appearance.catCoat, { colors, accent: appearance.accentColor })
       return
     }
     let active = true
@@ -33,6 +37,6 @@ export function AssistantCharacterPreview({ appearance }: { appearance: Assistan
       image.src = appearance.customImage
     }
     return () => { active = false }
-  }, [appearance])
+  }, [appearance, coat, colors])
   return <canvas ref={canvas} className="assistant-skin-preview" width={120} height={120} role="img" aria-label={appearance.character === 'cat' ? 'Kedi tüy deseni önizlemesi' : 'Touch kaplama önizlemesi'} />
 }

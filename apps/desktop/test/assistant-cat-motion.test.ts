@@ -256,3 +256,30 @@ it('smooths a brief five-button press and clears it under reduced motion', () =>
   cat.pause()
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('daydreams while idle, then follows a nearby pointer and animates a wheel turn', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  vi.stubGlobal('requestAnimationFrame', (step: FrameRequestCallback) => setTimeout(() => step(performance.now()), 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  const cat = new Cat({}, vi.fn())
+  try {
+    cat.resume()
+    vi.advanceTimersByTime(20_000)
+    expect(cat.pose.daydream).toBe(1)
+    cat.gaze(.2, 0, true, .2, 0, .8)
+    vi.advanceTimersByTime(100)
+    expect(cat.pose.daydream).toBe(0)
+    expect(cat.pose.near).toBeGreaterThan(.5)
+    cat.scrollWheel(-1)
+    vi.advanceTimersByTime(100)
+    expect(cat.pose.scroll).toBeLessThan(-.7)
+    expect(cat.pose.paws.left.grip).toBeGreaterThan(.5)
+    vi.advanceTimersByTime(1_200)
+    expect(cat.pose.scroll).toBe(0)
+    expect(cat.deskFrame).toBeUndefined()
+  } finally {
+    cat.pause()
+    vi.restoreAllMocks()
+  }
+})

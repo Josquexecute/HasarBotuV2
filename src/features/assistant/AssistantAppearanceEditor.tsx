@@ -6,6 +6,7 @@ import { APPEARANCE_PRESETS, appearanceStyle, contrastInk } from './appearance'
 import { useAssistantAppearance } from './assistantAppearanceContext'
 import { positionAssistantImage, prepareAssistantImage } from './customImage'
 import { AssistantCharacterPreview } from './AssistantCharacterPreview'
+import { DesktopCatPreferences } from './DesktopCatPreferences'
 import './desktop-assistant-panel.css'
 
 const coatLabels = {
@@ -111,6 +112,7 @@ export function AssistantAppearanceEditor({ appearance, systemDark, onSave, onRe
       </select></label>}
       {cat && <CatTypingPreference />}
     </fieldset>
+    {cat && <DesktopCatPreferences appearance={draft} />}
     {!cat && <fieldset disabled={busy}><legend>Hazır renkler</legend><div className="assistant-palette-presets">{APPEARANCE_PRESETS.map(preset => <button type="button" key={preset.name} aria-pressed={draft.accentColor === preset.accentColor && draft.characterColor === preset.characterColor} onClick={() => set({ accentColor: preset.accentColor, characterColor: preset.characterColor })}><i aria-hidden="true" style={{ background: preset.accentColor }} />{preset.name}</button>)}</div></fieldset>}
     <fieldset disabled={busy}><legend>Özel görünüm</legend>
       <label>Vurgu rengi <input type="color" value={draft.accentColor} onChange={e => set({ accentColor: e.target.value })} /></label>

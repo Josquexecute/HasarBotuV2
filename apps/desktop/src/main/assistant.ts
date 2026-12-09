@@ -1,5 +1,5 @@
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
-import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
+import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
+import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, DEFAULT_DESKTOP_CAT_SETTINGS, desktopCatSettingsSchema, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -41,7 +41,9 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     // A first launch has no preferences; malformed/unreadable preferences are recoverable.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('desktop assistant could not read saved position')
   }
-  const clamp = (point: Point) => clampAssistantPosition(point, screen.getDisplayNearestPoint(point).workArea)
+  let windowSize = ASSISTANT_SIZE
+  const clamp = (point: Point) => clampAssistantPosition(point, screen.getDisplayNearestPoint(point).workArea, windowSize)
+  const edge = () => assistantEdge(position, screen.getDisplayNearestPoint(position).workArea, windowSize)
   position = clamp(position)
   const window = new BrowserWindow({
     ...position, width: ASSISTANT_SIZE, height: ASSISTANT_SIZE,
@@ -98,6 +100,15 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   let cleanup: Promise<void> | undefined
   let quitRequested = false
   let appearance = DEFAULT_ASSISTANT_APPEARANCE
+  const catSettingsPath = join(options.userDataPath, 'desktop-cat.json')
+  let catSettings = DEFAULT_DESKTOP_CAT_SETTINGS
+  try {
+    const saved = desktopCatSettingsSchema.safeParse(JSON.parse(await readFile(catSettingsPath, 'utf8')))
+    if (saved.success) catSettings = saved.data
+    else console.warn('desktop assistant ignored invalid Cat settings')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('desktop assistant could not read Cat settings')
+  }
   let playState: (TouchPlayState & { version: number }) | null = null
   let playVersion = 0
   const feedback = new AssistantFeedbackState()
@@ -110,6 +121,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     enabled: () => !disposed && !window.isDestroyed() && window.isVisible() && !appearance.reduceMotion && !playState?.reducedMotion && (appearance.character === 'cat' || !playState?.paused),
     cursor: () => screen.getCursorScreenPoint(),
     position: () => position,
+    size: () => windowSize,
     interactive: () => appearance.character === 'cat',
     send: gaze => window.webContents.send('hasarbotu:assistant-gaze', gaze),
   })
@@ -148,7 +160,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     window.showInactive()
     sendMotion({ type: 'working', active: feedback.working })
     sendMotion({ type: 'error', active: Boolean(feedback.error) })
-    sendMotion({ type: 'edge', x: assistantEdge(position, screen.getDisplayNearestPoint(position).workArea) })
+    sendMotion({ type: 'edge', x: edge() })
   }
   const actions = {
     open: () => showMain(),
@@ -157,22 +169,65 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     hide: () => { drag = undefined;leaveKeyboardMode();window.hide() },
     reset: () => {
       const area = screen.getPrimaryDisplay().workArea
-      move({ x: area.x + area.width - ASSISTANT_SIZE - 16, y: area.y + Math.round(area.height / 2) })
+      move({ x: area.x + area.width - windowSize - 16, y: area.y + Math.round(area.height / 2) })
       persist()
       show()
     },
     quit: options.quit,
+  }
+  let locked = false
+  let shortcutRegistered = false
+  const lockShortcut = 'Control+Alt+L'
+  const setLock = (value: boolean) => {
+    locked = value
+    if (locked && drag?.moved) persist()
+    drag = undefined
+    sendMotion({ type: 'release' })
+    leaveKeyboardMode()
+    window.setIgnoreMouseEvents(value)
+    const item = menu.getMenuItemById('cat-click-through')
+    if (item) item.checked = value
   }
   const menu = Menu.buildFromTemplate([
     { label: 'HasarBotu’yu aç',click: actions.open },{ type: 'separator' },
     { label: 'Hızlı not',click: actions.note },{ label: 'Dosyalar',click: actions.cases },
     { label: 'Bildirimler',click: actions.notifications },{ label: 'Ayarlar',click: actions.settings },
     { type: 'separator' },{ label: 'Yardımcıyı göster',click: show },
-    { label: 'Yardımcıyı klavyeyle taşı',click: () => { show();window.setFocusable(true);window.setSkipTaskbar(true);window.focus() } },
+    { id: 'cat-click-through', label: 'Kedi tıklamalarını arkaya geçir (Ctrl+Alt+L)', type: 'checkbox', enabled: false,
+      click: item => setLock(item.checked) },
+    { label: 'Yardımcıyı klavyeyle taşı',click: () => { if (locked) setLock(false);show();window.setFocusable(true);window.setSkipTaskbar(true);window.focus() } },
     { label: 'Yardımcıyı gizle',click: actions.hide },{ label: 'Konumu sıfırla',click: actions.reset },
     { type: 'separator' },
     { label: 'HasarBotu’dan çık', click: actions.quit },
   ])
+  const applyCatSettings = () => {
+    const cat = appearance.character === 'cat'
+    const nextSize = cat && catSettings.mini ? 90 : ASSISTANT_SIZE
+    if (windowSize !== nextSize) {
+      windowSize = nextSize
+      position = clamp(position)
+      window.setBounds({ ...position, width: windowSize, height: windowSize })
+      persist()
+    }
+    window.setOpacity(cat && !catSettings.greenScreen ? catSettings.opacity / 100 : 1)
+    const lockItem = menu.getMenuItemById('cat-click-through')
+    if (lockItem) lockItem.enabled = cat
+    if (cat && !shortcutRegistered) {
+      shortcutRegistered = globalShortcut.register(lockShortcut, () => setLock(!locked))
+    } else if (!cat) {
+      if (locked) setLock(false)
+      if (shortcutRegistered) globalShortcut.unregister(lockShortcut)
+      shortcutRegistered = false
+    }
+    if (lockItem) lockItem.label = shortcutRegistered ? 'Kedi tıklamalarını arkaya geçir (Ctrl+Alt+L)' : 'Kedi tıklamalarını arkaya geçir'
+    window.webContents.send('hasarbotu:desktop-cat-style', cat ? {
+      coat: catSettings.coat,
+      colors: catSettings.palettes.find(item => item.name === catSettings.palette)?.colors ?? null,
+      greenScreen: catSettings.greenScreen,
+      mini: catSettings.mini,
+      opacity: catSettings.greenScreen ? catSettings.opacity / 100 : 1,
+    } : null)
+  }
   const openMenu = () => {
     drag = undefined
     sendMotion({ type: 'release' })
@@ -266,12 +321,33 @@ export async function startDesktopAssistant(options: AssistantOptions) {
         }
       }, buttons => {
         if (catMotionActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
+      }, direction => {
+        if (catMotionActive()) window.webContents.send('hasarbotu:assistant-wheel', direction)
       })
     }
   }
   window.on('show', syncTyping)
   window.on('hide', syncTyping)
   const trustedTypingUi = (event: Electron.IpcMainInvokeEvent) => trustedPlayUi(event) && event.sender === mainContents
+  ipcMain.handle('hasarbotu:desktop-cat-get', event => trustedTypingUi(event) ? catSettings : null)
+  ipcMain.handle('hasarbotu:desktop-cat-set', (event, value: unknown) => {
+    if (!trustedTypingUi(event)) return false
+    const next = desktopCatSettingsSchema.safeParse(value)
+    if (!next.success) return false
+    const temporary = catSettingsPath + '.' + randomUUID() + '.tmp'
+    try {
+      writeFileSync(temporary, JSON.stringify(next.data), { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, catSettingsPath)
+    } catch {
+      return false
+    } finally {
+      try { rmSync(temporary, { force: true }) } catch { /* Best effort cleanup. */ }
+    }
+    catSettings = next.data
+    applyCatSettings()
+    if (window.isVisible() && !appearance.reduceMotion) startGaze()
+    return true
+  })
   const clearCatKeys = () => {
     if (!pressedKeys.size) return
     pressedKeys.clear()
@@ -325,6 +401,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     // republish saved preferences over an unsaved palette selection.
     if (disposed || !trustedMain || !parsed.success) return false
     appearance = parsed.data
+    applyCatSettings()
     syncTyping()
     window.webContents.send('hasarbotu:assistant-appearance', appearance)
     if (appearance.reduceMotion) stopGaze()
@@ -380,7 +457,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     }
   }
   const handleCommand = (event: IpcMainEvent, command: unknown) => {
-    if (disposed || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
+    if (disposed || locked || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
       || event.senderFrame?.url !== url || !isAssistantCommand(command)) return
     if (command === 'press') {
       if (!menuOpen) drag = { cursor: screen.getCursorScreenPoint(), origin: position, moved: false, startedAt: performance.now() }
@@ -394,7 +471,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       sendMotion({ type: 'release' })
       if (moved) {
         persist()
-        sendMotion({ type: 'edge', x: assistantEdge(position, screen.getDisplayNearestPoint(position).workArea) })
+        sendMotion({ type: 'edge', x: edge() })
       } else if (appearance.character !== 'cat' || performance.now() - startedAt < 360) activate()
     } else if (command === 'cancel') {
       if (drag?.moved) persist()
@@ -407,7 +484,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       move({ x: position.x + (command === 'left' ? -16 : command === 'right' ? 16 : 0),
         y: position.y + (command === 'up' ? -16 : command === 'down' ? 16 : 0) })
       persist()
-      sendMotion({ type: 'edge', x: assistantEdge(position, screen.getDisplayNearestPoint(position).workArea) })
+      sendMotion({ type: 'edge', x: edge() })
     }
   }
   const onDisplayChange = () => { drag = undefined;sendMotion({ type: 'release' });hideMenu();move(position);persist() }
@@ -415,6 +492,9 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (disposed) return cleanup ?? Promise.resolve()
     disposed = true
     syncTyping()
+    if (shortcutRegistered) globalShortcut.unregister(lockShortcut)
+    ipcMain.removeHandler('hasarbotu:desktop-cat-get')
+    ipcMain.removeHandler('hasarbotu:desktop-cat-set')
     ipcMain.removeHandler('hasarbotu:assistant-typing-get')
     ipcMain.removeHandler('hasarbotu:assistant-typing-set')
     ipcMain.removeListener('hasarbotu:assistant-key', handleCatKey)
@@ -552,6 +632,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     await window.loadURL(url)
     await readyToShow
     window.webContents.send('hasarbotu:assistant-appearance', appearance)
+    applyCatSettings()
     options.shell.window.webContents.send('hasarbotu:appearance-ready')
     show()
   } catch (error) { await dispose(); throw error }

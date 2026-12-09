@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_ASSISTANT_APPEARANCE } from '@hasarbotu/contracts'
+import { DEFAULT_DESKTOP_CAT_SETTINGS } from '@hasarbotu/contracts/assistant-appearance'
 import { SessionContext, type SessionContextValue } from '../../app/sessionContext'
 import type { AssistantAppearancePort } from '../../data/assistantAppearancePort'
 import { AssistantAppearanceProvider } from './AssistantAppearanceProvider'
@@ -20,6 +21,32 @@ function Probe() {
   return <><span data-testid="accent">{model.appearance.accentColor}</span><span>{model.status}</span><button onClick={() => { void model.save({ ...model.appearance, accentColor: '#15803d' }) }}>Save</button></>
 }
 describe('Touch appearance', () => {
+  it('saves a named Cat palette and desktop presentation from the form', async () => {
+    const save = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('hasarbotuDesktopCat', { get: vi.fn().mockResolvedValue(DEFAULT_DESKTOP_CAT_SETTINGS), set: save })
+    try {
+      render(<AssistantAppearanceEditor appearance={{ ...DEFAULT_ASSISTANT_APPEARANCE, character: 'cat' }}
+        systemDark={false} onSave={vi.fn()} onReload={vi.fn()} />)
+      await userEvent.click(await screen.findByText('Kedi masaüstü ayarları'))
+      const coat = screen.getByLabelText('Masaüstü tüy deseni')
+      expect(coat.querySelectorAll('option[value]:not([value=""])')).toHaveLength(15)
+      await userEvent.selectOptions(coat, 'siamese')
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Mini boyut' }))
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Yayın için yeşil fon' }))
+      fireEvent.change(screen.getByRole('slider'), { target: { value: '65' } })
+      await userEvent.type(screen.getByLabelText('Palet adı'), 'Akşam')
+      fireEvent.change(screen.getByLabelText('Klavye'), { target: { value: '#aabbcc' } })
+      await userEvent.click(screen.getByRole('button', { name: 'Paleti kaydet' }))
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({
+        coat: 'siamese', mini: true, opacity: 65, greenScreen: true, palette: 'Akşam',
+        palettes: [{ name: 'Akşam', colors: expect.objectContaining({ keyboard: '#aabbcc' }) }],
+      }))
+      expect(await screen.findByText('Bu bilgisayar için kaydedildi.')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('defaults old preferences to Touch and previews and saves all six choices for Kedi', async () => {
     const onPreview = vi.fn(), onSave = vi.fn(async value => value)
     render(<AssistantAppearanceEditor appearance={DEFAULT_ASSISTANT_APPEARANCE} systemDark={false} onSave={onSave} onReload={vi.fn()} onPreview={onPreview} />)

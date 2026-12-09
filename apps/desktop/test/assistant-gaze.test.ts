@@ -30,13 +30,23 @@ it('reports bounded motion on a negative-coordinate display even when normalized
   ui.tracker.start()
   ui.move({ x: -1600, y: 60 })
   vi.advanceTimersByTime(24)
-  expect(ui.send).toHaveBeenLastCalledWith({ x: -1, y: 0, moved: true, dx: -1, dy: 0 })
+  expect(ui.send).toHaveBeenLastCalledWith({ x: -1, y: 0, moved: true, dx: -1, dy: 0, near: 0 })
   ui.move({ x: 1900, y: 60 })
   vi.advanceTimersByTime(48)
-  expect(ui.send).toHaveBeenLastCalledWith({ x: 1, y: 0, moved: true, dx: 1, dy: 0 })
+  expect(ui.send).toHaveBeenLastCalledWith({ x: 1, y: 0, moved: true, dx: 1, dy: 0, near: 0 })
   const count = ui.send.mock.calls.length
   vi.advanceTimersByTime(320)
   expect(ui.send).toHaveBeenCalledTimes(count)
+  ui.tracker.stop()
+})
+
+it('raises pupil proximity smoothly as the cursor enters the cat window', () => {
+  const ui = fixture(true)
+  ui.tracker.start()
+  expect(ui.send).toHaveBeenLastCalledWith(expect.objectContaining({ near: 1 }))
+  ui.move({ x: 150, y: 60 })
+  vi.advanceTimersByTime(24)
+  expect(ui.send).toHaveBeenLastCalledWith(expect.objectContaining({ near: .5 }))
   ui.tracker.stop()
 })
 

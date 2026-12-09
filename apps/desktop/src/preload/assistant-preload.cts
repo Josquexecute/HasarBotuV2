@@ -50,28 +50,41 @@ contextBridge.exposeInMainWorld('hasarbotuAssistant', Object.freeze({
     const mouse = (_event: Electron.IpcRendererEvent, buttons: unknown) => {
       if (typeof buttons === 'number' && Number.isInteger(buttons) && buttons >= 0 && buttons <= 31) callback('mouse', buttons)
     }
+    const wheel = (_event: Electron.IpcRendererEvent, direction: unknown) => {
+      if (direction === -1 || direction === 1) callback('wheel', direction)
+    }
     ipcRenderer.on('hasarbotu:assistant-key', key)
     ipcRenderer.on('hasarbotu:assistant-mouse', mouse)
+    ipcRenderer.on('hasarbotu:assistant-wheel', wheel)
     return () => {
       ipcRenderer.removeListener('hasarbotu:assistant-key', key)
       ipcRenderer.removeListener('hasarbotu:assistant-mouse', mouse)
+      ipcRenderer.removeListener('hasarbotu:assistant-wheel', wheel)
     }
   },
   onGaze: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Gaze callback must be a function')
     const listener = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (typeof value !== 'object' || value === null) return
-      const { x, y, moved, dx, dy } = value as Record<string, unknown>
+      const { x, y, moved, dx, dy, near } = value as Record<string, unknown>
       if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
         || Math.abs(x) > 1 || Math.abs(y) > 1) return
       callback(typeof moved === 'boolean' ? {
         x, y, moved,
         dx: typeof dx === 'number' && Number.isFinite(dx) && Math.abs(dx) <= 1 ? dx : 0,
         dy: typeof dy === 'number' && Number.isFinite(dy) && Math.abs(dy) <= 1 ? dy : 0,
+        near: typeof near === 'number' && near >= 0 && near <= 1 ? near : 0,
       } : { x, y })
     }
     ipcRenderer.on('hasarbotu:assistant-gaze', listener)
     return () => ipcRenderer.removeListener('hasarbotu:assistant-gaze', listener)
+  },
+  onCatStyle: (callback: unknown) => {
+    if (typeof callback !== 'function') throw new TypeError('Cat style callback must be a function')
+    // This channel is sent only by the main process using validated desktop settings.
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown) => callback(value)
+    ipcRenderer.on('hasarbotu:desktop-cat-style', listener)
+    return () => ipcRenderer.removeListener('hasarbotu:desktop-cat-style', listener)
   },
   onAppearance: (callback: unknown) => {
     if (typeof callback !== 'function') throw new TypeError('Appearance callback must be a function')
