@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { URL as NodeURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 
+const markup = readFileSync(new NodeURL('../../../public/desktop-assistant.html', import.meta.url), 'utf8')
 const source = readFileSync(new NodeURL('../../../public/desktop-assistant-character.js', import.meta.url), 'utf8').replace(/^import .*\r?\n/gm, '')
 const motionSource = readFileSync(new NodeURL('../../../public/desktop-assistant-motion.js', import.meta.url), 'utf8').replace(/^import .*\r?\n/gm, '').replace('export class', 'class')
 const { Play, ShuffleBag, TOUCH_REACTIONS } = new Function(readFileSync(new NodeURL('../../../public/desktop-assistant-play.js', import.meta.url), 'utf8').replace(/export /g, '') + '; return { Play: AssistantPlay, ShuffleBag, TOUCH_REACTIONS }')()
@@ -11,8 +12,8 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 function setup() {
   vi.useFakeTimers()
-  const doc = document.implementation.createHTMLDocument()
-  doc.body.innerHTML = '<button id="assistant"><canvas id="mochi"></canvas></button>'
+  const doc = new DOMParser().parseFromString(markup, 'text/html')
+  doc.querySelector<HTMLButtonElement>('#assistant')!.disabled = false
   let hidden = false
   Object.defineProperty(doc, 'hidden', { get: () => hidden })
   const canvas = doc.querySelector('canvas')!
