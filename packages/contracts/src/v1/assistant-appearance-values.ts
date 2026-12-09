@@ -26,10 +26,11 @@ export interface DesktopCatSettings {
   mini: boolean
   opacity: number
   greenScreen: boolean
+  hideFromCapture: boolean
 }
 
 export const DEFAULT_DESKTOP_CAT_SETTINGS: DesktopCatSettings = {
-  coat: null, palette: null, palettes: [], mini: false, opacity: 100, greenScreen: false,
+  coat: null, palette: null, palettes: [], mini: false, opacity: 100, greenScreen: false, hideFromCapture: false,
 }
 export const ASSISTANT_CHARACTER_HEADER = 'x-hb-assistant'
 

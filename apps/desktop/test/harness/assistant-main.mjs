@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { getTestDisplay, seedTestAssistantPosition } from './test-display.mjs'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, shell as systemShell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, screen, shell as systemShell } from 'electron'
 import { mkdir, realpath, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startDesktopShell } from '../../dist/main/shell.js'
@@ -388,10 +388,15 @@ async function checkCatPreferences(shell, assistant) {
   const main = shell.window.webContents, win = assistant.window
   const before = await main.executeJavaScript('window.hasarbotuDesktopCat.get()')
   const next = {
-    ...before, coat: 'siamese', mini: true, opacity: 65, greenScreen: true, palette: 'Deneme',
+    ...before, coat: 'siamese', mini: true, opacity: 65, greenScreen: true, hideFromCapture: true, palette: 'Deneme',
     palettes: [{ name: 'Deneme', colors: { fur: '#fff0dc', eyes: '#97daf0', keyboard: '#ff88aa', mouse: '#ffffaa' } }],
   }
   try {
+    const legacy = { ...before }
+    delete legacy.hideFromCapture
+    check('older Cat settings still load without capture protection', await main.executeJavaScript(
+      `window.hasarbotuDesktopCat.set(${JSON.stringify(legacy)})`) &&
+      !await main.executeJavaScript('window.hasarbotuDesktopCat.get().then(settings => settings.hideFromCapture)'))
     check('Cat settings reject a missing active palette', !await main.executeJavaScript(
       `window.hasarbotuDesktopCat.set(${JSON.stringify({ ...next, palette: 'Bilinmiyor' })})`))
     check('trusted Cat settings save locally', await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify(next)})`))
@@ -401,6 +406,51 @@ async function checkCatPreferences(shell, assistant) {
         && getComputedStyle(document.body).backgroundColor === 'rgb(0, 255, 0)';
     })()`), 'the Cat window renders the mini size, opacity and green screen')
     check('native Cat window is 90px and its chroma background is fully green', win.getBounds().width === 90 && win.getOpacity() === 1)
+    if (process.platform === 'win32') {
+      check('capture protection applies only to the visible Cat window',
+        win.isVisible() && win.isContentProtected() && !shell.window.isContentProtected() && !assistant.menuWindow.isContentProtected())
+      if (process.env.HB_CAT_NATIVE_CAPTURE === '1') {
+        const handle = win.getNativeWindowHandle()
+        const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()
+        const command = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CatCaptureCheck {
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+}
+'@
+$affinity = [uint32]0
+if (![CatCaptureCheck]::GetWindowDisplayAffinity([IntPtr]::new([long]${hwnd}), [ref]$affinity)) { exit 2 }
+$affinity`
+        const { stdout } = await promisify(execFile)('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64'),
+        ], { windowsHide: true, timeout: 7000 })
+        check('Windows reports WDA_EXCLUDEFROMCAPTURE on the visible Cat', stdout.trim() === '17')
+        const greenInScreenCapture = async () => {
+          const bounds = win.getBounds()
+          const display = screen.getDisplayMatching(bounds)
+          const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: {
+            width: Math.round(display.size.width * display.scaleFactor), height: Math.round(display.size.height * display.scaleFactor),
+          } })
+          const thumbnail = sources.find(source => source.display_id === String(display.id))?.thumbnail
+          if (!thumbnail || thumbnail.isEmpty()) throw new Error('Cat test display capture is unavailable')
+          const { width, height } = thumbnail.getSize()
+          const sx = width / display.bounds.width, sy = height / display.bounds.height
+          const crop = thumbnail.crop({
+            x: Math.round((bounds.x - display.bounds.x + 3) * sx),
+            y: Math.round((bounds.y - display.bounds.y + 3) * sy),
+            width: Math.round(12 * sx), height: Math.round(12 * sy),
+          }).toBitmap()
+          return crop.some((value, offset) => offset % 4 === 1 && value > 240 && crop[offset - 1] < 15 && crop[offset + 1] < 15)
+        }
+        await until(async () => !await greenInScreenCapture(), 'protected Cat stays out of full-display capture')
+        await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify({ ...next, hideFromCapture: false })})`)
+        await until(greenInScreenCapture, 'the same screen capture sees the Cat with protection disabled')
+        await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify(next)})`)
+        check('full Windows screen capture excludes the Cat only while protection is enabled', true)
+      }
+    }
     const lock = assistant.menu.getMenuItemById('cat-click-through')
     check('tray exposes a click-through toggle while Cat is active', Boolean(lock?.enabled))
     lock.click({ ...lock, checked: true }, win, {})
@@ -416,6 +466,7 @@ async function checkCatPreferences(shell, assistant) {
   } finally {
     await main.executeJavaScript(`window.hasarbotuDesktopCat.set(${JSON.stringify(before)})`)
   }
+  if (process.platform === 'win32') check('restoring Cat settings disables capture protection', !win.isContentProtected())
 }
 
 app.enableSandbox()

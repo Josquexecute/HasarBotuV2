@@ -14,6 +14,7 @@ export const desktopCatSettingsSchema = z.strictObject({
   mini: z.boolean(),
   opacity: z.number().int().min(25).max(100),
   greenScreen: z.boolean(),
+  hideFromCapture: z.boolean().default(false),
 }).refine(({ palette, palettes }) => new Set(palettes.map(item => item.name)).size === palettes.length
   && (palette === null || palettes.some(item => item.name === palette))) satisfies z.ZodType<DesktopCatSettings>
 export { DEFAULT_DESKTOP_CAT_SETTINGS } from './assistant-appearance-values.js'

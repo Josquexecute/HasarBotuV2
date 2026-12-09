@@ -71,6 +71,8 @@ export function DesktopCatPreferences({ appearance }: { appearance: AssistantApp
       <label className="assistant-appearance-motion"><span>Mini boyut</span><input type="checkbox" checked={settings.mini} onChange={event => update({ mini: event.target.checked })} /></label>
       <label>Opaklık %{settings.opacity}<input type="range" min="25" max="100" value={settings.opacity} onChange={event => update({ opacity: Number(event.target.value) })} /></label>
       <label className="assistant-appearance-motion"><span>Yayın için yeşil fon</span><input type="checkbox" checked={settings.greenScreen} onChange={event => update({ greenScreen: event.target.checked })} /></label>
+      <label className="assistant-appearance-motion"><span>Kediyi ekran paylaşımında gizle</span><input type="checkbox" checked={settings.hideFromCapture} onChange={event => update({ hideFromCapture: event.target.checked })} /></label>
+      <small>Windows’un pencere gizlemeyi destekleyen ekran yakalama yöntemlerinde çalışır.</small>
       <small>Ctrl+Alt+L veya sistem tepsisindeki Kedi menüsü ile tıklamaları arka pencereye geçirebilirsiniz.</small>
       <button type="button" onClick={() => { void save(settings) }}>Masaüstü ayarlarını kaydet</button>
     </fieldset>

@@ -210,6 +210,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
       persist()
     }
     window.setOpacity(cat && !catSettings.greenScreen ? catSettings.opacity / 100 : 1)
+    if (process.platform === 'win32') window.setContentProtection(cat && catSettings.hideFromCapture)
     const lockItem = menu.getMenuItemById('cat-click-through')
     if (lockItem) lockItem.enabled = cat
     if (cat && !shortcutRegistered) {

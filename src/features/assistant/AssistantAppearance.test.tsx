@@ -33,12 +33,13 @@ describe('Touch appearance', () => {
       await userEvent.selectOptions(coat, 'siamese')
       await userEvent.click(screen.getByRole('checkbox', { name: 'Mini boyut' }))
       await userEvent.click(screen.getByRole('checkbox', { name: 'Yayın için yeşil fon' }))
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Kediyi ekran paylaşımında gizle' }))
       fireEvent.change(screen.getByRole('slider'), { target: { value: '65' } })
       await userEvent.type(screen.getByLabelText('Palet adı'), 'Akşam')
       fireEvent.change(screen.getByLabelText('Klavye'), { target: { value: '#aabbcc' } })
       await userEvent.click(screen.getByRole('button', { name: 'Paleti kaydet' }))
       expect(save).toHaveBeenCalledWith(expect.objectContaining({
-        coat: 'siamese', mini: true, opacity: 65, greenScreen: true, palette: 'Akşam',
+        coat: 'siamese', mini: true, opacity: 65, greenScreen: true, hideFromCapture: true, palette: 'Akşam',
         palettes: [{ name: 'Akşam', colors: expect.objectContaining({ keyboard: '#aabbcc' }) }],
       }))
       expect(await screen.findByText('Bu bilgisayar için kaydedildi.')).toBeInTheDocument()
