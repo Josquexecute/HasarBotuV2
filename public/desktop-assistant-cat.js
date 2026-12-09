@@ -19,8 +19,8 @@ const coats = {
   silver: { fur: '#afbac5', shade: '#69798d', bib: '#e8ecf3', iris: '#96b49c', marks: 'stripes' },
 }
 const ink = '#292631'
-const body = 'M35 77Q42 62 64 62Q80 62 87 85Q94 100 73 101H44Q26 100 35 77Z'
-const head = 'M28 51Q26 43 29 23Q31 16 35 20L49 33Q58 30 66 33L79 20Q85 15 86 25L88 49Q91 56 87 64Q82 75 60 77Q36 77 29 66Q24 59 28 51Z'
+const body = 'M44 72Q49 65 59 66Q71 65 76 73C78 79 85 79 89 86C98 102 77 102 59 99C43 102 23 101 29 88C32 81 40 82 44 72Z'
+const head = 'M28 51Q26 45 29 25Q30 18 35 22L48 34Q58 30 67 34L80 22Q85 18 86 26L87 48Q92 57 87 65Q80 76 59 77Q37 77 29 67Q23 60 28 51Z'
 const paths = new Map()
 
 function path(commands) {
@@ -185,15 +185,15 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   if (curl < 1) {
     ctx.save()
     ctx.globalAlpha = 1 - curl
-    const tail = 'M82 92C94 94 103 88 103 79C103 69 99 65 106 61'
+    const tail = 'M81 93C96 96 105 87 104 77C103 69 102 65 108 61'
     if (reaction?.kind === 'tail') {
       ctx.translate(82, 92)
       ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .2)
       ctx.translate(-82, -92)
     }
-    stroke(ctx, tail, ink, 11)
-    stroke(ctx, tail, fur, 7)
-    stroke(ctx, 'M103 72Q102 64 106 61', bib, 2.1)
+    stroke(ctx, tail, ink, 10)
+    stroke(ctx, tail, fur, 7.3)
+    stroke(ctx, 'M105 67Q106 63 108 61', bib, 3.4)
     ctx.restore()
   }
 
@@ -205,23 +205,26 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.clip(path(body))
   if (marks === 'patches' || marks === 'torbie') fill(ctx, 'M67 59Q92 60 91 78Q81 74 77 83Q66 88 61 74Z', '#be7651')
   if (marks === 'stripes' || marks === 'torbie') stroke(ctx, 'M81 76L71 80M86 84L76 88', shade, 3.5)
-  fill(ctx, 'M33 97Q48 93 44 77L71 75Q64 93 76 102L59 109H36Z', bib)
+  fill(ctx, 'M46 74Q58 78 72 73C69 80 70 87 75 94Q59 101 43 94C48 87 49 80 46 74Z', bib)
   ctx.restore()
-  fill(ctx, 'M37 86C32 86 26 90 25 94Q23 99 32 99H39Q44 99 43 94Q41 88 37 86Z', bib, true)
-  fill(ctx, 'M80 86C85 86 91 90 92 94Q94 99 85 99H78Q73 99 74 94Q76 88 80 86Z', bib, true)
-  stroke(ctx, 'M29 95L28 97M34 95V97M83 95V97M88 95L89 97', shade, 1.05)
+  stroke(ctx, 'M41 83Q35 85 35 91M77 83Q83 85 83 91', shade, 1.5)
+  fill(ctx, 'M34 89Q39 89 42 93Q46 99 39 99H29Q23 99 26 94Q29 90 34 89Z', bib, true)
+  fill(ctx, 'M83 89Q78 89 75 93Q71 99 78 99H88Q94 99 91 94Q88 90 83 89Z', bib, true)
+  stroke(ctx, 'M29 95L28 97M34 95V97M83 95V97M88 95L89 97', shade, 1)
   if (!sleeping) {
     ctx.save()
     ctx.globalAlpha = (1 - curl) * (1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6))
-    ctx.translate(10 * groom, -8 - (kind === 'wave' ? 16 * strength : 0) - 8 * Math.max(0, knead) - 21 * groom)
-    fill(ctx, 'M44 89Q38 93 40 101Q41 105 52 104Q57 103 56 98L55 91', bib, true)
-    stroke(ctx, 'M46 101V103', shade, 1.4)
+    ctx.translate(10 * groom, -(kind === 'wave' ? 16 * strength : 0) - 8 * Math.max(0, knead) - 21 * groom)
+    fill(ctx, 'M43 78Q49 79 52 81L55 89Q56 95 48 95Q41 95 41 91Z', fur)
+    stroke(ctx, 'M43 81L41 90Q40 94 48 94Q56 94 55 89L53 84', ink, 1.5)
+    fill(ctx, 'M44 89Q48 87 53 89Q54 93 48 93Q43 93 44 89Z', bib)
     ctx.restore()
     ctx.save()
     ctx.globalAlpha = (1 - curl) * (1 - Math.min(1, (pose.paws?.right.reach ?? 0) * 1.6))
-    ctx.translate(0, -8 + 8 * Math.min(0, knead))
-    fill(ctx, 'M62 91Q60 96 61 101Q64 106 73 104Q79 103 77 98L74 90', bib, true)
-    stroke(ctx, 'M69 101V103', shade, 1.4)
+    ctx.translate(0, 8 * Math.min(0, knead))
+    fill(ctx, 'M74 78Q68 79 65 81L62 89Q61 95 69 95Q76 95 76 91Z', fur)
+    stroke(ctx, 'M74 81L76 90Q77 94 69 94Q61 94 62 89L64 84', ink, 1.5)
+    fill(ctx, 'M73 89Q69 87 64 89Q63 93 69 93Q74 93 73 89Z', bib)
     ctx.restore()
   }
   ctx.restore()
