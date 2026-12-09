@@ -337,6 +337,10 @@
                         "move_case_workspace"
                       ]
                     },
+                    "releaseBlockingDocuments": {
+                      "type": "boolean",
+                      "const": true
+                    },
                     "source": {
                       "type": "object",
                       "properties": {
@@ -493,6 +497,10 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 9007199254740991
+                    },
+                    "releaseBlockingDocuments": {
+                      "type": "boolean",
+                      "const": true
                     },
                     "source": {
                       "type": "object",

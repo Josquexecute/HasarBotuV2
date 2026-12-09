@@ -8,6 +8,7 @@ import {
   AGENT_JOB_RESULT_ROUTE,
   AGENT_JOB_EXTRACTION_CHUNKS_ROUTE,
   AGENT_JOB_OCR_CHUNKS_ROUTE,
+  AGENT_LIFECYCLE_UNLOCK_HEADER,
   agentParamsSchema,
   agentRegisterRequestSchema,
   agentRegisterResponseSchema,
@@ -55,7 +56,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
   app.post(AGENT_CLAIM_ROUTE, async (request, reply) => {
     const agent = await requireAgent(agentStore, request, reply)
     if (agent === undefined) return
-    const job = await agentStore.claimJob(agent)
+    const job = await agentStore.claimJob({ ...agent, supportsLifecycleUnlock: request.headers[AGENT_LIFECYCLE_UNLOCK_HEADER] === '1' })
     return claimResponseSchema.parse({ job })
   })
 

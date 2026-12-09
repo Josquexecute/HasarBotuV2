@@ -14,3 +14,4 @@ export const AGENT_DETAIL_ROUTE = `${API_V1_BASE}/agents/:agentId` as const
 /** Agent kimlik başlıkları (kullanıcı oturumundan ayrı). Ham secret loglanmaz. */
 export const AGENT_ID_HEADER = 'x-agent-id'
 export const AGENT_SECRET_HEADER = 'x-agent-secret'
+export const AGENT_LIFECYCLE_UNLOCK_HEADER = 'x-hb-lifecycle-unlock'

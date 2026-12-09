@@ -150,8 +150,7 @@ describe('CaseLifecycleModal', () => {
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('WINWORD (PID 1234)')
-    expect(alert).toHaveTextContent('belgelerinizi kaydedip kapatın')
-    expect(alert).toHaveTextContent('hiçbir uygulama zorla kapatılmaz')
+    expect(alert).toHaveTextContent('Windows taşıma kilidini kaldıramadı')
     expect(port.approve).not.toHaveBeenCalled()
   })
   it.each([
@@ -334,7 +333,7 @@ describe('CaseLifecycleModal', () => {
       readOperation.mockResolvedValue({ ...planned, status: 'failed', canApprove: false, failureReasonCode: 'case_not_fresh' })
       await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
       expect(screen.getByText('İşlem başarısız')).toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('Klasörün güncelliği doğrulanamadı')
+      expect(screen.getByRole('alert')).toHaveTextContent('Klasörün güncel kopyası henüz doğrulanamadı')
       const completedCalls = readOperation.mock.calls.length
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       expect(readOperation).toHaveBeenCalledTimes(completedCalls)

@@ -52,13 +52,13 @@ function failureMessage(operation: LifecycleOperationRecord): string {
     staging_manifest_mismatch: 'Hazırlama alanının içeriği kaynakla uyuşmuyor. Kurtarma kanıtlarını koruyun ve yönetici incelemesi isteyin.',
     ambiguous_filesystem_state: 'Birden fazla klasör veya hazırlama alanı bulundu; güvenli hedef belirlenemedi. Manuel kurtarma gerekiyor.',
     case_changed_after_move: 'Fiziksel taşıma sonrasında dosya kaydı değişti. Kapanış kesinleştirilmedi; klasör ve kayıtlar yönetici tarafından eşleştirilmeli.',
-    case_not_fresh: 'Klasörün güncelliği doğrulanamadı. Senkronizasyon ve klasör erişimini kontrol edin.',
+    case_not_fresh: 'Klasörün güncel kopyası henüz doğrulanamadı. pCloud eşitlemesini ve doğrulamayı bekleyin.',
     folder_identity_unverified: 'Klasör kimliği doğrulanamadı.',
     kasko_exception_approval_required: 'Gerekçeli yönetici istisnası gerekiyor.',
     snapshot_changed: 'Önceki işlemden sonra dosya veya klasör kaydı değişti. Güncel dosya bilgilerini yükleyin.',
     requirements_changed: 'Önceki işlemden sonra HasarBotu kayıtları değişti. Güncel dosya bilgilerini yükleyin.',
     access_denied: 'Klasöre erişim izni yok veya Windows erişimi engelliyor. Klasör izinlerini ve depolama bağlantısını kontrol edin.',
-    file_locked: 'Windows klasörün veya içindeki bir dosyanın taşınmasını engelliyor. Açık belgelerinizi kaydedip kapatın; Explorer önizlemesini veya ilgili klasör penceresini kapatın. Kaydedilmemiş belgeler için hiçbir uygulama zorla kapatılmaz.',
+    file_locked: 'Windows taşıma kilidini kaldıramadı. Listelenen uygulamayı, Explorer önizlemesini veya ilgili klasör penceresini kapatıp taşıma işlemini yeniden deneyin.',
     source_changed_since_plan: 'Klasör içeriği önizlemeden sonra değişti. Güncel verilerle yeniden önizleme oluşturun.',
     source_evidence_mismatch: 'Klasör içeriği önceki taşıma kaydıyla uyuşmuyor. Kaynak ve hedef klasörlerin kontrol edilmesi gerekiyor.',
     source_changed_during_cleanup: 'Taşıma sırasında kaynak içerik değişti. Kaynak kurtarma alanında korundu; kaynak ve hedefi yöneticiyle kontrol edin.',
@@ -312,6 +312,7 @@ export function CaseLifecycleModal({ item, canApproveKaskoException = false, onC
           <button className="icon-button" type="button" onClick={() => { stopPolling(); onClose() }} disabled={busy} aria-label="Pencereyi kapat"><X size={18} /></button>
         </header>
         <div className="modal__body case-lifecycle-scroll">
+          {(confirmClose || operation?.canApprove) && <p className="form-hint">Taşımayı engelleyen belge uygulaması kaydedilmemiş değişiklikleriyle birlikte kapatılabilir.</p>}
           {confirmClose && <div className="case-lifecycle-form">
             <h3 className="case-closure-question">Dosyayı kapatmak istiyor musunuz?</h3>
             <CaseClosureChecks value={confirmation} onChange={setConfirmation} disabled={busy} />

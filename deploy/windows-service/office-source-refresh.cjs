@@ -33,7 +33,7 @@ const latestPath=reportDirectory+(pendingOnly?'/pending-latest.json':'/latest.js
     SELECT 1 FROM case_file_operations operation JOIN jobs job ON job.id=operation.active_job_id
     WHERE operation.organization_id=c.organization_id AND operation.case_id=c.id
      AND operation.approved_by_user_id IS NOT NULL
-     AND job.status='pending' AND job.last_error_code='case_not_fresh'
+     AND job.status IN ('pending','leased') AND job.last_error_code='case_not_fresh'
    )) ORDER BY c.id`,[pendingOnly,rootKey,config.organizationId])).rows}finally{await db.end()}
  const cases=rows.map(r=>({caseId:r.case_id,caseRelativePath:r.relative_path,targetCaseRoot:underRoot(targetRoot,r.relative_path),sourceCaseRoot:underRoot(config.sourceRoot,r.relative_path)}))
  const {findCasesNeedingAttestation,buildAttestationRecordsBatch,writeAttestationRecord}=await import(pathToFileURL(root+'/tools/pcloud-source-attestation.mjs'))

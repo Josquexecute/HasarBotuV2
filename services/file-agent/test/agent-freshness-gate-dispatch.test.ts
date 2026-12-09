@@ -19,6 +19,7 @@ vi.mock('../src/freshness-gate-client.js', () => ({
 
 const { checkCaseFreshness } = await import('../src/freshness-gate-client.js')
 const { runOnce } = await import('../src/agent.js')
+const windowsLocks = await import('../src/windows-lock-diagnostics.js')
 
 describe('agent.ts kritik islem freshness gate dispatch', () => {
   let root: string
@@ -28,6 +29,7 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
     vi.mocked(checkCaseFreshness).mockReset()
   })
   afterEach(async () => {
+    vi.restoreAllMocks()
     await rm(root, { recursive: true, force: true })
   })
 
@@ -194,4 +196,51 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
       await expect(readFile(join(root, 'hedef-vaka', 'other-case.txt'), 'utf8')).resolves.toBe('other case data')
     }
   })
+
+  it.each(['lock', 'unattested', 'wrong_identity', 'destination_unverified'] as const)(
+    'keeps pCloud identity, lock release and content preflight independent (%s)', async scenario => {
+      await mkdir(join(root, 'source'))
+      await writeFile(join(root, 'source', 'document.pdf'), 'document')
+      const release = vi.spyOn(windowsLocks, 'releaseWindowsDocumentLocks').mockResolvedValue(true)
+      vi.mocked(checkCaseFreshness).mockImplementation(async (_gate, _root, path) => {
+        if (path === 'destination') return scenario === 'destination_unverified'
+          ? { ready: false, caseStatus: 'unknown', reason: 'case_status_unknown' }
+          : { ready: true, caseStatus: 'ready' }
+        if (scenario === 'wrong_identity') return { ready: false, caseStatus: 'conflict', reason: 'pcloud_folder_identity_mismatch' }
+        if (release.mock.calls.length) return { ready: true, caseStatus: 'ready', sourceFolderId: '42' }
+        return { ready: false, caseStatus: 'unknown', reason: 'case_status_unknown', sourceFolderId: '42',
+          ...(scenario !== 'unattested' ? { readBlocked: true } : {}),
+        }
+      })
+      const reportResult = vi.fn().mockResolvedValue({ acknowledged: true })
+      const client = {
+        claim: vi.fn().mockResolvedValue({
+          leaseExpiresAt: new Date(Date.now() + 120_000).toISOString(), id: 'pcloud-move',
+          payload: {
+            kind: 'file_operation', operationId: 'pcloud-move', operationVersion: 1,
+            operationType: 'rename_case_workspace', strategy: 'atomic_rename', releaseBlockingDocuments: true,
+            source: { storageRootKey: 'test-root', relativePath: 'source' },
+            destination: { storageRootKey: 'test-root', relativePath: 'destination' },
+            folderIdentity: { kind: 'pcloud', sourceFolderId: '42', registrationId: 'registration-1' },
+            plannedAt: new Date().toISOString(), stagingRelativePath: 'staging', temporaryRelativePath: 'temp',
+          },
+        }),
+        heartbeat: vi.fn().mockResolvedValue({ leaseExpiresAt: new Date(Date.now() + 120_000).toISOString() }),
+        reportResult,
+      } as unknown as AgentApiClient
+      await runOnce(client, baseConfig())
+      expect(checkCaseFreshness).toHaveBeenCalledWith(expect.anything(), root, 'source', { expectedSourceFolderId: '42' })
+      if (scenario === 'lock') {
+        expect(release).toHaveBeenCalledOnce()
+        expect(reportResult).toHaveBeenCalledWith('pcloud-move', expect.objectContaining({ outcome: 'verified' }))
+        await expect(readFile(join(root, 'destination', 'document.pdf'), 'utf8')).resolves.toBe('document')
+      } else {
+        expect(release).not.toHaveBeenCalled()
+        expect(reportResult).toHaveBeenCalledWith('pcloud-move', expect.objectContaining({
+          outcome: 'failed', errorCode: scenario === 'wrong_identity' ? 'folder_identity_unverified' : 'case_not_fresh',
+        }))
+        await expect(readFile(join(root, 'source', 'document.pdf'), 'utf8')).resolves.toBe('document')
+      }
+    },
+  )
 })

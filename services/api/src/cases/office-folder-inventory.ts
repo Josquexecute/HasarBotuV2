@@ -146,10 +146,13 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       JOIN case_locations l ON l.case_id=c.id AND l.organization_id=c.organization_id
       JOIN case_folder_registrations r ON r.case_id=c.id AND r.organization_id=c.organization_id
       WHERE fo.organization_id=$1 AND fo.status='failed' AND lo.status='failed' AND NOT c.is_archived
-        AND c.lifecycle_status=lo.target_lifecycle_status AND c.workflow_stage=lo.target_workflow_stage
+        AND c.lifecycle_status=lo.target_lifecycle_status
+        AND lo.approved_at IS NOT NULL AND fo.manifest_hash IS NULL AND fo.finalized_at IS NULL
         AND l.verification_status='verified' AND l.storage_root_key=$2
         AND fo.destination_storage_root_key=l.storage_root_key AND fo.destination_relative_path=l.relative_path
         AND r.storage_root_key=l.storage_root_key AND r.source_relative_path=l.relative_path
+        AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=fo.active_job_id AND j.organization_id=fo.organization_id
+          AND j.target_type='file_operation' AND j.target_id=fo.id AND j.target_version=fo.version AND j.status='dead_letter')
         AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.target_type='file_operation' AND j.target_id=fo.id AND j.status IN ('pending','leased'))
       FOR UPDATE OF fo`, [policy.organizationId, policy.storageRootKey])).rows
     for (const operation of failed) {

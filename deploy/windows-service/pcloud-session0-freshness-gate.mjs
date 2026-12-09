@@ -349,7 +349,14 @@ export async function determineSessionSafeCaseStatus({
       entries.push({ RelativePath: resolution.file.relativePath, FileStatus: 'syncing', Reason: 'FILE_LIVE_TASK' })
       continue
     }
-    const targetSha256 = await fileSha256(resolution.file.fullPath)
+    let targetSha256
+    try {
+      targetSha256 = await fileSha256(resolution.file.fullPath)
+    } catch (error) {
+      if (!['EBUSY', 'EACCES', 'EPERM'].includes(error.code)) throw error
+      entries.push({ RelativePath: resolution.file.relativePath, FileStatus: 'unknown', Reason: 'LOCAL_FILE_READ_BLOCKED' })
+      continue
+    }
     const store = valueLossScope ? path.join(attestationStoreDirectory, 'pcloud-account-' + valueLossScope.accountId) : attestationStoreDirectory
     const attestation = await readAttestationRecord(store, resolution.fileId, resolution.pCloudHash)
 

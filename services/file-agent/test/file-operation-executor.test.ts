@@ -57,6 +57,64 @@ describe('File Agent case workspace move/rename (sentetik filesystem)', () => {
 
   const roots = () => ({ 'source-root': sourceRoot, 'destination-root': destinationRoot })
 
+  it('releases only document locks for an approved lifecycle move and retries the full validated move', async () => {
+    const release = vi.spyOn(windowsLockDiagnostics, 'releaseWindowsDocumentLocks').mockResolvedValue(true)
+    vi.spyOn(windowsLockDiagnostics, 'diagnoseWindowsLocks').mockResolvedValue(undefined)
+    let attempts = 0
+    const adapter = { ...nodeFileSystemAdapter, async rename(source: string, destination: string) {
+      if (++attempts === 1) throw errno('EBUSY')
+      await nodeFileSystemAdapter.rename(source, destination)
+    } }
+    const payload = { ...applyPayload(), releaseBlockingDocuments: true as const }
+    expect(await executeFileOperation(roots(), payload, adapter)).toMatchObject({ outcome: 'verified' })
+    expect(release).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledWith(sourceRoot, sourceRelative, undefined)
+    await expect(access(join(sourceRoot, sourceRelative))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(sourceRoot, payload.destination.relativePath, 'not.txt'), 'utf8')).resolves.toBe('sentetik-not')
+  })
+
+  it('keeps both copies and reports a conflict when an approved cut finds an occupied destination', async () => {
+    const payload = { ...applyPayload(), releaseBlockingDocuments: true as const }
+    const target = join(sourceRoot, payload.destination.relativePath)
+    await mkdir(join(target, 'EVRAK'), { recursive: true })
+    await writeFile(join(target, 'EVRAK', 'ruhsat.txt'), 'sentetik-ruhsat')
+    await writeFile(join(target, 'not.txt'), 'sentetik-not')
+    expect(await executeFileOperation(roots(), payload)).toMatchObject({
+      outcome: 'failed', errorCode: 'destination_exists', fileOperation: { phase: 'manual_recovery_required' },
+    })
+    await expect(readFile(join(sourceRoot, sourceRelative, 'not.txt'), 'utf8')).resolves.toBe('sentetik-not')
+    await expect(readFile(join(target, 'not.txt'), 'utf8')).resolves.toBe('sentetik-not')
+  })
+
+  it.skipIf(process.platform !== 'win32')('closes the Windows editor holding a document in the approved case only', async () => {
+    const executable = join(base, 'SumatraPDF.exe')
+    const compiler = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `$ErrorActionPreference='Stop'; Add-Type -OutputType ConsoleApplication -OutputAssembly $env:HB_TEST_EDITOR -TypeDefinition 'using System;using System.IO;public static class TestEditor {public static void Main(string[] args){using(var f=File.Open(args[0],FileMode.Open,FileAccess.Read,FileShare.Read)){Console.WriteLine("ready");Console.ReadLine();}}}'`,
+    ], { windowsHide: true, env: { ...process.env, HB_TEST_EDITOR: executable } })
+    expect((await once(compiler, 'exit'))[0]).toBe(0)
+    const from = join(sourceRoot, sourceRelative)
+    const elsewhere = join(destinationRoot, 'unrelated.pdf')
+    await writeFile(join(from, 'locked.pdf'), 'fixture document')
+    await writeFile(elsewhere, 'outside case')
+    const editors = [join(from, 'locked.pdf'), elsewhere].map(path => spawn(executable, [path], { windowsHide: true }))
+    try {
+      await Promise.all(editors.map(editor => once(editor.stdout, 'data')))
+      const payload = { ...applyPayload(), releaseBlockingDocuments: true as const }
+      const closed = once(editors[0]!, 'exit')
+      const result = await executeFileOperation(roots(), payload)
+      expect(result, JSON.stringify(result)).toMatchObject({ outcome: 'verified' })
+      expect((await closed)[0]).toBe(1)
+      expect(editors[1]!.exitCode).toBeNull()
+      await expect(readFile(join(sourceRoot, payload.destination.relativePath, 'locked.pdf'), 'utf8')).resolves.toBe('fixture document')
+    } finally {
+      for (const editor of editors) if (editor.exitCode === null) {
+        const stopped = once(editor, 'exit')
+        editor.stdin.end('\n')
+        await stopped
+      }
+    }
+  }, 35_000)
+
   it.skipIf(process.platform !== 'win32').each(['file', 'directory'] as const)('identifies a real Windows %s handle without delete sharing and preserves all data', async kind => {
     const path = kind === 'file' ? join(sourceRoot, sourceRelative, 'not.txt') : join(sourceRoot, sourceRelative)
     const script = `$ErrorActionPreference='Stop';Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;public static class TestLock{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern SafeFileHandle CreateFile(string p,uint a,uint s,IntPtr x,uint c,uint f,IntPtr t);}'; $s=[TestLock]::CreateFile($env:HB_LOCK_TEST,1,3,[IntPtr]::Zero,3,0x02000000,[IntPtr]::Zero);if($s.IsInvalid){exit 2};try{[Console]::WriteLine('ready');[Console]::ReadLine()|Out-Null}finally{$s.Dispose()}`

@@ -5,6 +5,7 @@ import {
   AGENT_JOB_RESULT_ROUTE,
   AGENT_JOB_EXTRACTION_CHUNKS_ROUTE,
   AGENT_JOB_OCR_CHUNKS_ROUTE,
+  AGENT_LIFECYCLE_UNLOCK_HEADER,
   AGENT_SECRET_HEADER,
   claimResponseSchema,
   heartbeatResponseSchema,
@@ -63,7 +64,7 @@ export function createAgentApiClient(options: AgentApiClientOptions) {
     async claim(): Promise<ClaimedJob | null> {
       const response = await request(AGENT_CLAIM_ROUTE, {
         method: 'POST',
-        headers: { ...authHeaders, accept: 'application/json' },
+        headers: { ...authHeaders, accept: 'application/json', ...(process.platform === 'win32' ? { [AGENT_LIFECYCLE_UNLOCK_HEADER]: '1' } : {}) },
       })
       if (!response.ok) throw new AgentApiError(response.status, 'claim failed')
       return claimResponseSchema.parse(await response.json()).job

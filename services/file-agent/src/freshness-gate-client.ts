@@ -20,7 +20,7 @@ import type { FreshnessGateConfig, ValueLossStorageBinding } from './config.js'
 
 export type FreshnessCheckResult =
   | { readonly ready: true; readonly caseStatus: 'ready'; readonly sourceFolderId?: string; readonly archiveSha256?: string }
-  | { readonly ready: false; readonly caseStatus: string; readonly reason: string }
+  | { readonly ready: false; readonly caseStatus: string; readonly reason: string; readonly sourceFolderId?: string; readonly readBlocked?: true }
 
 const DEFAULT_TIMEOUT_MS = 30_000
 
@@ -111,13 +111,19 @@ export async function checkCaseFreshness(
   }
 
   const caseStatus = (parsed as { CaseStatus: string }).CaseStatus
+  const folderId = (parsed as { CaseFolderId?: unknown }).CaseFolderId
+  const sourceFolderId = typeof folderId === 'string' && /^[0-9]+$/u.test(folderId) ? folderId : undefined
   if (caseStatus === 'ready' && exitCode === 0) {
-    const folderId = (parsed as { CaseFolderId?: unknown }).CaseFolderId
     const sha256 = (parsed as { ArchiveSha256?: unknown }).ArchiveSha256
     return { ready: true, caseStatus: 'ready',
-      ...(typeof folderId === 'string' && /^[0-9]+$/u.test(folderId) ? { sourceFolderId: folderId } : {}),
+      ...(sourceFolderId ? { sourceFolderId } : {}),
       ...(typeof sha256 === 'string' && /^[a-f0-9]{64}$/u.test(sha256) ? { archiveSha256: sha256 } : {}),
     }
   }
-  return { ready: false, caseStatus, reason: `case_status_${caseStatus}` }
+  const entries = (parsed as { Entries?: unknown }).Entries
+  const readBlocked = caseStatus === 'unknown' && Array.isArray(entries)
+    && entries.some(entry => entry?.Reason === 'LOCAL_FILE_READ_BLOCKED')
+  return { ready: false, caseStatus, reason: `case_status_${caseStatus}`,
+    ...(sourceFolderId ? { sourceFolderId } : {}), ...(readBlocked ? { readBlocked: true } : {}),
+  }
 }

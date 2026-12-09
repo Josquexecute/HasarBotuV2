@@ -15,6 +15,7 @@ import { lstat } from 'node:fs/promises'
 import { resolveUnderRoot } from './path-resolver.js'
 import { runFieldPhotoOnce } from './field-photo-worker.js'
 import { matchesCaseFolder } from './folder-identity.js'
+import { releaseWindowsDocumentLocks } from './windows-lock-diagnostics.js'
 
 /**
  * File Agent çalışma döngüsü (Paket 14). Bir işi claim eder, yerel root
@@ -88,31 +89,48 @@ export async function runOnce(client: AgentApiClient, config: AgentConfig): Prom
         result = { outcome: 'failed' as const, errorCode: 'unknown_root_mapping' }
       } else {
         const identity = folderIdentity ?? undefined
-        const sourceMissing = await lstat(resolveUnderRoot(sourceRootAbsolute, source.relativePath)).then(
+        const missing = (root: string, folder: string) => lstat(resolveUnderRoot(root, folder)).then(
           () => false, (error: NodeJS.ErrnoException) => {
             if (error.code === 'ENOENT') return true
             if (error.code === 'EACCES' || error.code === 'EPERM') return false
             throw error
           },
         )
-        // A completed move with a lost acknowledgement must retain the same
-        // identity at the destination and pass the executor's manifest check.
-        const sourceProof = sourceMissing
-          ? await matchesCaseFolder(destinationRootAbsolute, destination.relativePath, identity, config.freshnessGate)
-          : await matchesCaseFolder(sourceRootAbsolute, source.relativePath, identity, config.freshnessGate)
-        const destinationProof = !sourceProof || sourceMissing
-          || await lstat(resolveUnderRoot(destinationRootAbsolute, destination.relativePath)).then(
-            () => matchesCaseFolder(destinationRootAbsolute, destination.relativePath, identity, config.freshnessGate),
-            (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
-          )
-        if (!sourceProof || !destinationProof) {
+        const [sourceMissing, destinationMissing] = await Promise.all([
+          missing(sourceRootAbsolute, source.relativePath), missing(destinationRootAbsolute, destination.relativePath),
+        ])
+        const pcloudId = identity?.kind === 'pcloud' ? identity.sourceFolderId : undefined
+        const sourceProof = sourceMissing || pcloudId !== undefined
+          || await matchesCaseFolder(sourceRootAbsolute, source.relativePath, identity)
+        const destinationProof = destinationMissing || pcloudId !== undefined
+          || await matchesCaseFolder(destinationRootAbsolute, destination.relativePath, identity)
+        if (sourceMissing && destinationMissing) {
+          result = { outcome: 'missing' as const, errorCode: 'source_missing' }
+        } else if (!sourceProof || !destinationProof) {
           result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
         } else {
-          const [sourceFreshness, destinationFreshness] = await Promise.all([
-            checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath),
-            checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, destination.relativePath, { operation: 'file_destination' }),
+          const readSourceFreshness = () => pcloudId
+            ? checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath, { expectedSourceFolderId: pcloudId })
+            : checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath)
+          const [initialSourceFreshness, destinationFreshness] = await Promise.all([
+            sourceMissing ? undefined : readSourceFreshness(),
+            checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, destination.relativePath,
+              pcloudId && !destinationMissing ? { expectedSourceFolderId: pcloudId } : { operation: 'file_destination' }),
           ])
-          if ((!sourceFreshness.ready && !sourceMissing) || !destinationFreshness.ready) {
+          let sourceFreshness = initialSourceFreshness
+          const mismatched = (freshness: typeof sourceFreshness) => freshness && pcloudId !== undefined &&
+            (freshness.ready ? freshness.sourceFolderId !== pcloudId : freshness.reason === 'pcloud_folder_identity_mismatch')
+          if (destinationFreshness.ready && (destinationMissing || !mismatched(destinationFreshness)) && payload.releaseBlockingDocuments &&
+            sourceFreshness && !sourceFreshness.ready && sourceFreshness.readBlocked &&
+            (!pcloudId || sourceFreshness.sourceFolderId === pcloudId)) {
+            lease.check()
+            if (await releaseWindowsDocumentLocks(sourceRootAbsolute, source.relativePath, lease.signal)) {
+              sourceFreshness = await readSourceFreshness()
+            }
+          }
+          if (mismatched(sourceFreshness) || !destinationMissing && mismatched(destinationFreshness)) {
+            result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
+          } else if (sourceFreshness?.ready === false || !destinationFreshness.ready) {
             result = { outcome: 'failed' as const, errorCode: 'case_not_fresh' }
           } else {
             await lease.heartbeat(payload.kind === 'file_operation' ? 'applying' : 'cleanup')

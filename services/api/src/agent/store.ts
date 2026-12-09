@@ -176,7 +176,7 @@ export function createAgentStore(pool: pg.Pool) {
     // ---- Jobs ----
     /** Eski işçilik işleri korunur fakat çalıştırılmaz. Diğer işler SKIP LOCKED ile alınır. */
     async claimJob(
-      agent: { id: string; organizationId: string },
+      agent: { id: string; organizationId: string; supportsLifecycleUnlock?: boolean },
       leaseSeconds = DEFAULT_LEASE_SECONDS,
     ): Promise<ClaimedJob | null> {
       return withTransaction(pool, async (client) => {
@@ -344,10 +344,18 @@ export function createAgentStore(pool: pg.Pool) {
           return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, folderIdentity } })
         }
         if (claimed.target_type === 'file_operation' && (dto.payload.kind === 'file_operation' || dto.payload.kind === 'file_operation_cleanup')) {
-          const row = (await client.query('SELECT expected_location_id FROM case_file_operations WHERE id=$1 AND organization_id=$2',
+          const row = (await client.query(`SELECT fo.expected_location_id, EXISTS (
+            SELECT 1 FROM case_lifecycle_operations lo WHERE lo.organization_id=fo.organization_id
+              AND lo.case_id=fo.case_id AND lo.linked_file_operation_id=fo.id
+              AND lo.approved_at IS NOT NULL AND lo.status IN ('queued','moving','cleanup_pending')
+              AND (fo.source_storage_root_key,fo.source_relative_path) <> (fo.destination_storage_root_key,fo.destination_relative_path)
+            ) AS release_blocking_documents FROM case_file_operations fo
+            WHERE fo.id=$1 AND fo.organization_id=$2`,
             [claimed.target_id, agent.organizationId])).rows[0]
           const folderIdentity = row ? await readLocationFolderIdentity(client, agent.organizationId, row.expected_location_id) : null
-          return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, folderIdentity } })
+          return claimedJobSchema.parse({ ...dto, payload: { ...dto.payload, folderIdentity,
+            releaseBlockingDocuments: agent.supportsLifecycleUnlock && row?.release_blocking_documents && folderIdentity ? true : undefined,
+          } })
         }
         const fileLocation = await resolveJobFileLocation(client, claimed)
         if (dto.payload.kind !== 'file' && dto.payload.kind !== 'pdf_text_extraction' && dto.payload.kind !== 'policy_ocr') return dto

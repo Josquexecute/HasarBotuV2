@@ -14,7 +14,7 @@ import { parseRelativePath } from '@hasarbotu/domain'
 import { isUnderRoot, PathSafetyError, resolveUnderRoot } from './path-resolver.js'
 import { streamSha256 } from './verifier.js'
 import { probeRootHealth, STORAGE_UNAVAILABLE_ERROR_CODE } from './root-health.js'
-import { diagnoseWindowsLocks } from './windows-lock-diagnostics.js'
+import { diagnoseWindowsLocks, releaseWindowsDocumentLocks } from './windows-lock-diagnostics.js'
 
 type ApplyPayload = Extract<JobPayload, { readonly kind: 'file_operation' }>
 type CleanupPayload = Extract<JobPayload, { readonly kind: 'file_operation_cleanup' }>
@@ -403,6 +403,9 @@ async function applyOperation(
       const sourceManifest = await buildWorkspaceManifest(fs, sourceRoot, payload.source.relativePath)
       const destinationManifest = await buildWorkspaceManifest(fs, destinationRoot, payload.destination.relativePath)
       if (sameManifest(sourceManifest, destinationManifest)) {
+        if (payload.releaseBlockingDocuments && payload.strategy === 'atomic_rename' && sourceAbsolute !== destinationAbsolute) {
+          return manualRecovery('atomic_rename', 'destination_exists')
+        }
         return manifestResult('destination_verified', payload.strategy, destinationManifest, 'recovered_existing_destination')
       }
       return payload.strategy === 'staged_copy'
@@ -542,6 +545,7 @@ export async function executeFileOperation(
   // Re-enter the complete operation on retry: ownership, path safety, manifests
   // and persisted evidence are checked again before another physical mutation.
   const delays = [250, 750, 1500]
+  let attemptedUnlock = false
   for (let attempt = 0; ; attempt++) {
     ownership?.check()
     const result = await (payload.kind === 'file_operation'
@@ -550,6 +554,14 @@ export async function executeFileOperation(
     if (result.outcome !== 'failed' || result.fileOperation?.phase === 'manual_recovery_required'
       || !['file_locked', 'access_denied'].includes(result.errorCode ?? '')) return result
     const root = roots[payload.source.storageRootKey]
+    if (root && payload.releaseBlockingDocuments && !attemptedUnlock && attempt < delays.length) {
+      attemptedUnlock = true
+      ownership?.check()
+      if (await releaseWindowsDocumentLocks(root, payload.source.relativePath, ownership?.signal)) {
+        await wait(delays[attempt], undefined, { signal: ownership?.signal })
+        continue
+      }
+    }
     const fileLock = root ? await diagnoseWindowsLocks(resolveUnderRoot(root, payload.source.relativePath)) : undefined
     if (result.errorCode === 'access_denied' && !fileLock) return result
     if (attempt === delays.length) return { ...result, errorCode: 'file_locked', ...(fileLock ? { fileLock } : {}) }

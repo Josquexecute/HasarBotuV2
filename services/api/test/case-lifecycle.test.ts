@@ -874,7 +874,26 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
       .toEqual({ status: 'stale', failure_reason_code: 'verified_external_relocation' })
     expect((await pool.query('SELECT status,failure_reason_code FROM case_lifecycle_operations WHERE id=$1', [fresh.id])).rows[0])
       .toEqual({ status: 'failed', failure_reason_code: 'case_not_fresh' })
-    expect((await planReopen(seeded.caseId, { expectedCaseVersion: 2, expectedLocationVersion: 2, reason: 'Ek inceleme', targetWorkflowStage: 'under_repair' })).statusCode).toBe(201)
+    const reopenPlan = await planReopen(seeded.caseId, {
+      expectedCaseVersion: 2, expectedLocationVersion: 2, reason: 'Ek inceleme', targetWorkflowStage: 'ready_to_close',
+    })
+    expect(reopenPlan.statusCode).toBe(201)
+    const manualReopen = caseLifecycleOperationResponseSchema.parse(reopenPlan.json()).operation
+    expect((await approve(seeded.caseId, manualReopen)).statusCode).toBe(202)
+    const reopenJob = await agentClient.claim()
+    if (reopenJob === null || reopenJob.payload.kind !== 'file_operation') throw new Error('expected reopen job')
+    expect(reopenJob.payload.releaseBlockingDocuments).toBe(process.platform === 'win32' ? true : undefined)
+    await pool.query('UPDATE jobs SET attempt_count=max_attempts WHERE id=$1', [reopenJob.id])
+    await agentClient.reportResult(reopenJob.id, { outcome: 'failed', errorCode: 'case_not_fresh' })
+    await rename(join(root, fresh.destination.relativePath), join(root, manualReopen.destination.relativePath))
+    await pool.query("UPDATE cases SET lifecycle_status='open',workflow_stage='under_repair',version=version+1 WHERE id=$1", [seeded.caseId])
+    await pool.query('UPDATE case_locations SET relative_path=$2,version=version+1 WHERE case_id=$1', [seeded.caseId, manualReopen.destination.relativePath])
+    await pool.query('UPDATE case_folder_registrations SET source_relative_path=$2 WHERE case_id=$1', [seeded.caseId, manualReopen.destination.relativePath])
+    const observation = [{ sourceFolderId: '9106', relativePath: manualReopen.destination.relativePath }]
+    await reconcileOfficeFolderInventory(pool, policy, observation, new Date().toISOString(), async () => {})
+    expect((await pool.query('SELECT status FROM case_file_operations WHERE id=$1', [reopenJob.payload.operationId])).rows[0]).toEqual({ status: 'stale' })
+    expect((await pool.query('SELECT workflow_stage FROM cases WHERE id=$1', [seeded.caseId])).rows[0]).toEqual({ workflow_stage: 'under_repair' })
+    expect((await planClose(seeded.caseId, { expectedCaseVersion: 3, expectedLocationVersion: 3, closeMode: 'with_missing_requirements', reason: 'Ek inceleme' })).statusCode).toBe(201)
   }, 60_000)
 
   it.each(['verified_destination', 'unverified_destination', 'later_version', 'different_path'] as const)(
