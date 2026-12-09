@@ -56,9 +56,9 @@ function rgb(ctx, left, right, y) {
 }
 
 function drawDesk(ctx, pose, coat, accent) {
-  tile(ctx, 32, 89, 87, 29, 3.5, '#232937')
-  tile(ctx, 33, 94, 85, 22.5, 2.5, rgb(ctx, 33, 118, 111))
-  tile(ctx, 33, 89, 85, 26, 2.5, '#3d4559')
+  tile(ctx, 5, 89, 87, 29, 3.5, '#232937')
+  tile(ctx, 6, 92, 85, 25, 2.5, rgb(ctx, 6, 91, 112))
+  tile(ctx, 6, 89, 85, 26, 2.5, '#3d4559')
   const presses = new Map()
   for (const [slot, key] of pose.keys ?? []) {
     const cap = catKeySlot(slot)
@@ -79,21 +79,21 @@ function drawDesk(ctx, pose, coat, accent) {
   ellipse(ctx, mouseX, mouseY - .7, 7, 8.1, '#3d4559')
   for (const [index, offset] of [-5.8, .8].entries()) {
     const click = pose.clicks?.[index] ?? 0
-    tile(ctx, mouseX + offset, mouseY - 5.8 + click * .7, 5, 6, 1.4, '#eff5fc')
+    tile(ctx, mouseX + offset, mouseY + .1 + click * .7, 5, 6, 1.4, '#eff5fc')
     if (click > 0) {
       ctx.globalAlpha = click
-      tile(ctx, mouseX + offset, mouseY - 5.8 + click * .7, 5, 6, 1.4, accent)
+      tile(ctx, mouseX + offset, mouseY + .1 + click * .7, 5, 6, 1.4, accent)
       ctx.globalAlpha = 1
     }
   }
   const middle = pose.clicks?.[2] ?? 0
-  tile(ctx, mouseX - .9, mouseY - 5.4, 1.8, 4, .65, '#70edff')
+  tile(ctx, mouseX - .9, mouseY + .9, 1.8, 4, .65, '#70edff')
   if (middle > 0) {
     ctx.globalAlpha = middle
-    tile(ctx, mouseX - 1.1, mouseY - 5.4, 2.2, 4, .65, accent)
+    tile(ctx, mouseX - 1.1, mouseY + .9, 2.2, 4, .65, accent)
     ctx.globalAlpha = 1
   }
-  for (const [index, y] of [mouseY - .1, mouseY + 3.4].entries()) {
+  for (const [index, y] of [mouseY - 6, mouseY - 2.5].entries()) {
     const click = pose.clicks?.[index + 3] ?? 0
     tile(ctx, mouseX - 6, y, 2.1, 2.5, .7, '#67758b')
     if (click > 0) {
@@ -131,17 +131,17 @@ function drawKeyBadge(ctx, badge, accent) {
   if (!badge?.opacity) return
   ctx.save()
   ctx.globalAlpha = badge.opacity
-  ctx.font = '600 9px "Segoe UI", sans-serif'
-  const width = Math.min(104, Math.max(19, Math.ceil(ctx.measureText(badge.label).width) + 12))
-  const x = 115 - width
-  const y = 9 + badge.offset
-  tile(ctx, x, y + 2, width, 16, 5, '#16182788')
-  tile(ctx, x, y, width, 16, 5, '#263044')
-  tile(ctx, x + 5, y + 13.8, width - 10, 1.2, .6, accent)
+  ctx.font = `700 ${[...badge.label].length === 1 ? 17 : 12}px "Segoe UI", sans-serif`
+  const width = Math.min(112, Math.max(31, Math.ceil(ctx.measureText(badge.label).width) + 14))
+  const x = (120 - width) / 2
+  const y = 5 + badge.offset
+  tile(ctx, x, y + 2, width, 23, 7, '#16182788')
+  tile(ctx, x, y, width, 23, 7, '#263044')
+  tile(ctx, x + 5, y + 20, width - 10, 1.4, .7, accent)
   ctx.fillStyle = '#f6f8ff'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(badge.label, x + width / 2, y + 7.8, width - 7)
+  ctx.fillText(badge.label, 60, y + 10.8, width - 9)
   ctx.restore()
 }
 

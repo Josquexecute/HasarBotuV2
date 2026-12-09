@@ -15,7 +15,7 @@ const newPaws = () => ({
 // The slot is the physical location reported by the desktop preload.
 const keys = new Map()
 const addKey = (slot, x, y, width, side = 'right', height = 2.9) =>
-  keys.set(slot, { slot, x, y, width, height, side })
+  keys.set(slot, { slot, x: x - 27, y: 205 - y - height, width, height, side })
 for (const [row, columns] of [14, 14, 13, 13].entries()) {
   for (let column = 0; column < columns; column++) {
     addKey(row * 14 + column + 1, 34 + column * 4.25 + row * .55, 95 + row * 3.8, 3.55,
@@ -55,7 +55,7 @@ for (let slot = 115; slot <= 126; slot++) aliases.set(slot, slot - 53)
 export const catKeyboard = [...keys.values()]
 export const catKeySlot = slot => aliases.get(slot) ?? slot
 export const catMouse = pose => ({
-  x: 23 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 3.5,
+  x: 103 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 3.5,
   y: 100 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 2.6,
 })
 
@@ -284,10 +284,11 @@ export class AssistantCatMotion {
       }
       if (pose.keyBadge) {
         const age = Math.max(0, now - pose.keyBadge.started)
-        if (age >= badgeDuration) delete pose.keyBadge
+        const remaining = pose.keyBadge.expires - now
+        if (remaining <= 0) delete pose.keyBadge
         else {
-          const enter = smoothstep(Math.min(1, age / 120))
-          const exit = smoothstep(Math.max(0, (age - 430) / (badgeDuration - 430)))
+          const enter = smoothstep(Math.min(1, age / 85))
+          const exit = smoothstep(Math.max(0, 1 - remaining / 270))
           pose.keyBadge.opacity = enter * (1 - exit)
           pose.keyBadge.offset = 5 * (1 - enter) - 7 * exit
           updating = true
@@ -304,11 +305,12 @@ export class AssistantCatMotion {
         if (!key.down && now >= key.until) continue
         const cap = keys.get(catKeySlot(slot))
         if (cap) targets[cap.side] = { x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 + key.press, reach: 1, key: true }
-        else if (slot === 58 || slot === 59) targets[slot === 58 ? 'left' : 'right'] = { x: slot === 58 ? 45 : 77, y: 100, reach: 1 }
+        else if (slot === 58 || slot === 59) targets[slot === 58 ? 'left' : 'right'] = { x: slot === 58 ? 24 : 54, y: 100, reach: 1 }
       }
       const mousePosition = catMouse(pose)
-      if (!targets.left && pose.mouse > 0) {
-        targets.left = { x: mousePosition.x + 2, y: mousePosition.y + 1, reach: pose.mouse, grip: pose.mouse }
+      if (pose.mouse > 0) {
+        if (targets.right) targets.left ??= targets.right
+        targets.right = { x: mousePosition.x - 2, y: mousePosition.y - 1, reach: pose.mouse, grip: pose.mouse }
       }
       for (const [side, paw] of Object.entries(pose.paws)) {
         const target = targets[side] ?? { ...restPaws[side], reach: 0 }
@@ -335,7 +337,6 @@ export class AssistantCatMotion {
     if (this.reduced || this.pose.carry) return
     if (!value) {
       this.pose.keys.clear()
-      delete this.pose.keyBadge
       this.queueDesk()
       return
     }
@@ -348,7 +349,11 @@ export class AssistantCatMotion {
         this.pose.keys.delete(slot)
         this.pose.keys.set(slot, { down: true, until: now + keyFlash, press })
       }
-      if (label) this.pose.keyBadge = { label, started: now, opacity: 0, offset: 5 }
+      if (label) {
+        const badge = this.pose.keyBadge
+        if (badge?.label === label && now < badge.expires) badge.expires = now + badgeDuration
+        else this.pose.keyBadge = { label, started: now, expires: now + badgeDuration, opacity: 0, offset: 5 }
+      }
     } else {
       const key = this.pose.keys.get(slot)
       if (!key) return
@@ -438,7 +443,7 @@ export class AssistantCatMotion {
 
   tapPaw(side) {
     const slot = side === 'left' ? 58 : 59
-    this.deskKey(slot, '⌨')
+    this.deskKey(slot, this.pose.keyBadge ? undefined : '⌨')
     this.deskKey(-slot)
   }
 

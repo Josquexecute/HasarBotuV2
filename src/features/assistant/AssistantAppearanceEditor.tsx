@@ -30,7 +30,7 @@ function CatTypingPreference() {
   }, [api])
   if (!api || enabled === null) return null
   return <>
-    <label className="assistant-appearance-motion"><span>Masaüstü etkinliği ve desteklenen uygulamalarda pati animasyonu</span><input type="checkbox" checked={enabled} disabled={saving} onChange={async event => {
+    <label className="assistant-appearance-motion"><span>Diğer uygulamalarda anonim masaüstü tepkisi</span><input type="checkbox" checked={enabled} disabled={saving} onChange={async event => {
       const value = event.target.checked
       setSaving(true)
       setFailed(false)

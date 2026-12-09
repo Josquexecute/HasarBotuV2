@@ -7,6 +7,14 @@ const { Cat, board, mousePosition, arm } = new Function(source.replace(/^export 
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+it('puts the palm-side space bar beside the cat and the mouse to the right of the keyboard', () => {
+  const space = board.find((key: { slot: number }) => key.slot === 57)
+  const letter = board.find((key: { slot: number }) => key.slot === 30)
+  expect(space.x).toBeLessThan(mousePosition({}).x)
+  expect(space.y).toBeLessThan(letter.y)
+  expect(Math.max(...board.map((key: { x: number; width: number }) => key.x + key.width))).toBeLessThan(mousePosition({}).x - 10)
+})
+
 it('blinks while awake and suspends motion while hidden, sleeping or reduced', () => {
   vi.useFakeTimers()
   vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -73,12 +81,12 @@ it('moves the same paw between actual keys and keeps the mouse on its own side',
   cat.mouseButtons(1)
   cat.deskKey(36, 'J')
   vi.advanceTimersByTime(180)
-  expect(cat.pose.paws.left.x).toBeLessThan(30)
-  expect(cat.pose.paws.right.x).toBeGreaterThan(60)
+  expect(cat.pose.paws.right.x).toBeGreaterThan(95)
+  expect(cat.pose.paws.left.x).toBeLessThan(55)
   cat.deskKey(30, 'A')
   vi.advanceTimersByTime(180)
   const a = cat.pose.paws.left.x
-  expect(a).toBeGreaterThan(34)
+  expect(a).toBeLessThan(20)
   expect(cat.pose.keyBadge.label).toBe('A')
   cat.deskKey(31, 'S')
   vi.advanceTimersByTime(32)
@@ -96,11 +104,11 @@ it('moves the same paw between actual keys and keeps the mouse on its own side',
   expect(cat.pose.paws.left.x).toBeCloseTo(center(30), 1)
   cat.deskKey(-30)
   vi.advanceTimersByTime(250)
-  expect(cat.pose.paws.left.x).toBeLessThan(30)
+  expect(cat.pose.paws.right.x).toBeGreaterThan(95)
   cat.pause()
 })
 
-it('keeps the left paw seated through mouse reversals while the right paw types', () => {
+it('keeps the right paw seated through mouse reversals while the other paw types', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   vi.stubGlobal('requestAnimationFrame', (step: FrameRequestCallback) => setTimeout(() => step(performance.now()), 16))
   vi.stubGlobal('cancelAnimationFrame', clearTimeout)
@@ -112,9 +120,9 @@ it('keeps the left paw seated through mouse reversals while the right paw types'
     cat.gaze(direction, .3, true, direction, .5)
     vi.advanceTimersByTime(32)
     const mouse = mousePosition(cat.pose)
-    expect(cat.pose.paws.left.x).toBeCloseTo(mouse.x + 2, 1)
-    expect(cat.pose.paws.left.y).toBeCloseTo(mouse.y + 1, 1)
-    expect(cat.pose.paws.right.x).toBeGreaterThan(60)
+    expect(cat.pose.paws.right.x).toBeCloseTo(mouse.x - 2, 1)
+    expect(cat.pose.paws.right.y).toBeCloseTo(mouse.y - 1, 1)
+    expect(cat.pose.paws.left.x).toBeLessThan(55)
   }
   const left = arm('left', cat.pose.paws.left)
   const right = arm('right', cat.pose.paws.right)
@@ -165,6 +173,12 @@ it('eases the latest key label on and off without retaining it when hidden', () 
   expect(cat.pose.keyBadge).toMatchObject({ label: 'A', opacity: expect.any(Number) })
   expect(cat.pose.keyBadge.opacity).toBeGreaterThan(0)
   expect(cat.pose.keyBadge.opacity).toBeLessThan(1)
+  cat.deskKey(30, 'A')
+  vi.advanceTimersByTime(96)
+  expect(cat.pose.keyBadge.opacity).toBe(1)
+  cat.deskKey(0)
+  cat.tapPaw('left')
+  expect(cat.pose.keyBadge.label).toBe('A')
   cat.deskKey(60, 'F12')
   cat.deskKey(-30)
   vi.advanceTimersByTime(160)

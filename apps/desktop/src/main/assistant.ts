@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, powerMonitor, screen, shell as systemShell, type IpcMainEvent } from 'electron'
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell as systemShell, type IpcMainEvent } from 'electron'
 import { assistantAppearanceSchema, caseFolderIdentitySchema, DEFAULT_ASSISTANT_APPEARANCE, idSchema, pcloudFolderMarkerName, pcloudFolderMarkerSchema, relativePathSchema, storageRootKeySchema, workspaceMarkerName, workspaceMarkerSchema } from '@hasarbotu/contracts'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -12,6 +12,7 @@ import { AssistantFeedbackState, type AssistantMotionEvent } from './assistant-f
 import { SECURE_WEB_PREFERENCES } from './security.js'
 import { guardAssistantTopmost } from './assistant-topmost.js'
 import { listenForCatInput } from './assistant-typing.js'
+import { catKeyEvent } from './assistant-keys.js'
 import { parseTouchPlayCommand, parseTouchPlayState, type TouchPlayState } from './assistant-play.js'
 import { hardenSession, type DesktopShell } from './shell.js'
 
@@ -240,12 +241,13 @@ export async function startDesktopAssistant(options: AssistantOptions) {
   let typingEnabled = false
   try { typingEnabled = readFileSync(typingPath, 'utf8') === 'true' } catch { /* Missing preference defaults to off. */ }
   let stopInput: (() => void) | undefined
-  let desktopActivityTimer: ReturnType<typeof setInterval> | undefined
   let observedExternalTyping = false
+  const pressedKeys = new Set<number>()
   const catInputActive = () => !disposed
     && !window.isDestroyed() && window.isVisible() && appearance.character === 'cat'
     && !appearance.reduceMotion && playState?.reducedMotion !== true
   const cancelPaw = () => {
+    pressedKeys.clear()
     if (!window.isDestroyed()) window.webContents.send('hasarbotu:assistant-paw-cancel')
   }
   const syncTyping = () => {
@@ -253,40 +255,51 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     if (stopInput && (!watch || observedExternalTyping !== typingEnabled)) {
       stopInput()
       stopInput = undefined
-      clearInterval(desktopActivityTimer)
-      desktopActivityTimer = undefined
       cancelPaw()
     }
     if (watch && !stopInput) {
       observedExternalTyping = typingEnabled
       stopInput = listenForCatInput(typingEnabled, paw => {
-        if (typingEnabled && catInputActive()) window.webContents.send('hasarbotu:assistant-paw', paw)
+        if (typingEnabled && catInputActive() && !mainContents.isFocused() && !menuWindow.isFocused()) {
+          window.webContents.send('hasarbotu:assistant-paw', paw)
+        }
       }, buttons => {
         if (catInputActive()) window.webContents.send('hasarbotu:assistant-mouse', buttons)
-      }, cancelPaw)
-      if (typingEnabled) {
-        let idle = false
-        desktopActivityTimer = setInterval(() => {
-          const state = powerMonitor.getSystemIdleState(3)
-          if (idle && state === 'active' && !mainContents.isFocused() && !menuWindow.isFocused()) sendMotion({ type: 'activity' })
-          idle = state === 'idle'
-        }, 500)
-      }
+      })
     }
   }
   window.on('show', syncTyping)
   window.on('hide', syncTyping)
   const trustedTypingUi = (event: Electron.IpcMainInvokeEvent) => trustedPlayUi(event) && event.sender === mainContents
-  const handleCatKey = (event: IpcMainEvent, slot: unknown, label: unknown) => {
+  const clearCatKeys = () => {
+    if (!pressedKeys.size) return
+    pressedKeys.clear()
+    if (catInputActive()) window.webContents.send('hasarbotu:assistant-key', 0)
+  }
+  const forwardCatKey = (down: boolean, code: string, key: string, modifiers: number) => {
+    if (!catInputActive()) return
+    const input = catKeyEvent(code, key, modifiers, down)
+    if (!input) return
+    if (input.slot < 0 && !pressedKeys.delete(-input.slot)) return
+    if (input.slot > 0 && input.slot !== 60) pressedKeys.add(input.slot)
+    window.webContents.send('hasarbotu:assistant-key', input.slot, input.label)
+  }
+  const handleCatKey = (event: IpcMainEvent, kind: unknown, code: unknown, key: unknown, modifiers: unknown) => {
     if (event.sender !== mainContents || event.senderFrame !== mainContents.mainFrame
         || !event.senderFrame?.url.startsWith(options.shell.origin + '/')) return
-    if (!catInputActive() || typeof slot !== 'number' || !Number.isInteger(slot) || Math.abs(slot) > 126
-        || [58, 59].includes(Math.abs(slot)) || slot === -60) return
-    if (slot > 0) {
-      if (!mainContents.isFocused() || typeof label !== 'string' || !/^[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{N}\p{P}\p{S} ]{0,31}$/u.test(label)) return
-      window.webContents.send('hasarbotu:assistant-key', slot, label)
-    } else window.webContents.send('hasarbotu:assistant-key', slot)
+    if ((kind !== 'keydown' && kind !== 'keyup') || typeof code !== 'string' || code.length > 32 ||
+      typeof key !== 'string' || key.length > 32 || typeof modifiers !== 'number' || !Number.isInteger(modifiers) ||
+      modifiers < 0 || modifiers > 31 || kind === 'keydown' && !mainContents.isFocused()) return
+    forwardCatKey(kind === 'keydown', code, key, modifiers)
   }
+  options.shell.window.on('blur', clearCatKeys)
+  menuWindow.on('blur', clearCatKeys)
+  menuWindow.webContents.on('before-input-event', (_event, input) => {
+    if (menuWindow.webContents.getURL() !== menuUrl || !menuWindow.isFocused() ||
+      (input.type !== 'keyDown' && input.type !== 'keyUp') || input.isComposing) return
+    const modifiers = Number(input.shift) | (Number(input.control) << 1) | (Number(input.alt) << 2) | (Number(input.meta) << 3)
+    forwardCatKey(input.type === 'keyDown', input.code, input.key, modifiers)
+  })
   ipcMain.on('hasarbotu:assistant-key', handleCatKey)
   ipcMain.handle('hasarbotu:assistant-typing-get', event => trustedTypingUi(event) && process.platform === 'win32' ? typingEnabled : null)
   ipcMain.handle('hasarbotu:assistant-typing-set', (event, value: unknown) => {
@@ -404,6 +417,7 @@ export async function startDesktopAssistant(options: AssistantOptions) {
     ipcMain.removeHandler('hasarbotu:assistant-typing-get')
     ipcMain.removeHandler('hasarbotu:assistant-typing-set')
     ipcMain.removeListener('hasarbotu:assistant-key', handleCatKey)
+    options.shell.window.removeListener('blur', clearCatKeys)
     persist()
     cleanup = positionStore.flush().catch(() => {
       console.warn('desktop assistant could not save final position')
