@@ -1,4 +1,4 @@
-import { catArm, catBodyTransform, catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
+import { catArm, catBodyTransform, catKeyboard, catKeySlot, catMouse, catMouseRest, catRestPaws, catSceneScale, catSceneTop } from './desktop-assistant-cat-motion.js'
 
 // Original artwork in a 120 × 120 coordinate space shared by both renderers.
 const coats = {
@@ -6,7 +6,7 @@ const coats = {
   'orange-tabby': { fur: '#e9a15e', shade: '#ad5634', bib: '#ffe1b1', iris: '#8da755', marks: 'stripes' },
   'brown-tabby': { fur: '#b3906f', shade: '#694a3c', bib: '#f0caa0', iris: '#9abb6c', marks: 'stripes' },
   calico: { fur: '#f5e9d4', shade: '#d59b76', bib: '#fff7e6', iris: '#82a878', marks: 'patches' },
-  white: { fur: '#fff7ed', shade: '#ded3d7', bib: '#fffdf8', iris: '#6ca4b3' },
+  white: { fur: '#fffdf9', shade: '#f5e9e2', bib: '#fffdf8', iris: '#3d2c33' },
   'blue-gray': { fur: '#8597ac', shade: '#53677e', bib: '#a9b9c7', iris: '#dcb967' },
   siamese: { fur: '#d9c8b1', shade: '#52404c', bib: '#644c56', iris: '#87bfda', marks: 'points' },
   'flame-point': { fur: '#fff0dc', shade: '#d38f6d', bib: '#e6a876', iris: '#8dbbcc', marks: 'points' },
@@ -18,10 +18,17 @@ const coats = {
   cream: { fur: '#e7caa3', shade: '#bd977d', bib: '#fff2d9', iris: '#9aa877' },
   silver: { fur: '#afbac5', shade: '#69798d', bib: '#e8ecf3', iris: '#96b49c', marks: 'stripes' },
 }
-const ink = '#292631'
-const body = 'M47 54Q58 48 69 54C76 59 72 70 76 78C80 87 77 94 71 97Q58 101 45 97C39 94 36 87 40 78C44 70 40 59 47 54Z'
-const chest = 'M48 55Q58 60 68 55C70 65 66 71 69 80Q73 90 66 95Q58 99 50 95Q43 90 47 80C50 71 46 65 48 55Z'
-const head = 'M28 51Q26 45 29 25Q30 18 35 22L48 34Q58 30 67 34L80 22Q85 18 86 26L87 48Q92 57 87 65Q80 76 59 77Q37 77 29 67Q23 60 28 51Z'
+const ink = '#5a464c'
+// Keep the paths from catreferans.html in the reference coordinate system.
+const body = 'M304 345C302 275 336 244 400 244C464 244 498 275 496 345Z'
+const chest = 'M362 256Q400 272 438 256C444 288 434 334 400 334C366 334 356 288 362 256Z'
+const head = 'M310 198C310 142 350 124 400 124C450 124 490 142 490 198C490 245 452 266 400 266C348 266 310 245 310 198Z'
+const ears = 'M326 160C312 115 324 98 358 124C365 130 369 134 372 138M474 160C488 115 476 98 442 124C435 130 431 134 428 138'
+const innerEars = 'M332 150C324 123 332 113 353 130C356 133 358 136 360 139ZM468 150C476 123 468 113 447 130C444 133 442 136 440 139Z'
+const chin = 'M326 226C342 252 372 260 400 260C428 260 458 252 474 226C456 244 428 251 400 251C372 251 344 244 326 226Z'
+const deskTop = 'M10 86Q60 84 110 86L117 113Q118 115 115 115H5Q2 115 3 113Z'
+const deskEdge = 'M4 114H116V116Q116 118 113 118H7Q4 118 4 116Z'
+const mouseShell = 'M-28 2C-28 -22 -16 -32 0 -32C16 -32 28 -22 28 2C28 22 16 32 0 32C-16 32 -28 22 -28 2Z'
 const paths = new Map()
 // Physical slots for the larger edge keys in the four typing rows.
 const edgeKeySlots = new Set([14, 15, 28, 29, 41, 43, 55])
@@ -38,11 +45,11 @@ function path(commands) {
   return paths.get(commands)
 }
 
-function fill(ctx, commands, color, outline = false) {
+function fill(ctx, commands, color, outlineWidth = 0) {
   const outlinePath = path(commands)
   ctx.fillStyle = color
   ctx.fill(outlinePath)
-  if (outline) stroke(ctx, commands, ink, 2.4)
+  if (outlineWidth) stroke(ctx, commands, ink, outlineWidth)
 }
 
 function stroke(ctx, commands, color, width) {
@@ -75,32 +82,45 @@ function rgb(ctx, left, right, y, hue = 0) {
 }
 
 function drawTail(ctx, fur, tip, curl, sway) {
+  ctx.save()
+  referenceCoordinates(ctx)
   const mix = (upright, tucked) => upright + (tucked - upright) * curl
-  const endX = mix(108 + sway * 4, 82)
-  const endY = mix(61 + sway * 3, 97)
+  const endX = mix(244 + sway * 14, 360)
+  const endY = mix(202 + sway * 10, 310)
   ctx.beginPath()
-  ctx.moveTo(mix(72, 88), mix(93, 94))
-  ctx.bezierCurveTo(mix(91, 99), mix(97, 90), mix(104, 109), mix(87, 94), 103, mix(77, 99))
-  ctx.bezierCurveTo(mix(102, 99), mix(70, 103), mix(102 + sway * 4, 87), mix(65, 100), endX, endY)
+  ctx.moveTo(316, 312)
+  ctx.bezierCurveTo(mix(254, 238), mix(310, 329), mix(214 + sway * 8, 255), mix(252, 285), endX, endY)
   ctx.strokeStyle = ink
-  ctx.lineWidth = 10
+  ctx.lineWidth = 34
   ctx.stroke()
   ctx.strokeStyle = fur
-  ctx.lineWidth = 7.3
+  ctx.lineWidth = 25
   ctx.stroke()
-  ctx.beginPath()
-  ctx.moveTo(mix(105 + sway * 4, 88), mix(66 + sway * 3, 99))
-  ctx.quadraticCurveTo(mix(106 + sway * 4, 85), mix(63 + sway * 3, 99), endX, endY)
-  ctx.strokeStyle = tip
-  ctx.lineWidth = 3.4
-  ctx.stroke()
+  ellipse(ctx, endX, endY, 10, 10, tip)
+  ctx.restore()
 }
 
-function drawDesk(ctx, pose, coat, accent, curl) {
+function referenceCoordinates(ctx) {
+  ctx.transform(catSceneScale, 0, 0, catSceneScale, 60 - 400 * catSceneScale, catSceneTop)
+}
+
+function drawDesktop(ctx) {
+  fill(ctx, deskEdge, '#c19481', 1)
+  const wood = ctx.createLinearGradient(0, 85, 0, 115)
+  wood.addColorStop(0, '#f7e6d8')
+  wood.addColorStop(1, '#e8c9b7')
+  fill(ctx, deskTop, wood, 1)
+  const { x, y } = catMouseRest
+  ellipse(ctx, x, y + .5, 11.6, 10.4, '#b195a1')
+  ellipse(ctx, x, y, 11, 9.5, '#eed7e0')
+  ellipse(ctx, x, y - .5, 9.5, 8.3, '#faeaf0')
+}
+
+function drawDevices(ctx, pose, accent) {
   const { keyboard, mouse } = pose.colors ?? {}
-  tile(ctx, 30, 89, 87, 29, 3.5, '#232937')
-  tile(ctx, 31, 92, 85, 25, 2.5, keyboard ?? rgb(ctx, 31, 116, 112, pose.rgbHue))
-  tile(ctx, 31, 89, 85, 26, 2.5, keyboard ? `color-mix(in srgb, ${keyboard} 40%, #232937)` : '#3d4559')
+  tile(ctx, 31, 88, 80, 25, 3, '#3e3444')
+  tile(ctx, 32, 90, 78, 22, 2.5, keyboard ?? rgb(ctx, 32, 110, 112, pose.rgbHue))
+  tile(ctx, 32, 88.7, 78, 21.8, 2.5, keyboard ? `color-mix(in srgb, ${keyboard} 36%, #40364a)` : '#655b70')
   const presses = new Map()
   for (const [slot, key] of pose.keys ?? []) {
     const cap = catKeySlot(slot)
@@ -108,74 +128,91 @@ function drawDesk(ctx, pose, coat, accent, curl) {
   }
   for (const { slot, x, y, width, height } of catKeyboard) {
     const press = presses.get(slot) ?? 0
-    tile(ctx, x, y + press, width, height, .75, keycapColor(slot))
-    if (press > 0) {
-      ctx.globalAlpha = press
-      tile(ctx, x, y + press, width, height, .75, accent)
-      ctx.globalAlpha = 1
-    }
+    const top = y + press * .65
+    tile(ctx, x, top, width, height, .35, keycapColor(slot))
   }
   const { x: mouseX, y: mouseY } = catMouse(pose)
   ctx.save()
   ctx.translate(mouseX, mouseY)
-  ctx.scale(.78, .78)
-  ctx.translate(-mouseX, -mouseY)
-  ellipse(ctx, mouseX, mouseY + 1.5, 9, 11, '#232937')
-  ellipse(ctx, mouseX, mouseY + .5, 8, 10, mouse ?? rgb(ctx, mouseX - 8, mouseX + 8, mouseY, pose.rgbHue))
-  ellipse(ctx, mouseX, mouseY - .7, 7, 8.1, mouse ? `color-mix(in srgb, ${mouse} 40%, #232937)` : '#3d4559')
-  for (const [index, offset] of [-5.8, .8].entries()) {
-    const click = pose.clicks?.[index] ?? 0
-    tile(ctx, mouseX + offset, mouseY + .1 + click * .7, 5, 6, 1.4, '#eff5fc')
-    if (click > 0) {
-      ctx.globalAlpha = click
-      tile(ctx, mouseX + offset, mouseY + .1 + click * .7, 5, 6, 1.4, accent)
-      ctx.globalAlpha = 1
-    }
-  }
-  const middle = pose.clicks?.[2] ?? 0
-  tile(ctx, mouseX - .9, mouseY + .9, 1.8, 4, .65, '#70edff')
-  if (pose.scroll) {
-    const y = mouseY + 2.4 + pose.scroll * 1.3
-    tile(ctx, mouseX - .85, y, 1.7, 1, .4, '#182539')
-  }
-  if (middle > 0) {
-    ctx.globalAlpha = middle
-    tile(ctx, mouseX - 1.1, mouseY + .9, 2.2, 4, .65, accent)
-    ctx.globalAlpha = 1
-  }
-  for (const [index, y] of [mouseY - 6, mouseY - 2.5].entries()) {
-    const click = pose.clicks?.[index + 3] ?? 0
-    tile(ctx, mouseX - 6, y, 2.1, 2.5, .7, '#67758b')
-    if (click > 0) {
-      ctx.globalAlpha = click
-      tile(ctx, mouseX - 6, y, 2.1, 2.5, .7, accent)
-      ctx.globalAlpha = 1
-    }
+  ctx.rotate(Math.PI)
+  ctx.save()
+  ctx.scale(.2, .24)
+  fill(ctx, mouseShell, mouse ? `color-mix(in srgb, ${mouse} 60%, #fff4f7)` : '#fff4f7', 4)
+  stroke(ctx, 'M-25 -5Q0 -2 25 -5M0 -31V-4', '#a8889c', 3)
+  ctx.restore()
+  ellipse(ctx, 0, 5.1, 3.5, 1.2, mouse ?? rgb(ctx, -4, 4, 5, pose.rgbHue))
+  tile(ctx, -.8, -5.5, 1.6, 3.4, .6, '#80718a')
+  if (pose.scroll) tile(ctx, -.65, -4.3 + pose.scroll, 1.3, .8, .35, '#faf3ff')
+  for (const [index, [x, y, width, height]] of [[-.8, -5.5, 1.6, 3.4], [-5.6, -.5, 1.35, 1.8], [-5.6, 1.7, 1.35, 1.8]].entries()) {
+    const pressure = pose.clicks?.[index + 2] ?? 0
+    if (!pressure) continue
+    ctx.globalAlpha = pressure
+    tile(ctx, x, y, width, height, .55, accent)
   }
   ctx.restore()
-  if (pose.sleeping || pose.reduced || pose.carry) return
-  for (const [side, paw] of Object.entries(pose.paws ?? {})) {
-    if (paw.reach <= .015) continue
+}
+
+function drawInputFeedback(ctx, pose, accent) {
+  for (const { slot, x, y, width, height } of catKeyboard) {
+    const press = Math.max(pose.keys?.get(slot)?.press ?? 0, slot === catKeySlot(114) ? pose.keys?.get(114)?.press ?? 0 : 0)
+    if (press === 0) continue
+    ctx.globalAlpha = press
+    tile(ctx, x, y + .65 * press + height - 1.2, width, 1.2, .25, accent)
+  }
+  ctx.globalAlpha = 1
+  const mouse = catMouse(pose)
+  ctx.save()
+  ctx.translate(mouse.x, mouse.y)
+  ctx.rotate(Math.PI)
+  for (const [index, offset] of [-4.4, 2.9].entries()) {
+    const pressure = pose.clicks?.[index] ?? 0
+    if (pressure === 0) continue
+    ctx.globalAlpha = pressure
+    tile(ctx, offset, -5.2, 1.5, 2.8, .6, accent)
+  }
+  ctx.restore()
+}
+
+function drawFrontPaws(ctx, pose, coat, curl, kind, strength, knead, groom) {
+  if (curl === 1) return
+  ctx.save()
+  if (pose.carry && !pose.reduced) {
+    ctx.translate(60, 75)
+    ctx.rotate(pose.carry * .12)
+    ctx.scale(.96, 1.06)
+    ctx.translate(-60, -78)
+  }
+  for (const [side, rest] of Object.entries(catRestPaws)) {
+    const paw = { ...rest, lift: 0, grip: 0, reach: 0, ...pose.paws?.[side] }
+    const relaxed = 1 - paw.reach
+    if (side === 'left') {
+      paw.x += 8 * groom * relaxed
+      paw.y -= ((kind === 'wave' ? 12 * strength : 0) + 20 * groom + 6 * Math.max(0, knead)) * relaxed
+    } else {
+      paw.y += 6 * Math.min(0, knead) * relaxed
+    }
     const { shoulder, elbow, wrist, angle } = catArm(side, paw, pose)
     ctx.save()
-    ctx.globalAlpha = Math.min(1, paw.reach * 1.6) * (1 - curl)
+    ctx.globalAlpha = 1 - curl
+    if (kind === 'hop') ctx.translate(0, -6 * strength * relaxed)
     ctx.beginPath()
     ctx.moveTo(shoulder.x, shoulder.y)
-    ctx.quadraticCurveTo(elbow.x, elbow.y, (elbow.x + wrist.x) / 2, (elbow.y + wrist.y) / 2)
-    ctx.lineTo(wrist.x, wrist.y)
+    ctx.quadraticCurveTo(elbow.x, elbow.y, wrist.x, wrist.y)
     ctx.strokeStyle = ink
-    ctx.lineWidth = 8.5
+    ctx.lineWidth = 38 * catSceneScale
     ctx.stroke()
     ctx.strokeStyle = coat.fur
-    ctx.lineWidth = 6.5
+    ctx.lineWidth = 29 * catSceneScale
     ctx.stroke()
     ctx.translate(wrist.x, wrist.y)
     ctx.rotate(angle)
-    ellipse(ctx, 0, .45, 3.8, 3.05, ink)
-    ellipse(ctx, 0, .45, 3.05, 2.25, coat.bib)
-    stroke(ctx, 'M-.9 1.2L-1 2.1M.9 1.2L1 2.1', coat.shade, .55)
+    ellipse(ctx, 0, 0, 22 * catSceneScale, 18 * catSceneScale, ink)
+    ellipse(ctx, 0, 0, 17.5 * catSceneScale, 13.5 * catSceneScale, coat.fur)
+    ellipse(ctx, 0, -.15, 6.5 * catSceneScale, 4.5 * catSceneScale, '#ffc2d1')
+    stroke(ctx, 'M-1 .9L-.7 1.65M0 1V1.8M1 .9L.7 1.65', ink, .38)
     ctx.restore()
   }
+  ctx.restore()
 }
 
 export function drawAssistantCat(ctx, size, coat, pose = {}) {
@@ -193,7 +230,6 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.scale(size / 120, size / 120)
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.save()
-  ctx.translate(0, -11)
   const reaction = !sleeping && !reduced ? pose.reaction : undefined
   const kind = reaction?.kind
   const progress = reaction?.progress ?? 0
@@ -220,112 +256,102 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
 
   const { shear, heightScale, offsetX, offsetY } = catBodyTransform(pose)
   ctx.save()
-  ctx.translate(0, 11)
   ctx.transform(1, 0, shear, heightScale, offsetX, offsetY)
-  ctx.translate(0, -11)
-  drawTail(ctx, fur, bib, curl, kind === 'tail' ? Math.sin(progress * Math.PI * 4) * strength : 0)
+  const tailReaction = kind === 'tail' ? Math.sin(progress * Math.PI * 4) * strength * .35 : 0
+  drawTail(ctx, fur, bib, curl, reduced ? 0 : (pose.tailSway ?? 0) + tailReaction)
 
   ctx.save()
-  ctx.translate(-8 * curl, 44 * curl)
-  ctx.scale(1 + .24 * curl, 1 - .44 * curl)
-  fill(ctx, body, fur, true)
+  ctx.translate(60, 86)
+  ctx.scale(1 + .24 * curl, 1 - .55 * curl)
+  ctx.translate(-60, -86)
   ctx.save()
+  referenceCoordinates(ctx)
+  fill(ctx, body, fur, 4.5)
   ctx.clip(path(body))
-  fill(ctx, 'M37 73Q46 75 47 88L51 100H32Z M79 73Q70 75 69 88L65 100H84Z', shade)
-  if (marks === 'patches' || marks === 'torbie') fill(ctx, 'M65 56Q86 55 82 76Q74 80 65 72Z', '#be7651')
-  if (marks === 'stripes' || marks === 'torbie') stroke(ctx, 'M79 70L70 74M81 78L73 82', shade, 3)
-  fill(ctx, chest, bib)
-  ctx.restore()
-  stroke(ctx, 'M45 78Q40 85 43 94M71 78Q76 85 73 94', shade, 1.35)
-  if (!sleeping) {
-    ctx.save()
-    ctx.globalAlpha = (1 - curl) * (1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6))
-    ctx.translate(10 * groom, -(kind === 'wave' ? 16 * strength : 0) - 8 * Math.max(0, knead) - 21 * groom)
-    fill(ctx, 'M44 65Q51 69 53 82L54 89Q53 94 48 94Q42 94 42 90L42 74Z', fur)
-    stroke(ctx, 'M43 74L42 89Q41 93 48 93Q54 93 54 89L52 78', shade, 1.45)
-    fill(ctx, 'M44 88Q48 85 52 88Q54 92 48 92Q43 92 44 88Z', bib)
-    ctx.restore()
-    ctx.save()
-    ctx.globalAlpha = (1 - curl) * (1 - Math.min(1, (pose.paws?.right.reach ?? 0) * 1.6))
-    ctx.translate(0, 8 * Math.min(0, knead))
-    fill(ctx, 'M72 65Q65 69 63 82L62 89Q63 94 68 94Q74 94 74 90L74 74Z', fur)
-    stroke(ctx, 'M73 74L74 89Q75 93 68 93Q62 93 62 89L64 78', shade, 1.45)
-    fill(ctx, 'M72 88Q68 85 64 88Q62 92 68 92Q73 92 72 88Z', bib)
-    ctx.restore()
+  ctx.globalAlpha = .55
+  fill(ctx, 'M312 338C314 292 338 265 368 258C334 275 328 308 330 338Z', shade)
+  ctx.globalAlpha = 1
+  if (marks === 'patches' || marks === 'torbie') {
+    ellipse(ctx, 332, 296, 22, 26, '#be7651')
+    ellipse(ctx, 468, 302, 18, 22, '#514248')
   }
+  if (marks === 'stripes' || marks === 'torbie') stroke(ctx, 'M483 285Q467 292 455 306M491 302Q474 310 464 325', shade, 6)
+  if (marks === 'blaze' || marks === 'patches' || marks === 'torbie') fill(ctx, chest, bib)
   ctx.restore()
   ctx.restore()
-
-  ctx.save()
-  ctx.globalAlpha = 1 - curl
-  fill(ctx, 'M42 91Q47 91 48 96Q47 100 41 99Q34 99 35 96Q37 92 42 91Z', bib, true)
-  fill(ctx, 'M74 91Q69 91 68 96Q69 100 75 99Q82 99 81 96Q79 92 74 91Z', bib, true)
-  stroke(ctx, 'M39 96L38 98M43 96V98M73 96V98M77 96L78 98', shade, 1)
   ctx.restore()
 
   ctx.save()
-  const neckY = 54
+  const neckY = catSceneTop + 250 * catSceneScale
   ctx.translate(shear * neckY + offsetX, (heightScale - 1) * neckY + offsetY)
-  ctx.translate(-9 * curl, 35 * curl)
-  ctx.rotate(.08 * curl)
-  ctx.translate(58 + x * 3, 73 + y * 1.6 + (reduced ? 0 : pet * 2))
-  ctx.rotate(tilt + x * .055 + (pose.bodyLean ?? 0) * .10)
+  ctx.translate(-5 * curl, 17 * curl)
+  ctx.translate(60 + x * 2, neckY + y * 1.3 + (reduced ? 0 : pet * 1.4))
+  ctx.rotate(.08 * curl + tilt + x * .04 + (pose.bodyLean ?? 0) * .08)
   if (kind === 'tilt') ctx.rotate(strength * .15)
   if (waking) ctx.rotate(waking * .09)
   if (kind === 'shake') ctx.rotate(Math.sin(progress * Math.PI * 6) * strength * .16)
-  ctx.translate(-58, -73)
-  // Keep the ear tips at the top of the frame while exposing the seated torso.
-  ctx.translate(58, 21)
-  ctx.scale(.86, .74)
-  ctx.translate(-58, -21)
-  fill(ctx, head, fur, true)
+  ctx.translate(-60, -neckY)
+  referenceCoordinates(ctx)
+  fill(ctx, ears, marks === 'points' ? shade : fur, 4.5)
+  fill(ctx, innerEars, marks === 'points' ? bib : '#ffb7c5')
+  fill(ctx, head, fur, 4.5)
   ctx.save()
   ctx.clip(path(head))
   if (marks === 'patches' || marks === 'torbie') {
-    fill(ctx, 'M26 16L55 30Q46 37 49 48Q47 62 27 61Z', '#cd794d')
-    fill(ctx, 'M89 16L64 31Q68 37 65 44Q63 55 91 54Z', '#47404a')
+    fill(ctx, 'M308 122C362 122 384 152 368 186C344 198 314 190 308 164Z', '#cd794d')
+    fill(ctx, 'M494 122C446 122 434 148 452 178C468 188 492 180 494 156Z', '#47404a')
   }
-  if (marks === 'blaze') fill(ctx, 'M56 33Q53 49 47 55Q40 62 31 65Q56 88 85 65Q73 64 64 55Q57 43 56 33Z', bib)
+  if (marks === 'blaze') fill(ctx, 'M400 126Q393 174 376 193Q361 218 327 226Q400 281 473 226Q443 218 424 193Q406 170 400 126Z', bib)
   if (marks === 'stripes' || marks === 'torbie') {
-    stroke(ctx, 'M50 34L54 43M58 33L59 44M66 34L64 42M29 48L36 51M28 55L35 57M87 47L79 50M88 54L80 56', shade, 3.1)
+    stroke(ctx, 'M378 156L386 135L400 150L414 135L422 156M312 184L336 188M310 198L334 199M488 184L464 188M490 198L466 199', shade, 5)
   }
-  if (marks === 'points') fill(ctx, 'M42 62Q43 49 57 51Q72 49 77 62Q74 75 58 76Q45 75 42 62Z', shade)
-  else if (marks !== 'blaze') fill(ctx, 'M41 63Q50 55 57 60Q68 55 78 64Q73 77 58 77Q44 76 41 63Z', bib)
+  if (marks === 'points') ellipse(ctx, 400, 204, 64, 44, shade)
+  else {
+    ctx.globalAlpha = .72
+    fill(ctx, chin, shade)
+    if (!marks) stroke(ctx, 'M390 129C390 138 391 143 391 147M400 126V151M410 129C410 138 409 143 409 147', coat === 'white' ? '#ead7ce' : shade, 4.5)
+  }
   ctx.restore()
-  fill(ctx, 'M33 26L44 35L32 44Z M81 25L83 44L72 35Z', marks === 'points' ? shade : '#c3878c')
+  stroke(ctx, head, ink, 4.5)
+  ctx.globalAlpha = .42
+  ellipse(ctx, 342, 216, 15, 8, '#ff9eb5')
+  ellipse(ctx, 458, 216, 15, 8, '#ff9eb5')
+  ctx.globalAlpha = 1
 
-  const eyeY = 53 + y * 1.5
-  if (curl > .18 || blink || pet > .18 || (kind === 'wake' && progress < .18)
-      || (kind === 'smile' && strength > .16) || yawn > .4 || groom > .35) {
-    stroke(ctx, sleeping ? 'M38 53Q43 58 49 53M65 53Q70 58 76 53' : 'M38 55Q44 49 49 55M65 55Q71 49 76 55', marks === 'blaze' ? bib : ink, 2.2)
-  } else {
-    for (const eye of [44, 71]) {
-      if (eye === 44 && reaction?.kind === 'wink' && strength > .2) {
-        stroke(ctx, 'M38 55Q44 49 49 55', marks === 'blaze' ? bib : ink, 2.2)
-        continue
-      }
-      ellipse(ctx, eye, 53, 5.6, 6.4, ink)
-      ellipse(ctx, eye, 53, 4.5, 5.3, iris)
-      ellipse(ctx, eye + x * 2.6, eyeY, 2 + (pose.near ?? 0) * 1.45, 4 + (pose.near ?? 0) * .35, '#22222c')
-      ellipse(ctx, eye - 1 + x * 2.6, eyeY - 1.9, 1, 1.1, '#fffaf3')
+  const eyesClosed = curl > .18 || blink || pet > .18 || (kind === 'wake' && progress < .18)
+    || (kind === 'smile' && strength > .16) || yawn > .4 || groom > .35
+  for (const [eye, blinkPath] of [[362, 'M349 195Q362 204 375 195'], [438, 'M425 195Q438 204 451 195']]) {
+    if (eyesClosed || (eye === 362 && kind === 'wink' && strength > .2)) {
+      stroke(ctx, blinkPath, marks === 'blaze' ? bib : ink, 4)
+      continue
     }
+    const eyeX = eye + x * 2.5
+    const eyeY = 194 + y * 2.5
+    const classicEyes = coat === 'white' && !pose.colors
+    ellipse(ctx, eye, 194, 13, 14.5, iris)
+    if (!classicEyes || pose.near) ellipse(ctx, eyeX, eyeY, (classicEyes ? 9 : 8) + (pose.near ?? 0) * 2, 10.5, '#23191d')
+    ellipse(ctx, eyeX - 5, eyeY - 6, 4.6, 4.6, '#fff')
+    ellipse(ctx, eyeX + 5, eyeY + 5, 2.2, 2.2, '#fffaf3')
   }
-  fill(ctx, 'M54 59Q57 57 61 59Q62 61 58 63Q55 62 54 59Z', '#925267')
-  stroke(ctx, 'M58 62V65Q54 69 51 65M58 65Q62 69 65 65', ink, 1.35)
+  ellipse(ctx, 400, 209, 5.5, 3.8, '#ff8fa3')
+  stroke(ctx, 'M386 216Q393 224 400 216Q407 224 414 216', ink, 3.6)
   if (yawn > .05 || kind === 'surprise') {
     const opening = kind === 'surprise' ? strength : yawn
-    ellipse(ctx, 58, 66, 3 + 3 * opening, 1 + 5 * opening, ink)
+    ellipse(ctx, 400, 224, 7 + 9 * opening, 2 + 11 * opening, ink)
   }
-  if (groom > .35) ellipse(ctx, 56, 67, 2.1, 2.5 * groom, '#e38da7')
-  const whiskers = marks === 'blaze' || marks === 'patches' ? '#e2b9a4' : '#725965'
-  stroke(ctx, 'M36 61L22 57M35 65L23 66M80 61L94 57M81 65L93 66', whiskers, 1.6)
+  if (groom > .35) ellipse(ctx, 394, 226, 6, 7 * groom, '#e38da7')
+  const whiskers = marks === 'blaze' || marks === 'patches' ? '#dca393' : '#7a6269'
+  stroke(ctx, 'M322 204Q305 201 296 204M324 215Q307 216 299 221M478 204Q495 201 504 204M476 215Q493 216 501 221', whiskers, 3)
   ctx.restore()
 
   if (notification) {
-    fill(ctx, 'M93 23H111V36H93Z', accent, true)
-    stroke(ctx, 'M95 26L102 31L109 26', '#ffffff', 2.1)
+    fill(ctx, 'M87 34H101V44H87Z', accent, 1.6)
+    stroke(ctx, 'M89 36L94 40L99 36', '#ffffff', 1.4)
   }
   ctx.restore()
-  drawDesk(ctx, pose, palette, accent, curl)
+  drawDesktop(ctx)
+  drawDevices(ctx, pose, accent)
+  drawFrontPaws(ctx, pose, palette, curl, kind, strength, knead, groom)
+  drawInputFeedback(ctx, pose, accent)
   ctx.restore()
 }

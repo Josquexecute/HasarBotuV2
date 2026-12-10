@@ -6,19 +6,32 @@ const keyFlash = 110
 const badgeDuration = 700
 const mouseRest = 550
 const smoothstep = value => value * value * (3 - 2 * value)
-const restPaws = { left: { x: 48, y: 84 }, right: { x: 68, y: 84 } }
+export const catSceneScale = .23
+export const catSceneTop = 8
+const scenePoint = (x, y) => ({ x: 60 + (x - 400) * catSceneScale, y: catSceneTop + y * catSceneScale })
+export const catMouseRest = { x: 20, y: 100 }
+const headCenter = scenePoint(400, 194)
+const shoulders = { left: scenePoint(334, 278), right: scenePoint(466, 278) }
+export const catRestPaws = { left: { x: 44.5, y: 86 }, right: { x: 75.5, y: 86 } }
 const newPaws = () => ({
-  left: { ...restPaws.left, reach: 0, grip: 0, lift: 0 },
-  right: { ...restPaws.right, reach: 0, grip: 0, lift: 0 },
+  left: { ...catRestPaws.left, reach: 0, grip: 0, lift: 0 },
+  right: { ...catRestPaws.right, reach: 0, grip: 0, lift: 0 },
 })
 
 // The slot is the physical location reported by the desktop preload.
 const keys = new Map()
-const addKey = (slot, x, y, width, side = 'right', height = 2.9) =>
-  keys.set(slot, { slot, x: x - 2, y: 205 - y - height, width, height, side })
+const addKey = (slot, x, y, width, side = 'right', height = 2.9) => {
+  const keyWidth = width * .9
+  const keyHeight = height * .9
+  // Rotate the key bounds around the keyboard’s center in screen coordinates.
+  keys.set(slot, {
+    slot, x: 142 - (33 + (x - 32) * .9) - keyWidth, y: 201 - (89 + (y - 90) * .9) - keyHeight,
+    width: keyWidth, height: keyHeight, side: side === 'left' ? 'right' : 'left',
+  })
+}
 for (const [row, columns] of [14, 14, 13, 13].entries()) {
   for (let column = 0; column < columns; column++) {
-    addKey(row * 14 + column + 1, 34 + column * 4.25 + row * .55, 95 + row * 3.8, 3.55,
+    addKey(row * 14 + column + 1, 34 + column * 4.25 + row * .55, 95 + row * 3.55, 3.55,
       column <= (row === 3 ? 6 : 5) ? 'left' : 'right')
   }
 }
@@ -27,7 +40,7 @@ for (let column = 0; column < 13; column++) {
   addKey(61 + column, 34 + column * 4.4, 90.8, 3.55, column < 7 ? 'left' : 'right', 2.4)
 }
 for (const [index, x] of [34, 40, 46, 74.5, 80, 85.5, 91].entries()) {
-  addKey(74 + index, x, 111, 4.8, index < 3 ? 'left' : 'right')
+  addKey(74 + index, x, 111, index === 6 ? 3.5 : 4.8, index < 3 ? 'left' : 'right')
 }
 for (let index = 0; index < 9; index++) {
   addKey(81 + index, 95 + index % 3 * 2.85, 91 + Math.floor(index / 3) * 3.3, 2.3, 'right', 2.4)
@@ -55,34 +68,33 @@ for (let slot = 115; slot <= 126; slot++) aliases.set(slot, slot - 53)
 export const catKeyboard = [...keys.values()]
 export const catKeySlot = slot => aliases.get(slot) ?? slot
 export const catMouse = pose => ({
-  x: 20 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 1.8,
-  y: 93 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 1.3,
+  x: catMouseRest.x + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 2.3,
+  y: catMouseRest.y + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 1.5,
 })
 
 export function catBodyTransform(pose) {
   const lean = pose.bodyLean ?? 0
-  const shear = -lean * .21
-  const compression = (pose.bodyDip ?? 0) * .075
-  // Anchor the torso at the seated floor line in window coordinates.
-  const floorY = 86
+  const shear = -lean * .25
+  const compression = (pose.bodyDip ?? 0) * .10
+  const floorY = catSceneTop + 337 * catSceneScale
   return { shear, heightScale: 1 - compression, offsetX: lean * 2 - shear * floorY, offsetY: compression * floorY }
 }
 
 export function catArm(side, paw, pose = {}) {
   const left = side === 'left'
-  const wrist = { x: paw.x, y: paw.y - 4 - paw.lift }
-  const shoulder = { x: left ? 45 : 71, y: 67 }
+  const wrist = { x: paw.x, y: paw.y - (3.3 - paw.grip) - paw.lift }
+  const shoulder = { ...shoulders[side] }
   // Let the shoulder roll forward for the outermost keys.
-  shoulder.x += Math.max(-7, Math.min(7, (wrist.x - shoulder.x) * .23))
-  shoulder.y += Math.min(6, Math.max(0, (wrist.y - 90) * .25))
+  shoulder.x += Math.max(-3, Math.min(3, (wrist.x - shoulder.x) * .20))
+  shoulder.y += paw.grip * 3 + Math.min(2, Math.max(0, (wrist.y - 96) * .17))
   const { shear, heightScale, offsetX, offsetY } = catBodyTransform(pose)
   shoulder.x += shear * shoulder.y + offsetX
   shoulder.y = heightScale * shoulder.y + offsetY
   const dx = wrist.x - shoulder.x
   const dy = wrist.y - shoulder.y
   const distance = Math.max(1, Math.hypot(dx, dy))
-  const upper = Math.max(9 - 3 * paw.grip, distance * .51 + 1.1)
-  const lower = Math.max(10 - 3 * paw.grip, distance * .53 + 1.1)
+  const upper = Math.max(6 - paw.grip, distance * .50 + .5)
+  const lower = Math.max(7 - paw.grip, distance * .52 + .5)
   const along = (upper * upper - lower * lower + distance * distance) / (2 * distance)
   const bend = Math.sqrt(Math.max(0, upper * upper - along * along)) * (left ? 1 : -1)
   const elbow = {
@@ -99,7 +111,7 @@ export class AssistantCatMotion {
     this.draw = draw
     this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, keys: new Map(),
       paws: newPaws(), mouse: 0, mouseX: 0, mouseY: 0, mouseButtons: 0, rgbHue: 0, near: 0, scroll: 0, daydream: 0,
-      bodyLean: 0, bodyDip: 0, curl: 0,
+      bodyLean: 0, bodyDip: 0, curl: 0, tailSway: 0,
       clicks: [0, 0, 0, 0, 0], notification: false }
     this.target = { x: 0, y: 0 }
     this.nearTarget = 0
@@ -120,6 +132,7 @@ export class AssistantCatMotion {
       cancelAnimationFrame(this.frame)
       this.stopBlink()
       this.stopIdle()
+      this.stopTail()
       this.pose.x = this.pose.y = this.pose.tilt = this.pose.pet = 0
       this.pose.near = this.nearTarget = 0
       this.target = { x: 0, y: 0 }
@@ -130,7 +143,7 @@ export class AssistantCatMotion {
   }
 
   resume() {
-    if (!this.pose.sleeping) { this.queueSleep(); this.queueBlink(); this.queueIdle() }
+    if (!this.pose.sleeping) { this.queueSleep(); this.queueBlink(); this.queueIdle(); this.startTail() }
     this.draw()
   }
 
@@ -139,6 +152,7 @@ export class AssistantCatMotion {
     this.stopPaw()
     this.stopBlink()
     this.stopIdle()
+    this.stopTail()
     clearTimeout(this.idleTimer)
     clearTimeout(this.petTimer)
     clearTimeout(this.notificationTimer)
@@ -165,6 +179,7 @@ export class AssistantCatMotion {
       const sleep = () => {
         this.pose.sleeping = true
         this.pose.curl = 1
+        this.stopTail()
         this.draw()
       }
       if (this.reduced) sleep()
@@ -190,6 +205,7 @@ export class AssistantCatMotion {
         this.draw()
       }
     }
+    this.startTail()
   }
 
   desktopActivity() {
@@ -269,6 +285,24 @@ export class AssistantCatMotion {
         this.queueBlink()
       }, 130)
     }, 3_500 + Math.random() * 2_500)
+  }
+
+  startTail() {
+    if (this.reduced || this.pose.sleeping || this.tailTimer !== undefined) return
+    const start = performance.now()
+    const tick = () => {
+      const seconds = (performance.now() - start) / 1000
+      this.pose.tailSway = Math.sin(seconds * 2.15) * Math.min(1, seconds * 2) * .85
+      this.draw()
+      this.tailTimer = setTimeout(tick, 42)
+    }
+    this.tailTimer = setTimeout(tick, 42)
+  }
+
+  stopTail() {
+    clearTimeout(this.tailTimer)
+    this.tailTimer = undefined
+    this.pose.tailSway = 0
   }
 
   drag(direction) {
@@ -370,17 +404,18 @@ export class AssistantCatMotion {
         if (!key.down && now >= key.until) continue
         const cap = keys.get(catKeySlot(slot))
         if (cap) targets[pose.mouse > 0 ? 'right' : cap.side] = {
-          x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 + key.press, reach: 1, key: true,
+          x: cap.x + cap.width / 2, y: cap.y + cap.height / 2 + key.press, reach: 1, key: true, press: key.press,
         }
         else if (slot === 58 || slot === 59) {
-          targets[pose.mouse > 0 || slot === 59 ? 'right' : 'left'] = { x: slot === 58 ? 41 : 73, y: 100, reach: 1 }
+          targets[pose.mouse > 0 || slot === 59 ? 'right' : 'left'] = { x: slot === 58 ? 45 : 80, y: 101, reach: 1 }
         }
       }
       const typingTarget = targets.right ?? targets.left
       const typingLean = typingTarget ? Math.max(-.34, Math.min(.34, (typingTarget.x - 58) / 72)) : 0
       const mouseLean = -.82 + pose.mouseX * .10
       const lean = typingLean * (1 - pose.mouse) + mouseLean * pose.mouse
-      const dip = (typingTarget ? .45 : 0) * (1 - pose.mouse) + (.7 + pose.clicks[0] * .3) * pose.mouse
+      const dip = (typingTarget ? .30 + (typingTarget.press ?? 0) * .18 : 0)
+        * (1 - pose.mouse) + (.62 + pose.clicks[0] * .25) * pose.mouse
       pose.bodyLean = approach(pose.bodyLean, lean, bodyEase)
       pose.bodyDip = approach(pose.bodyDip, dip, bodyEase)
       if (pose.bodyLean !== lean || pose.bodyDip !== dip) updating = true
@@ -390,7 +425,7 @@ export class AssistantCatMotion {
         targets.left = { x: mousePosition.x + 2, y: mousePosition.y - 1, reach: pose.mouse, grip: pose.mouse }
       }
       for (const [side, paw] of Object.entries(pose.paws)) {
-        const target = targets[side] ?? { ...restPaws[side], reach: 0 }
+        const target = targets[side] ?? { ...catRestPaws[side], reach: 0 }
         if (target.grip) {
           paw.x += (mousePosition.x - previousMouse.x) * paw.grip
           paw.y += (mousePosition.y - previousMouse.y) * paw.grip
@@ -483,7 +518,7 @@ export class AssistantCatMotion {
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
-    if (event.buttons || ((x - 58) / 26) ** 2 + ((y - 29) / 21) ** 2 > 1) {
+    if (event.buttons || ((x - headCenter.x) / 22) ** 2 + ((y - headCenter.y) / 19) ** 2 > 1) {
       this.leave()
       return
     }
@@ -502,7 +537,7 @@ export class AssistantCatMotion {
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
-    if (((x - 58) / 26) ** 2 + ((y - 29) / 23) ** 2 > 1) return
+    if (((x - headCenter.x) / 22) ** 2 + ((y - headCenter.y) / 19) ** 2 > 1) return
     this.activity()
     this.headHeld = true
     this.pose.mouseButtons = 0

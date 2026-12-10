@@ -160,8 +160,10 @@ async function checkCat() {
   const petEyes = `(() => {
     const canvas = document.querySelector('#mochi')
     const s = canvas.width / 120
-    const p = canvas.getContext('2d').getImageData(36 * s, 26 * s, 44 * s, 15 * s).data
-    for (let i = 0; i < p.length; i += 4) if (p[i] === 220 && p[i + 1] === 185 && p[i + 2] === 103) return false
+    const p = canvas.getContext('2d').getImageData(44 * s, 47 * s, 32 * s, 12 * s).data
+    for (let i = 0; i < p.length; i += 4) {
+      if (p[i] >= 175 && p[i + 1] >= 145 && p[i] - p[i + 2] > 48 && p[i + 1] - p[i + 2] > 22) return false
+    }
     return true
   })()`
   await eventually(async () => !await character(petEyes), 'Kedi eyes are visibly open before petting')
@@ -173,8 +175,8 @@ async function checkCat() {
     }
     window.kediPress = () => button.click()
     window.kediMove = move
-    move(43, 34)
-    move(67, 34)
+    move(51, 52)
+    move(69, 52)
   })()`)
   await eventually(() => character(petEyes), 'Moving across the Kedi head visibly changes its expression')
   await character(`(() => {
@@ -195,7 +197,7 @@ async function checkCat() {
   await until('document.querySelector(".tracking-popup")?.textContent.includes("Kedi evrak bildirimi")')
   await eventually(() => character(`(() => {
     const canvas = document.querySelector('#mochi')
-    return canvas.getContext('2d').getImageData(Math.round(canvas.width * 103 / 120), Math.round(canvas.height * 17 / 120), 1, 1).data[3] > 200
+    return canvas.getContext('2d').getImageData(Math.round(canvas.width * 94 / 120), Math.round(canvas.height * 39 / 120), 1, 1).data[3] > 200
   })()`), 'A real case notification reaches Kedi through the production feedback IPC')
   await character('document.querySelector("#assistant").click()')
   await eventually(() => helper.menuWindow.isVisible(), 'Kedi opens the same native shortcut window')

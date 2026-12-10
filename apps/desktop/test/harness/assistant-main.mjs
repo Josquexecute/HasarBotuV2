@@ -138,14 +138,15 @@ async function checkCatDesk(shell, win, menu) {
     window.deskPixel = (x, y) => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120
       const data = canvas.getContext('2d').getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data
-      return data[0] > 180 && data[0] - data[1] > 55 && data[2] - data[1] > 35
+      return data[0] > 175 && data[1] < 140 && data[0] - data[2] > 16 && data[2] - data[1] > 42
     };
     window.deskRegion = (x, y, width, height) =>
       Array.from({ length: width }, (_, dx) => x + dx).some(column =>
         Array.from({ length: height }, (_, dy) => y + dy).some(row => deskPixel(column, row)));
     window.deskKeyLit = slot => {
       const cap = catKeyboard.find(key => key.slot === catKeySlot(slot));
-      return deskRegion(Math.ceil(cap.x), Math.ceil(cap.y + 1), Math.floor(cap.width), Math.floor(cap.height));
+      const x = Math.floor(cap.x), y = Math.ceil(cap.y);
+      return deskRegion(x, y, Math.ceil(cap.x + cap.width) - x, Math.floor(cap.y + cap.height + .65) - y + 1);
     };
     window.keycapColors = slots => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120;
@@ -166,18 +167,18 @@ async function checkCatDesk(shell, win, menu) {
     window.rgbPixels = () => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120;
       const ctx = canvas.getContext('2d');
-      return [[20, 100], [62, 116]].map(([x, y]) =>
+      return [[20, 95], [62, 111]].map(([x, y]) =>
         [...ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data].slice(0, 3).join(','));
     };
     window.catTorsoRow = () => {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
       const ctx = canvas.getContext('2d');
-      return [...ctx.getImageData(Math.round(34 * ratio), Math.round(71 * ratio), Math.round(49 * ratio), 1).data].join(',');
+      return [...ctx.getImageData(Math.round(39 * ratio), Math.round(77 * ratio), Math.round(44 * ratio), 1).data].join(',');
     };
-    window.catHindPaw = () => {
+    window.catDeskEdge = () => {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
       const ctx = canvas.getContext('2d');
-      return [...ctx.getImageData(Math.round(74 * ratio), Math.round(84 * ratio), Math.max(1, Math.round(3 * ratio)), 1).data].join(',');
+      return [...ctx.getImageData(Math.round(40 * ratio), Math.round(116 * ratio), Math.max(1, Math.round(40 * ratio)), 1).data].join(',');
     };
   })()`)
   const main = shell.window.webContents
@@ -194,30 +195,21 @@ async function checkCatDesk(shell, win, menu) {
     await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, name), (await win.webContents.capturePage()).toPNG())
   }
   try {
-    await until(() => win.webContents.executeJavaScript(`(() => {
-      const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
-      const context = canvas.getContext('2d');
-      const pixel = (x, y) => context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
-      const hindPaws = [41, 75].every(x => {
-        const [red, green, blue, alpha] = pixel(x, 84);
-        return red === 169 && green === 185 && blue === 199 && alpha === 255;
-      });
-      return hindPaws && pixel(104, 55)[3] > 240;
-    })()`), 'both hind paws show above the keyboard and the tail extends beyond the body')
-    check('both hind paws and raised tail are visible at desktop size', true)
-    check('the seated Cat has a visible chest and tapered hips',
+    await captureCat('cat-seated.png')
+    check('the Cat keeps the round reference face visible above the desk',
       await win.webContents.executeJavaScript(`(() => {
         const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
         const ctx = canvas.getContext('2d');
         const pixel = (x, y) => ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
-        return pixel(58, 55)[0] === 169 && pixel(58, 55)[3] === 255 &&
-          pixel(35, 63)[3] === 0 && pixel(81, 63)[3] === 0 &&
-          pixel(33, 87)[3] === 0 && pixel(84, 88)[3] === 0;
+        const head = pixel(60, 43), desk = pixel(25, 112), pad = pixel(27, 101);
+        return head[0] === 133 && head[1] === 151 && head[2] === 172 &&
+          pixel(60, 81)[3] === 255 &&
+          desk[0] > 215 && desk[1] > 180 && desk[1] < desk[0] && desk[2] < desk[1] &&
+          pad[0] > 234 && pad[1] < 244 && pad[2] > 217;
       })()`))
     check('Cat keyboard shows separate colors for letters, numbers, modifiers and Space',
       await win.webContents.executeJavaScript(`new Set(keycapColors([30, 5, 74, 57])).size === 4 &&
         keycapColors([30])[0] === keycapColors([36])[0] && !deskKeyLit(30) && !deskKeyLit(57)`))
-    await captureCat('cat-seated.png')
     const rgb = await win.webContents.executeJavaScript('rgbPixels()')
     await keyboard('keyDown', 'KeyA', 'a')
     await badgeIs('a')
@@ -290,19 +282,23 @@ async function checkCatDesk(shell, win, menu) {
   await badgeIs('F7')
   await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant-key-badge").hidden'), 'key badge fades clear')
   const restingTorso = await win.webContents.executeJavaScript('catTorsoRow()')
-  const restingPaw = await win.webContents.executeJavaScript('catHindPaw()')
+  const restingEdge = await win.webContents.executeJavaScript('catDeskEdge()')
   win.webContents.send('hasarbotu:assistant-mouse', 1)
   await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
-    deskRegion(15, 93, 7, 6)`), 'left mouse press lights the mouse beside the keyboard')
+    deskRegion(21, 102, 4, 4)`), 'left mouse press lights the Cat-facing mouse’s left button')
   await until(() => win.webContents.executeJavaScript(`catTorsoRow() !== ${JSON.stringify(restingTorso)}`), 'the Cat shifts its torso toward the mouse')
-  check('the torso moves while the hind paw stays planted',
-    await win.webContents.executeJavaScript(`catHindPaw() === ${JSON.stringify(restingPaw)}`))
+  check('the torso moves above a fixed desk edge',
+    await win.webContents.executeJavaScript(`catDeskEdge() === ${JSON.stringify(restingEdge)}`))
   check('left click changes the cat mouse drawing', true)
   await captureCat('cat-mouse-paw.png')
   for (const buttons of [2, 4, 8, 16, 31]) {
     win.webContents.send('hasarbotu:assistant-mouse', buttons)
     await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === ${buttons})`),
       'mouse buttons reach the cat: ' + buttons)
+    if (buttons === 2) {
+      await until(() => win.webContents.executeJavaScript('deskRegion(16, 102, 4, 4) && !deskRegion(21, 102, 4, 4)'),
+        'right mouse press lights the Cat-facing mouse’s right button only')
+    }
   }
   check('the isolated Cat receives all five buttons and overlapping presses', true)
   if (process.platform === 'win32' && process.env.HB_CAT_NATIVE_POINTER === '1') {
@@ -369,12 +365,12 @@ public static class CatTestWheel {
   try {
     const sample = 'document.querySelector("canvas").toDataURL()'
     const resting = await desktop.executeJavaScript(sample)
-    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: 57, y: 32, button: 'left', buttons: 1, clickCount: 1 })
+    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: 60, y: 52, button: 'left', buttons: 1, clickCount: 1 })
     await new Promise(resolve => setTimeout(resolve, 500))
     const held = await desktop.executeJavaScript(sample)
     check('holding the cat head produces a visible reaction', held !== resting)
     if (process.env.HB_CAPTURE_SCREENSHOTS === '1') await writeFile(join(process.env.HB_ASSISTANT_OUTPUT, 'cat-head-hold.png'), (await desktop.capturePage()).toPNG())
-    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 57, y: 32, button: 'left', buttons: 0, clickCount: 1 })
+    await desktop.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 60, y: 52, button: 'left', buttons: 0, clickCount: 1 })
     await until(() => desktop.executeJavaScript(`${sample} !== ${JSON.stringify(held)}`), 'head reaction releases')
   } finally {
     if (!hadDebugger) desktop.debugger.detach()
@@ -383,6 +379,14 @@ public static class CatTestWheel {
 
 async function checkCatSleep(win) {
   const contents = win.webContents
+  const tail = `(() => {
+    const canvas = document.querySelector('#mochi'), scale = canvas.width / 120;
+    const pixels = canvas.getContext('2d').getImageData(
+      Math.round(17 * scale), Math.round(49 * scale), Math.round(13 * scale), Math.round(17 * scale));
+    return [...pixels.data].join(',');
+  })()`
+  const firstTail = await contents.executeJavaScript(tail)
+  await until(async () => await contents.executeJavaScript(tail) !== firstTail, 'Cat tail sways while awake')
   await contents.executeJavaScript(`(() => {
     const button = document.querySelector('#assistant');
     const timeout = window.setTimeout;
@@ -390,8 +394,8 @@ async function checkCatSleep(win) {
     try { button.click(); } finally { window.setTimeout = timeout; }
     window.catYawn = () => {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
-      const pixel = canvas.getContext('2d').getImageData(Math.round(58 * ratio), Math.round(45 * ratio), 1, 1).data;
-      return pixel[0] === 41 && pixel[1] === 38 && pixel[2] === 49 && button.dataset.sleeping === 'false';
+      const pixel = canvas.getContext('2d').getImageData(Math.round(60 * ratio), Math.round(60 * ratio), 1, 1).data;
+      return pixel[0] === 90 && pixel[1] === 70 && pixel[2] === 76 && button.dataset.sleeping === 'false';
     };
   })()`)
   await until(() => contents.executeJavaScript('catYawn()'), 'Cat opens its mouth before sleeping')
@@ -402,6 +406,9 @@ async function checkCatSleep(win) {
   }
   await capture('cat-before-sleep.png')
   await until(() => contents.executeJavaScript('document.querySelector("#assistant").dataset.sleeping === "true"'), 'Cat curls up and sleeps')
+  const tuckedTail = await contents.executeJavaScript(tail)
+  await new Promise(resolve => setTimeout(resolve, 250))
+  check('the sleeping Cat keeps the tail still', await contents.executeJavaScript(tail) === tuckedTail)
   await capture('cat-asleep.png')
   contents.send('hasarbotu:assistant-gaze', { x: -.6, y: .4, moved: true })
   await until(() => contents.executeJavaScript('document.querySelector("#assistant").dataset.sleeping === "false"'), 'Cat wakes on pointer motion')
