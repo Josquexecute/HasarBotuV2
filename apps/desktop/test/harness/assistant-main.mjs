@@ -188,13 +188,21 @@ async function checkCatDesk(shell, win, menu) {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
       const context = canvas.getContext('2d');
       const pixel = (x, y) => context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
-      const hindPaws = [31, 85].every(x => {
+      const hindPaws = [36, 80].every(x => {
         const [red, green, blue, alpha] = pixel(x, 84);
         return red === 169 && green === 185 && blue === 199 && alpha === 255;
       });
       return hindPaws && pixel(104, 55)[3] > 240;
     })()`), 'both hind paws show above the keyboard and the tail extends beyond the body')
     check('both hind paws and raised tail are visible at desktop size', true)
+    check('the seated Cat has a visible chest and a narrow upper body',
+      await win.webContents.executeJavaScript(`(() => {
+        const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
+        const ctx = canvas.getContext('2d');
+        const pixel = (x, y) => ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
+        return pixel(58, 55)[0] === 169 && pixel(58, 55)[3] === 255 &&
+          pixel(35, 63)[3] === 0 && pixel(81, 63)[3] === 0;
+      })()`))
     check('Cat keyboard shows separate colors for letters, numbers, modifiers and Space',
       await win.webContents.executeJavaScript(`new Set(keycapColors([30, 5, 74, 57])).size === 4 &&
         keycapColors([30])[0] === keycapColors([36])[0] && !deskKeyLit(30) && !deskKeyLit(57)`))
@@ -366,7 +374,7 @@ async function checkCatSleep(win) {
     try { button.click(); } finally { window.setTimeout = timeout; }
     window.catYawn = () => {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
-      const pixel = canvas.getContext('2d').getImageData(Math.round(58 * ratio), Math.round(68 * ratio), 1, 1).data;
+      const pixel = canvas.getContext('2d').getImageData(Math.round(58 * ratio), Math.round(45 * ratio), 1, 1).data;
       return pixel[0] === 41 && pixel[1] === 38 && pixel[2] === 49 && button.dataset.sleeping === 'false';
     };
   })()`)

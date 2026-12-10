@@ -62,7 +62,7 @@ export const catMouse = pose => ({
 export function catArm(side, paw) {
   const left = side === 'left'
   const wrist = { x: paw.x, y: paw.y - 4 - paw.lift }
-  const shoulder = { x: left ? 43 : 72, y: 75 }
+  const shoulder = { x: left ? 45 : 71, y: 67 }
   // Let the shoulder roll forward for the outermost keys.
   shoulder.x += Math.max(-7, Math.min(7, (wrist.x - shoulder.x) * .23))
   shoulder.y += Math.min(6, Math.max(0, (wrist.y - 90) * .25))
@@ -457,7 +457,7 @@ export class AssistantCatMotion {
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
-    if (event.buttons || ((x - 58) / 29) ** 2 + ((y - 33) / 25) ** 2 > 1) {
+    if (event.buttons || ((x - 58) / 26) ** 2 + ((y - 29) / 21) ** 2 > 1) {
       this.leave()
       return
     }
@@ -476,7 +476,7 @@ export class AssistantCatMotion {
     const rect = this.button.getBoundingClientRect()
     const x = (event.clientX - rect.left) * 120 / rect.width
     const y = (event.clientY - rect.top) * 120 / rect.height
-    if (((x - 58) / 29) ** 2 + ((y - 33) / 27) ** 2 > 1) return
+    if (((x - 58) / 26) ** 2 + ((y - 29) / 23) ** 2 > 1) return
     this.activity()
     this.headHeld = true
     this.pose.mouseButtons = 0

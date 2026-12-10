@@ -157,6 +157,14 @@ async function checkCat() {
   await eventually(async () => await catImage() !== still, 'Kedi visibly follows the relative cursor gaze')
 
   // Check the visible pet frame and shorten only the 30-second Cat idle timer.
+  const petEyes = `(() => {
+    const canvas = document.querySelector('#mochi')
+    const s = canvas.width / 120
+    const p = canvas.getContext('2d').getImageData(36 * s, 26 * s, 44 * s, 15 * s).data
+    for (let i = 0; i < p.length; i += 4) if (p[i] === 220 && p[i + 1] === 185 && p[i + 2] === 103) return false
+    return true
+  })()`
+  await eventually(async () => !await character(petEyes), 'Kedi eyes are visibly open before petting')
   await character(`(() => {
     const button = document.querySelector('#assistant')
     const move = (x, y) => {
@@ -165,16 +173,9 @@ async function checkCat() {
     }
     window.kediPress = () => button.click()
     window.kediMove = move
-    move(43, 44)
-    move(67, 44)
+    move(43, 34)
+    move(67, 34)
   })()`)
-  const petEyes = `(() => {
-    const canvas = document.querySelector('#mochi')
-    const s = canvas.width / 120
-    const p = canvas.getContext('2d').getImageData(34 * s, 46 * s, 45 * s, 14 * s).data
-    for (let i = 0; i < p.length; i += 4) if (p[i] === 220 && p[i + 1] === 185 && p[i + 2] === 103) return false
-    return true
-  })()`
   await eventually(() => character(petEyes), 'Moving across the Kedi head visibly changes its expression')
   await character(`(() => {
     const timeout = window.setTimeout
