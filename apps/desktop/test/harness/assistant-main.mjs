@@ -166,7 +166,7 @@ async function checkCatDesk(shell, win, menu) {
     window.rgbPixels = () => {
       const canvas = document.querySelector('canvas'), ratio = canvas.width / 120;
       const ctx = canvas.getContext('2d');
-      return [[17, 109], [62, 116]].map(([x, y]) =>
+      return [[26, 84], [62, 116]].map(([x, y]) =>
         [...ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data].slice(0, 3).join(','));
     };
   })()`)
@@ -188,20 +188,21 @@ async function checkCatDesk(shell, win, menu) {
       const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
       const context = canvas.getContext('2d');
       const pixel = (x, y) => context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
-      const hindPaws = [36, 80].every(x => {
+      const hindPaws = [41, 75].every(x => {
         const [red, green, blue, alpha] = pixel(x, 84);
         return red === 169 && green === 185 && blue === 199 && alpha === 255;
       });
       return hindPaws && pixel(104, 55)[3] > 240;
     })()`), 'both hind paws show above the keyboard and the tail extends beyond the body')
     check('both hind paws and raised tail are visible at desktop size', true)
-    check('the seated Cat has a visible chest and a narrow upper body',
+    check('the seated Cat has a visible chest and tapered hips',
       await win.webContents.executeJavaScript(`(() => {
         const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
         const ctx = canvas.getContext('2d');
         const pixel = (x, y) => ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
         return pixel(58, 55)[0] === 169 && pixel(58, 55)[3] === 255 &&
-          pixel(35, 63)[3] === 0 && pixel(81, 63)[3] === 0;
+          pixel(35, 63)[3] === 0 && pixel(81, 63)[3] === 0 &&
+          pixel(33, 87)[3] === 0 && pixel(84, 88)[3] === 0;
       })()`))
     check('Cat keyboard shows separate colors for letters, numbers, modifiers and Space',
       await win.webContents.executeJavaScript(`new Set(keycapColors([30, 5, 74, 57])).size === 4 &&
@@ -280,7 +281,7 @@ async function checkCatDesk(shell, win, menu) {
   await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant-key-badge").hidden'), 'key badge fades clear')
   win.webContents.send('hasarbotu:assistant-mouse', 1)
   await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
-    deskRegion(9, 100, 8, 8)`), 'left mouse press lights the mouse on the cat’s right')
+    deskRegion(19, 75, 8, 8)`), 'left mouse press lights the mouse beside the cat')
   check('left click changes the cat mouse drawing', true)
   await captureCat('cat-mouse-paw.png')
   for (const buttons of [2, 4, 8, 16, 31]) {

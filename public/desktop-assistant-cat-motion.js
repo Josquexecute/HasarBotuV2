@@ -6,7 +6,7 @@ const keyFlash = 110
 const badgeDuration = 700
 const mouseRest = 550
 const smoothstep = value => value * value * (3 - 2 * value)
-const restPaws = { left: { x: 47, y: 89 }, right: { x: 69, y: 89 } }
+const restPaws = { left: { x: 48, y: 80 }, right: { x: 68, y: 80 } }
 const newPaws = () => ({
   left: { ...restPaws.left, reach: 0, grip: 0, lift: 0 },
   right: { ...restPaws.right, reach: 0, grip: 0, lift: 0 },
@@ -55,8 +55,8 @@ for (let slot = 115; slot <= 126; slot++) aliases.set(slot, slot - 53)
 export const catKeyboard = [...keys.values()]
 export const catKeySlot = slot => aliases.get(slot) ?? slot
 export const catMouse = pose => ({
-  x: 17 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 3.5,
-  y: 100 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 2.6,
+  x: 26 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 1.8,
+  y: 75 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 1.3,
 })
 
 export function catArm(side, paw) {

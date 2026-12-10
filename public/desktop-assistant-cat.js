@@ -19,7 +19,7 @@ const coats = {
   silver: { fur: '#afbac5', shade: '#69798d', bib: '#e8ecf3', iris: '#96b49c', marks: 'stripes' },
 }
 const ink = '#292631'
-const body = 'M48 56Q58 51 68 56C76 61 75 73 80 82C87 93 81 99 73 99H43C35 99 29 93 36 82C41 73 40 61 48 56Z'
+const body = 'M48 54C54 50 62 50 68 54C74 59 73 70 75 79C78 89 74 96 69 98Q58 102 47 98C42 96 38 89 41 79C43 70 42 59 48 54Z'
 const head = 'M28 51Q26 45 29 25Q30 18 35 22L48 34Q58 30 67 34L80 22Q85 18 86 26L87 48Q92 57 87 65Q80 76 59 77Q37 77 29 67Q23 60 28 51Z'
 const paths = new Map()
 // Physical slots for the larger edge keys in the four typing rows.
@@ -194,11 +194,11 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   if (curl < 1) {
     ctx.save()
     ctx.globalAlpha = 1 - curl
-    const tail = 'M77 93C93 97 104 87 103 77C102 70 102 65 108 61'
+    const tail = 'M72 93C91 97 104 87 103 77C102 70 102 65 108 61'
     if (reaction?.kind === 'tail') {
-      ctx.translate(77, 93)
+      ctx.translate(72, 93)
       ctx.rotate(Math.sin(reaction.progress * Math.PI * 4) * strength * .2)
-      ctx.translate(-77, -93)
+      ctx.translate(-72, -93)
     }
     stroke(ctx, tail, ink, 10)
     stroke(ctx, tail, fur, 7.3)
@@ -214,12 +214,12 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.clip(path(body))
   if (marks === 'patches' || marks === 'torbie') fill(ctx, 'M65 56Q86 55 82 76Q74 80 65 72Z', '#be7651')
   if (marks === 'stripes' || marks === 'torbie') stroke(ctx, 'M79 70L70 74M81 78L73 82', shade, 3)
-  fill(ctx, 'M51 58Q58 61 65 58C72 69 67 81 72 89Q74 95 67 97Q58 100 49 97Q42 95 44 89C49 81 44 69 51 58Z', bib)
+  fill(ctx, 'M51 56Q58 60 65 56C70 65 66 77 70 87Q73 94 65 97Q58 100 51 97Q43 94 46 87C50 77 46 65 51 56Z', bib)
   ctx.restore()
-  stroke(ctx, 'M41 84Q37 87 38 92M75 84Q79 87 78 92', shade, 1.4)
-  fill(ctx, 'M37 91Q42 91 44 95Q46 99 40 99H32Q27 99 30 95Q32 92 37 91Z', bib, true)
-  fill(ctx, 'M79 91Q74 91 72 95Q70 99 76 99H84Q89 99 86 95Q84 92 79 91Z', bib, true)
-  stroke(ctx, 'M34 96L33 98M38 96V98M78 96V98M82 96L83 98', shade, 1)
+  stroke(ctx, 'M44 84Q40 88 42 93M72 84Q76 88 74 93', shade, 1.4)
+  fill(ctx, 'M42 91Q47 91 48 96Q47 100 41 99Q34 99 35 96Q37 92 42 91Z', bib, true)
+  fill(ctx, 'M74 91Q69 91 68 96Q69 100 75 99Q82 99 81 96Q79 92 74 91Z', bib, true)
+  stroke(ctx, 'M39 96L38 98M43 96V98M73 96V98M77 96L78 98', shade, 1)
   if (!sleeping) {
     ctx.save()
     ctx.globalAlpha = (1 - curl) * (1 - Math.min(1, (pose.paws?.left.reach ?? 0) * 1.6))
