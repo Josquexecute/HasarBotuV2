@@ -55,22 +55,36 @@ for (let slot = 115; slot <= 126; slot++) aliases.set(slot, slot - 53)
 export const catKeyboard = [...keys.values()]
 export const catKeySlot = slot => aliases.get(slot) ?? slot
 export const catMouse = pose => ({
-  x: 26 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 1.8,
-  y: 75 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 1.3,
+  x: 20 + (pose.mouseX ?? 0) * (pose.mouse ?? 0) * 1.8,
+  y: 93 + (pose.mouseY ?? 0) * (pose.mouse ?? 0) * 1.3,
 })
 
-export function catArm(side, paw) {
+export function catBodyTransform(pose) {
+  const lean = pose.bodyLean ?? 0
+  const shear = -lean * .29
+  const slope = lean * .16
+  const rise = (pose.bodyDip ?? 0) * .09
+  // The seated weight stays near the floor while the head and shoulders lean farther.
+  const hipsY = 86
+  return { shear, slope, heightScale: 1 - rise, offsetX: lean * 4 - shear * hipsY, offsetY: rise * hipsY - slope * 58 }
+}
+
+export function catArm(side, paw, pose = {}) {
   const left = side === 'left'
   const wrist = { x: paw.x, y: paw.y - 4 - paw.lift }
   const shoulder = { x: left ? 45 : 71, y: 67 }
   // Let the shoulder roll forward for the outermost keys.
   shoulder.x += Math.max(-7, Math.min(7, (wrist.x - shoulder.x) * .23))
   shoulder.y += Math.min(6, Math.max(0, (wrist.y - 90) * .25))
+  const { shear, slope, heightScale, offsetX, offsetY } = catBodyTransform(pose)
+  const { x, y } = shoulder
+  shoulder.x = x + shear * y + offsetX
+  shoulder.y = slope * x + heightScale * y + offsetY
   const dx = wrist.x - shoulder.x
   const dy = wrist.y - shoulder.y
   const distance = Math.max(1, Math.hypot(dx, dy))
-  const upper = Math.max(9, distance * .51 + 1.1)
-  const lower = Math.max(10, distance * .53 + 1.1)
+  const upper = Math.max(9 - 3 * paw.grip, distance * .51 + 1.1)
+  const lower = Math.max(10 - 3 * paw.grip, distance * .53 + 1.1)
   const along = (upper * upper - lower * lower + distance * distance) / (2 * distance)
   const bend = Math.sqrt(Math.max(0, upper * upper - along * along)) * (left ? 1 : -1)
   const elbow = {
@@ -87,6 +101,7 @@ export class AssistantCatMotion {
     this.draw = draw
     this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, keys: new Map(),
       paws: newPaws(), mouse: 0, mouseX: 0, mouseY: 0, mouseButtons: 0, rgbHue: 0, near: 0, scroll: 0, daydream: 0,
+      bodyLean: 0, bodyDip: 0,
       clicks: [0, 0, 0, 0, 0], notification: false }
     this.target = { x: 0, y: 0 }
     this.nearTarget = 0
@@ -358,6 +373,14 @@ export class AssistantCatMotion {
           targets[pose.mouse > 0 || slot === 59 ? 'right' : 'left'] = { x: slot === 58 ? 41 : 73, y: 100, reach: 1 }
         }
       }
+      const typingTarget = targets.right ?? targets.left
+      const typingLean = typingTarget ? Math.max(-.34, Math.min(.34, (typingTarget.x - 58) / 72)) : 0
+      const mouseLean = -.85 + pose.mouseX * .13
+      const lean = typingLean * (1 - pose.mouse) + mouseLean * pose.mouse
+      const dip = (typingTarget ? .45 : 0) * (1 - pose.mouse) + (.7 + pose.clicks[0] * .3) * pose.mouse
+      pose.bodyLean = approach(pose.bodyLean, lean)
+      pose.bodyDip = approach(pose.bodyDip, dip)
+      if (pose.bodyLean !== lean || pose.bodyDip !== dip) updating = true
       const mousePosition = catMouse(pose)
       if (pose.mouse > 0) {
         // Screen-left is the right paw on the cat facing the viewer.
@@ -531,6 +554,7 @@ export class AssistantCatMotion {
     delete this.pose.keyBadge
     this.pose.mouse = this.pose.mouseButtons = 0
     this.pose.mouseX = this.pose.mouseY = 0
+    this.pose.bodyLean = this.pose.bodyDip = 0
     this.pose.scroll = 0
     this.scrollStart = undefined
     this.mouseTarget = undefined

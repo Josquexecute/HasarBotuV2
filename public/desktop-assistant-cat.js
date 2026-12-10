@@ -1,4 +1,4 @@
-import { catArm, catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
+import { catArm, catBodyTransform, catKeyboard, catKeySlot, catMouse } from './desktop-assistant-cat-motion.js'
 
 // Original artwork in a 120 × 120 coordinate space shared by both renderers.
 const coats = {
@@ -93,6 +93,10 @@ function drawDesk(ctx, pose, coat, accent) {
     }
   }
   const { x: mouseX, y: mouseY } = catMouse(pose)
+  ctx.save()
+  ctx.translate(mouseX, mouseY)
+  ctx.scale(.78, .78)
+  ctx.translate(-mouseX, -mouseY)
   ellipse(ctx, mouseX, mouseY + 1.5, 9, 11, '#232937')
   ellipse(ctx, mouseX, mouseY + .5, 8, 10, mouse ?? rgb(ctx, mouseX - 8, mouseX + 8, mouseY, pose.rgbHue))
   ellipse(ctx, mouseX, mouseY - .7, 7, 8.1, mouse ? `color-mix(in srgb, ${mouse} 40%, #232937)` : '#3d4559')
@@ -125,10 +129,11 @@ function drawDesk(ctx, pose, coat, accent) {
       ctx.globalAlpha = 1
     }
   }
+  ctx.restore()
   if (pose.sleeping || pose.reduced || pose.carry) return
   for (const [side, paw] of Object.entries(pose.paws ?? {})) {
     if (paw.reach <= .015) continue
-    const { shoulder, elbow, wrist, angle } = catArm(side, paw)
+    const { shoulder, elbow, wrist, angle } = catArm(side, paw, pose)
     ctx.save()
     ctx.globalAlpha = Math.min(1, paw.reach * 1.6)
     ctx.beginPath()
@@ -165,6 +170,8 @@ export function drawAssistantCat(ctx, size, coat, pose = {}) {
   ctx.scale(size / 120, size / 120)
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.save()
+  const { shear, slope, heightScale, offsetX, offsetY } = catBodyTransform(pose)
+  ctx.transform(1, slope, shear, heightScale, offsetX, offsetY)
   ctx.translate(0, -11)
   const reaction = !sleeping && !reduced ? pose.reaction : undefined
   const kind = reaction?.kind
