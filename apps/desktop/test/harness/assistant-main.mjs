@@ -196,17 +196,20 @@ async function checkCatDesk(shell, win, menu) {
   }
   try {
     await captureCat('cat-seated.png')
-    check('the Cat keeps the round reference face visible above the desk',
-      await win.webContents.executeJavaScript(`(() => {
+    const scene = await win.webContents.executeJavaScript(`(() => {
         const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
         const ctx = canvas.getContext('2d');
         const pixel = (x, y) => ctx.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data;
-        const head = pixel(60, 43), desk = pixel(25, 112), pad = pixel(27, 101);
-        return head[0] === 133 && head[1] === 151 && head[2] === 172 &&
-          pixel(60, 81)[3] === 255 &&
-          desk[0] > 215 && desk[1] > 180 && desk[1] < desk[0] && desk[2] < desk[1] &&
-          pad[0] > 234 && pad[1] < 244 && pad[2] > 217;
-      })()`))
+        return {
+          head: [[54, 46], [66, 46]].map(([x, y]) => [...pixel(x, y)]),
+          body: [...pixel(60, 81)], desk: [...pixel(25, 112)], pad: [...pixel(27, 101)],
+        };
+      })()`)
+    const { head, body, desk, pad } = scene
+    check('the Cat keeps the round reference face visible above the desk',
+      head.every(([r, g, b, a]) => r === 133 && g === 151 && b === 172 && a === 255) && body[3] === 255 &&
+      desk[0] > 215 && desk[1] > 180 && desk[1] < desk[0] && desk[2] < desk[1] &&
+      pad[0] > 234 && pad[1] < 244 && pad[2] > 217, scene)
     check('Cat keyboard shows separate colors for letters, numbers, modifiers and Space',
       await win.webContents.executeJavaScript(`new Set(keycapColors([30, 5, 74, 57])).size === 4 &&
         keycapColors([30])[0] === keycapColors([36])[0] && !deskKeyLit(30) && !deskKeyLit(57)`))
