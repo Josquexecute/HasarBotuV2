@@ -6,7 +6,7 @@ const keyFlash = 110
 const badgeDuration = 700
 const mouseRest = 550
 const smoothstep = value => value * value * (3 - 2 * value)
-const restPaws = { left: { x: 48, y: 80 }, right: { x: 68, y: 80 } }
+const restPaws = { left: { x: 48, y: 84 }, right: { x: 68, y: 84 } }
 const newPaws = () => ({
   left: { ...restPaws.left, reach: 0, grip: 0, lift: 0 },
   right: { ...restPaws.right, reach: 0, grip: 0, lift: 0 },
@@ -61,12 +61,11 @@ export const catMouse = pose => ({
 
 export function catBodyTransform(pose) {
   const lean = pose.bodyLean ?? 0
-  const shear = -lean * .29
-  const slope = lean * .16
-  const rise = (pose.bodyDip ?? 0) * .09
-  // The seated weight stays near the floor while the head and shoulders lean farther.
-  const hipsY = 86
-  return { shear, slope, heightScale: 1 - rise, offsetX: lean * 4 - shear * hipsY, offsetY: rise * hipsY - slope * 58 }
+  const shear = -lean * .21
+  const compression = (pose.bodyDip ?? 0) * .075
+  // Anchor the torso at the seated floor line in window coordinates.
+  const floorY = 86
+  return { shear, heightScale: 1 - compression, offsetX: lean * 2 - shear * floorY, offsetY: compression * floorY }
 }
 
 export function catArm(side, paw, pose = {}) {
@@ -76,10 +75,9 @@ export function catArm(side, paw, pose = {}) {
   // Let the shoulder roll forward for the outermost keys.
   shoulder.x += Math.max(-7, Math.min(7, (wrist.x - shoulder.x) * .23))
   shoulder.y += Math.min(6, Math.max(0, (wrist.y - 90) * .25))
-  const { shear, slope, heightScale, offsetX, offsetY } = catBodyTransform(pose)
-  const { x, y } = shoulder
-  shoulder.x = x + shear * y + offsetX
-  shoulder.y = slope * x + heightScale * y + offsetY
+  const { shear, heightScale, offsetX, offsetY } = catBodyTransform(pose)
+  shoulder.x += shear * shoulder.y + offsetX
+  shoulder.y = heightScale * shoulder.y + offsetY
   const dx = wrist.x - shoulder.x
   const dy = wrist.y - shoulder.y
   const distance = Math.max(1, Math.hypot(dx, dy))
@@ -101,7 +99,7 @@ export class AssistantCatMotion {
     this.draw = draw
     this.pose = { sleeping: false, pet: 0, tilt: 0, x: 0, y: 0, keys: new Map(),
       paws: newPaws(), mouse: 0, mouseX: 0, mouseY: 0, mouseButtons: 0, rgbHue: 0, near: 0, scroll: 0, daydream: 0,
-      bodyLean: 0, bodyDip: 0,
+      bodyLean: 0, bodyDip: 0, curl: 0,
       clicks: [0, 0, 0, 0, 0], notification: false }
     this.target = { x: 0, y: 0 }
     this.nearTarget = 0
@@ -117,6 +115,7 @@ export class AssistantCatMotion {
     this.reduced = reduced
     if (reduced) {
       if (this.pose.reaction?.kind === 'sleep') this.pose.sleeping = true
+      this.pose.curl = Number(this.pose.sleeping)
       this.stopPaw()
       cancelAnimationFrame(this.frame)
       this.stopBlink()
@@ -148,6 +147,7 @@ export class AssistantCatMotion {
     this.pose.pet = this.pose.tilt = 0
     this.pose.carry = 0
     this.pose.notification = false
+    this.pose.curl = Number(this.pose.sleeping)
   }
 
   queueSleep() {
@@ -164,6 +164,7 @@ export class AssistantCatMotion {
       this.target = { x: 0, y: 0 }
       const sleep = () => {
         this.pose.sleeping = true
+        this.pose.curl = 1
         this.draw()
       }
       if (this.reduced) sleep()
@@ -179,17 +180,15 @@ export class AssistantCatMotion {
       this.rgbUntil = performance.now() + 900
       this.queueDesk()
     }
-    if (this.pose.reaction?.kind === 'sleep') {
-      this.stopReaction()
-      this.queueBlink()
-      this.queueIdle()
-    }
-    if (this.pose.sleeping) {
+    if (this.pose.sleeping || this.pose.reaction?.kind === 'sleep') {
       this.pose.sleeping = false
       this.queueBlink()
       this.queueIdle()
       if (!this.reduced) this.react('wake', 720)
-      else this.draw()
+      else {
+        this.pose.curl = 0
+        this.draw()
+      }
     }
   }
 
@@ -236,9 +235,12 @@ export class AssistantCatMotion {
   react(kind, duration, complete) {
     this.stopReaction()
     const start = performance.now()
+    const initialCurl = this.pose.curl
     this.pose.reaction = { kind, progress: 0, strength: 0 }
     const animate = now => {
       const progress = Math.min(1, Math.max(0, (now - start) / duration))
+      if (kind === 'sleep') this.pose.curl = smoothstep(Math.max(0, (progress - .42) / .58))
+      else if (initialCurl) this.pose.curl = initialCurl * (1 - smoothstep(progress))
       if (progress === 1) this.stopReaction()
       else {
         this.pose.reaction = { kind, progress, strength: Math.sin(progress * Math.PI) }
@@ -309,6 +311,7 @@ export class AssistantCatMotion {
       const elapsed = Math.max(1, Math.min(50, now - previous))
       const ease = 1 - Math.exp(-elapsed / 36)
       const reachEase = 1 - Math.exp(-elapsed / 24)
+      const bodyEase = 1 - Math.exp(-elapsed / 64)
       previous = now
       const approach = (value, target, factor = ease) => Math.abs(value - target) < .012 ? target : value + (target - value) * factor
       const pose = this.pose
@@ -375,11 +378,11 @@ export class AssistantCatMotion {
       }
       const typingTarget = targets.right ?? targets.left
       const typingLean = typingTarget ? Math.max(-.34, Math.min(.34, (typingTarget.x - 58) / 72)) : 0
-      const mouseLean = -.85 + pose.mouseX * .13
+      const mouseLean = -.82 + pose.mouseX * .10
       const lean = typingLean * (1 - pose.mouse) + mouseLean * pose.mouse
       const dip = (typingTarget ? .45 : 0) * (1 - pose.mouse) + (.7 + pose.clicks[0] * .3) * pose.mouse
-      pose.bodyLean = approach(pose.bodyLean, lean)
-      pose.bodyDip = approach(pose.bodyDip, dip)
+      pose.bodyLean = approach(pose.bodyLean, lean, bodyEase)
+      pose.bodyDip = approach(pose.bodyDip, dip, bodyEase)
       if (pose.bodyLean !== lean || pose.bodyDip !== dip) updating = true
       const mousePosition = catMouse(pose)
       if (pose.mouse > 0) {
@@ -527,12 +530,14 @@ export class AssistantCatMotion {
     const start = performance.now()
     const initial = this.pose.pet
     const initialTilt = this.pose.tilt
+    const initialCurl = this.pose.curl
     const animate = now => {
       const elapsed = Math.max(0, now - start)
       const rise = smoothstep(Math.min(1, elapsed / 145))
       const settle = this.headHeld ? 1 : smoothstep(Math.max(0, Math.min(1, (petDuration - elapsed) / 300)))
       this.pose.pet = (initial * (1 - rise) + rise) * settle
       this.pose.tilt = (initialTilt * (1 - rise) + direction * .12 * rise) * settle
+      this.pose.curl = initialCurl * (1 - smoothstep(Math.min(1, elapsed / 420)))
       this.draw()
       if (elapsed < petDuration) this.frame = requestAnimationFrame(animate)
     }

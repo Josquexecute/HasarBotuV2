@@ -174,6 +174,11 @@ async function checkCatDesk(shell, win, menu) {
       const ctx = canvas.getContext('2d');
       return [...ctx.getImageData(Math.round(34 * ratio), Math.round(71 * ratio), Math.round(49 * ratio), 1).data].join(',');
     };
+    window.catHindPaw = () => {
+      const canvas = document.querySelector('#mochi'), ratio = canvas.width / 120;
+      const ctx = canvas.getContext('2d');
+      return [...ctx.getImageData(Math.round(74 * ratio), Math.round(84 * ratio), Math.max(1, Math.round(3 * ratio)), 1).data].join(',');
+    };
   })()`)
   const main = shell.window.webContents
   await main.executeJavaScript(`(() => { const field = document.createElement('input'); field.id = 'cat-desk-test'; document.body.append(field); field.focus() })()`)
@@ -285,11 +290,13 @@ async function checkCatDesk(shell, win, menu) {
   await badgeIs('F7')
   await until(() => win.webContents.executeJavaScript('document.querySelector("#assistant-key-badge").hidden'), 'key badge fades clear')
   const restingTorso = await win.webContents.executeJavaScript('catTorsoRow()')
+  const restingPaw = await win.webContents.executeJavaScript('catHindPaw()')
   win.webContents.send('hasarbotu:assistant-mouse', 1)
   await until(() => win.webContents.executeJavaScript(`window.deskEvents.some(e => e[0] === 'mouse' && e[1] === 1) &&
     deskRegion(15, 93, 7, 6)`), 'left mouse press lights the mouse beside the keyboard')
   await until(() => win.webContents.executeJavaScript(`catTorsoRow() !== ${JSON.stringify(restingTorso)}`), 'the Cat shifts its torso toward the mouse')
-  check('moving the paw also shifts the rendered torso', true)
+  check('the torso moves while the hind paw stays planted',
+    await win.webContents.executeJavaScript(`catHindPaw() === ${JSON.stringify(restingPaw)}`))
   check('left click changes the cat mouse drawing', true)
   await captureCat('cat-mouse-paw.png')
   for (const buttons of [2, 4, 8, 16, 31]) {
@@ -398,6 +405,7 @@ async function checkCatSleep(win) {
   await capture('cat-asleep.png')
   contents.send('hasarbotu:assistant-gaze', { x: -.6, y: .4, moved: true })
   await until(() => contents.executeJavaScript('document.querySelector("#assistant").dataset.sleeping === "false"'), 'Cat wakes on pointer motion')
+  await capture('cat-waking.png')
   check('visible yawn, curl and wake run in Windows Electron', true)
 }
 
