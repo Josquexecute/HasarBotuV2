@@ -53,6 +53,12 @@ import { WindowedCaseRows } from './WindowedCaseRows'
 
 type SortDirection = 'asc' | 'desc'
 
+function useOpenListedCase() {
+  const navigate = useNavigate()
+  return (caseId: string, tab?: 'documents' | 'operations') =>
+    navigate(`/dosyalar/${caseId}${tab ? `?tab=${tab}` : ''}`, { state: { fromCaseList: true } })
+}
+
 const statusClass: Record<CaseRecord['status'], string> = {
   Açık: 'status-pill--open',
   Kapalı: 'status-pill--waiting',
@@ -72,7 +78,7 @@ function QuickDetail({ item, source, onClose, onMockAction }: {
   onClose: () => void
   onMockAction: (message: string) => void
 }) {
-  const navigate = useNavigate()
+  const openCase = useOpenListedCase()
 
   return (
     <aside className="quick-detail" aria-label="Hızlı dosya detayı">
@@ -82,7 +88,7 @@ function QuickDetail({ item, source, onClose, onMockAction }: {
           <h2>{item.plate}</h2>
         </div>
         <div className="quick-detail__header-actions">
-          <button className="icon-button" type="button" onClick={() => navigate(`/dosyalar/${item.caseId}`)} aria-label="Tam dosyayı aç">
+          <button className="icon-button" type="button" onClick={() => openCase(item.caseId)} aria-label="Tam dosyayı aç">
             <ExternalLink size={17} />
           </button>
           <button className="icon-button" type="button" onClick={onClose} aria-label="Hızlı detayı kapat">
@@ -130,7 +136,7 @@ function QuickDetail({ item, source, onClose, onMockAction }: {
 
         <section className="quick-section">
           {source === 'api' ? (
-            <><h3>Kısayollar</h3><div className="quick-detail__shortcuts"><button className="button button--secondary" type="button" onClick={() => navigate(`/dosyalar/${item.caseId}?tab=documents`)}>Evrakları aç</button><button className="button button--secondary" type="button" onClick={() => navigate(`/dosyalar/${item.caseId}?tab=operations`)}>Notları aç</button></div></>
+            <><h3>Kısayollar</h3><div className="quick-detail__shortcuts"><button className="button button--secondary" type="button" onClick={() => openCase(item.caseId, 'documents')}>Evrakları aç</button><button className="button button--secondary" type="button" onClick={() => openCase(item.caseId, 'operations')}>Notları aç</button></div></>
           ) : <><h3><History size={14} /> Son Gelişmeler</h3><div className="timeline">
             {item.notes.map((note, index) => (
               <div className="timeline__item" key={note}>
@@ -146,7 +152,7 @@ function QuickDetail({ item, source, onClose, onMockAction }: {
       <footer className="quick-detail__footer">
         <OpenCaseFolderButton caseId={item.caseId} />
         <NoticeSheetButton caseId={item.caseId} plate={item.plate} source={source} />
-        <button className="button button--primary button--block" type="button" onClick={() => navigate(`/dosyalar/${item.caseId}`)}>
+        <button className="button button--primary button--block" type="button" onClick={() => openCase(item.caseId)}>
           <ExternalLink size={16} /> Tam Dosyayı Aç
         </button>
         {source === 'api' && <button className="button button--secondary" type="button" onClick={() => window.dispatchEvent(new Event(QUICK_NOTE_EVENT))}><NotebookPen size={15} /> Hızlı Not</button>}
@@ -201,7 +207,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
   const referenceData = useCaseReferences(referencePort, { includeUnlinkedNames: true }, source === 'api')
   const session = useSession()
   const location = useLocation()
-  const navigate = useNavigate()
+  const openCase = useOpenListedCase()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigationType = useNavigationType()
   const queryParam = searchParams.get('q') ?? ''
@@ -274,6 +280,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
       element.scrollTop = 0
       element.dispatchEvent(new Event('scroll'))
     }
+    if (pageStatus === 'unavailable') restoration.current.done = false
     if (pageStatus === 'ok' && !restoration.current.done) {
       element.scrollTop = restoration.current.top
       element.scrollLeft = restoration.current.left
@@ -290,11 +297,11 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
     return () => observer.disconnect()
   }, [hasMore, loadMore, moreStatus, pageStatus, source])
   useEffect(() => {
-    cache.write({ scope, port: casesPort, queryKey: list.queryKey, pages: list.pages, view: {
+    cache.write({ scope, port: casesPort, queryKey: list.queryKey, query: serverQuery, pages: list.pages, view: {
       queryParam, query, typeFilter, stageFilter, statusFilter, assigneeFilter, serviceFilter, sortKey, direction,
       filtersOpen, detailOpen, selectedId, scrollTop: scrollArea.current?.scrollTop ?? 0, scrollLeft: scrollArea.current?.scrollLeft ?? 0,
     } })
-  }, [assigneeFilter, cache, casesPort, detailOpen, direction, filtersOpen, list.pages, list.queryKey, query, queryParam, scope, selectedId, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
+  }, [assigneeFilter, cache, casesPort, detailOpen, direction, filtersOpen, list.pages, list.queryKey, query, queryParam, scope, selectedId, serverQuery, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
 
   const mockFilteredCases = useMemo(() => {
     const result = cases.filter((item) => {
@@ -455,6 +462,9 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
         <section className="case-list-panel">
           <div className="table-scroll" ref={scrollArea} aria-label="Dosya listesi" onScroll={event => {
             const element = event.currentTarget
+            if (source === 'api' && pageStatus !== 'ok') return
+            restoration.current.top = element.scrollTop
+            restoration.current.left = element.scrollLeft
             cache.saveScroll(scope, element.scrollTop, element.scrollLeft)
             if (typeof IntersectionObserver === 'undefined' && element.clientHeight > 0 && moreStatus === 'ok' && element.scrollHeight - element.scrollTop - element.clientHeight < 320) void loadMore()
           }}>
@@ -501,10 +511,10 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
                       className={`${selectedCase?.caseId === item.caseId ? 'is-selected ' : ''}${index % 2 === 1 ? 'is-even' : ''}`}
                       tabIndex={0}
                       onClick={() => { setSelectedId(item.caseId); setDetailOpen(true); activateCase(item) }}
-                      onDoubleClick={() => navigate(`/dosyalar/${item.caseId}`)}
+                      onDoubleClick={() => openCase(item.caseId)}
                       onKeyDown={(event) => {
                         if (event.key === ' ') { event.preventDefault(); setSelectedId(item.caseId); setDetailOpen(true); activateCase(item) }
-                        if (event.key === 'Enter') navigate(`/dosyalar/${item.caseId}`)
+                        if (event.key === 'Enter') openCase(item.caseId)
                       }}
                     >
                       <td><span className="plate plate--table">{item.plate}</span><small>{item.officeNumber}</small></td>
@@ -523,7 +533,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
                           <CaseRowAlertBadge
                             summary={alertStatus === 'ok' ? alertSummaryByCase.get(item.caseId) : undefined}
                             plate={item.plate}
-                            onOpen={() => navigate(`/dosyalar/${item.caseId}`)}
+                            onOpen={() => openCase(item.caseId)}
                           />
                         </td>
                       )}

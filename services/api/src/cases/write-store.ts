@@ -9,6 +9,7 @@ import { rowToDto, SELECT_FIELDS, toLocalDateString, type CaseRow } from './stor
 import { createAuditService } from '../audit/service.js'
 import { loadServiceProfile } from '../service-agreements/service.js'
 import { requireCaseType } from './classification.js'
+import { hasPendingPlateCorrection, lockPlateTarget } from './folder-management-store.js'
 import { saveServiceContact, selectServiceContact, withServiceContacts } from './service-contact.js'
 import { createCaseVehicleProfileStore } from '../case-vehicle-profile/store.js'
 
@@ -136,6 +137,10 @@ export function createCasesWriteStore(pool: pg.Pool) {
         await client.query('BEGIN')
         // Workspace creation and automatic registration acquire root ownership before the shared office counter.
         if (workspaceRootKey) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`folder-registration:${actor.organizationId}:${workspaceRootKey}`])
+        await lockPlateTarget(client, actor.organizationId, normalized)
+        if (await hasPendingPlateCorrection(client, actor.organizationId, normalized)) {
+          throw new ReferenceCheckError('plate', 'plate_correction_pending')
+        }
         const today = await client.query<{ today: string }>("SELECT to_char(transaction_timestamp() AT TIME ZONE 'Europe/Istanbul','YYYY-MM-DD') AS today")
         const officeDate = localDateSchema.parse(today.rows[0]!.today)
         const year = Number(officeDate.slice(0, 4))

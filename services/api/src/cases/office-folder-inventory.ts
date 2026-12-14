@@ -20,16 +20,16 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
   if (!Number.isFinite(Date.parse(scanStartedAt)) || !folders.length) throw new Error('office_inventory_incomplete')
   const byPath = new Map<string, OfficeFolderObservation>()
   const byPlate = new Map<string, OfficeFolderObservation[]>()
-  const identities = new Set<string>()
+  const byIdentity = new Map<string, OfficeFolderObservation>()
   for (const folder of folders) {
     relativePathSchema.parse(folder.relativePath)
     if (!/^\d{4} OFİS\//u.test(folder.relativePath.normalize('NFC').toLocaleUpperCase('tr')) || !/^\d+$/u.test(folder.sourceFolderId)
       || !parseSourcePlateFolderName(folder.relativePath.split('/').at(-1)!)
-      || byPath.has(key(folder.relativePath)) || identities.has(folder.sourceFolderId)) throw new Error('office_inventory_invalid')
+      || byPath.has(key(folder.relativePath)) || byIdentity.has(folder.sourceFolderId)) throw new Error('office_inventory_invalid')
     byPath.set(key(folder.relativePath), folder)
     const plate = plateSearchKey(parseSourcePlateFolderName(folder.relativePath.split('/').at(-1)!)!.plate)
     byPlate.set(plate, [...(byPlate.get(plate) ?? []), folder])
-    identities.add(folder.sourceFolderId)
+    byIdentity.set(folder.sourceFolderId, folder)
   }
   await verifyInventory()
   const client = await pool.connect()
@@ -45,8 +45,12 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       l.relative_path,l.verification_status,r.source_folder_id,m.details->>'disposition' management_disposition,
       ${pendingPlateCorrection} AS correction_pending,
       (m.details->>'action'='correct_plate' AND m.details->>'correctedPlateNormalized'=c.plate_normalized) AS correction_applied,
-      EXISTS(SELECT 1 FROM case_workspace_provisionings w WHERE w.organization_id=c.organization_id
-        AND w.case_id=c.id AND w.status='ready') AS ready_workspace,
+      w.status AS workspace_status,
+      (l.id IS NULL AND r.case_id IS NULL AND w.id IS NULL AND EXISTS(
+        SELECT 1 FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_type='case'
+          AND a.resource_id=c.id::text AND a.action='case.created' AND a.actor_user_id IS NOT NULL
+          AND a.details->>'source' IS NULL
+      ) AND NOT EXISTS(SELECT 1 FROM case_location_history h WHERE h.organization_id=c.organization_id AND h.case_id=c.id)) AS awaiting_first_folder,
       (SELECT a.details FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
         AND a.action='case.office_inventory_reconciled' ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1) previous_inventory,
       (SELECT a.details FROM audit_events a WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text
@@ -56,9 +60,9 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
        EXISTS(SELECT 1 FROM case_lifecycle_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id
         AND o.status NOT IN ('blocked','closed','reopened','failed','stale','cancelled')) OR
        EXISTS(SELECT 1 FROM field_photo_uploads o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status='processing' AND o.lease_expires_at>now()) OR
-       EXISTS(SELECT 1 FROM case_workspace_provisionings o WHERE o.organization_id=c.organization_id AND o.case_id=c.id
-        AND o.status NOT IN ('ready','failed','stale','cancelled'))) operation_active
+       (w.id IS NOT NULL AND w.status NOT IN ('ready','failed','stale','cancelled'))) operation_active
       FROM cases c LEFT JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
+      LEFT JOIN case_workspace_provisionings w ON w.organization_id=c.organization_id AND w.case_id=c.id
       LEFT JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id
       ${folderManagementJoin}
       WHERE c.organization_id=$1 AND c.created_at<$3::timestamptz
@@ -92,7 +96,9 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       // A failed identity check during a move is not evidence that the case was
       // deleted. Keep its visibility until relocation can be independently proved.
       // Never bind, restore or expose another case using a plate match alone.
-      const relocationCandidates = present ? [] : (byPlate.get(row.plate_normalized) ?? []).filter(folder =>
+      // A renamed pCloud folder can still exist under a different plate. Only defer the decision here.
+      const registeredFolder = byIdentity.get(row.source_folder_id)
+      const relocationCandidates = present ? [] : registeredFolder ? [registeredFolder] : (byPlate.get(row.plate_normalized) ?? []).filter(folder =>
         key(folder.relativePath) !== key(row.relative_path ?? '')
         && (!registeredOwners.has(folder.sourceFolderId) || registeredOwners.get(folder.sourceFolderId) === row.id))
       if (relocationCandidates.length > 0) {
@@ -108,9 +114,9 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
         }
         continue
       }
-      // An unregistered active workspace may be absent from a partial pCloud inventory.
-      // An already archived workspace with no replacement observed requires no transition.
-      if (!present && !row.is_archived && row.ready_workspace && !row.source_folder_id) {
+      // Before the first assignment there is no prior folder to lose. A failed plan must remain retryable.
+      if (!present && !row.is_archived && !row.source_folder_id && (row.workspace_status === 'ready'
+        || row.awaiting_first_folder || !row.relative_path && row.workspace_status === 'failed')) {
         result.inventoryDeferred++
         continue
       }

@@ -1,5 +1,5 @@
 import { afterEach,describe,expect,it,vi } from 'vitest'
-import { cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react'
+import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import type { TrackingSnapshot } from '@hasarbotu/contracts'
@@ -15,6 +15,17 @@ function pendingDocument(id: string,overrides: Partial<TrackingSnapshot['documen
   return { id,caseId: 'case',plate: '34 TEST 123',officeNumber: '1',fileName: `${id}.pdf`,relativePath: `case/${id}.pdf`,status: 'pending',documentType: null,observedAt: new Date().toISOString(),canReview: true,...overrides }
 }
 describe('tracking screens',() => {
+  it('ignores a late background snapshot after a newer manual refresh', async () => {
+    const data = { ...base, documents: [pendingDocument('latest')] }
+    let finish!: (response: Response) => void
+    const fetch = install(data).mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+    render(<MemoryRouter><TrackingWorkspace caseId="case" view="documents" /></MemoryRouter>)
+    await userEvent.click(screen.getByRole('button', { name: 'Yenile' }))
+    await screen.findByText('latest.pdf')
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+    await act(async () => { finish(Response.json(base)) })
+    expect(screen.getByText('latest.pdf')).toBeInTheDocument()
+  })
   it('explains conflicting email headers and requires an explicit reviewed result',async () => {
     const data = structuredClone(base)
     data.canManage = true

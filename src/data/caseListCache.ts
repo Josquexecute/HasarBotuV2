@@ -1,6 +1,6 @@
 import { createContext } from 'react'
 import type { CaseRecord, CaseType, SortKey } from '../types/case'
-import type { CasePageResult, CasesDataPort } from './ports'
+import type { CasePageQuery, CasePageResult, CasesDataPort } from './ports'
 
 export interface CaseListView {
   readonly queryParam: string
@@ -24,6 +24,7 @@ export interface CaseListCache {
   readonly port: CasesDataPort | undefined
   view?: CaseListView
   queryKey?: string
+  query?: CasePageQuery
   pages?: readonly CasePageResult[]
   rowHeights?: ReadonlyMap<string, number>
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createHttpReferenceDataAdapter, ReferenceDataError } from './referenceHttpAdapter'
 import type { CaseReferenceDataPort, CaseReferenceWorkspace, ServiceReferenceQuery } from './ports'
 import { useUserDirectoryRefresh } from '../app/userDirectory'
+import { useVisibleRefresh } from './useVisibleRefresh'
 
 export type CaseReferencesStatus = 'loading' | 'ok' | 'unauthorized' | 'unavailable'
 export const SERVICE_DIRECTORY_UPDATED_EVENT = 'service-directory-updated'
@@ -26,6 +27,7 @@ export function useCaseReferences(port?: CaseReferenceDataPort, query: ServiceRe
   const current = loaded.adapter === adapter && loaded.key === requestKey ? loaded : { references: null, status: 'loading' as const }
   const reload = useCallback(() => setToken((value) => value + 1), [])
   useUserDirectoryRefresh(reload, enabled)
+  useVisibleRefresh(reload, enabled && current.status === 'unavailable')
   useEffect(() => {
     if (!enabled) return
     window.addEventListener(SERVICE_DIRECTORY_UPDATED_EVENT, reload)

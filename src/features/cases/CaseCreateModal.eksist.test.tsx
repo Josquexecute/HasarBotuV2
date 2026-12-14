@@ -14,12 +14,13 @@ const refs: CaseReferenceDataPort = { getCaseReferences: async () => ({ users: [
 const completeText = 'Talep İşlem Ref No: 123\nÜrün: Kasko\nPlaka: 034 - TR2491\nHasar Zamanı: 17/09/2026 00:00\nSigorta Şirketi: KAYNAK SİGORTA A.Ş.\nEksper Atama Tarihi: 18.09.2026 09:30:00\nEksper Ad-Soyad: KAYNAK EKSPER\nLevha No: E123\nTamirhane Ad / Ünvan: KAYNAK SERVİS\nMarka: VOLKSWAGEN\nAraç Tipi: PASSAT\nModel Yılı: 2014\nAraç Tarife Grubu: OTOMOBİL\nMotor No: CAYZ46629\nŞasi No: WVWZZZ3CZEE144172'
 const plan = { id: 'plan', caseId: 'case', status: 'queued', relativePath: '2026/Eylül 2026/34TR2491', requiredSubdirectories: [], storageRootKey: 'main', lastErrorCode: null, canApprove: false, canRetry: false, approvedAt: null, readyAt: null, createdAt: '', updatedAt: '' } satisfies WorkspaceProvisioningRecord
 const result: QuickCreation = { case: { ...mockCases[0]!, caseId: 'case', officeNumber: '2026/1', plate: '34 TR 2491' }, provisioning: plan, duplicate: false }
-function setup(create = vi.fn().mockResolvedValue(result), readPlan = vi.fn().mockResolvedValue(plan)) {
+function setup(create = vi.fn().mockResolvedValue(result), readPlan = vi.fn().mockResolvedValue(plan),
+  listActiveRoots: WorkspaceCommandPort['listActiveRoots'] = async () => [{ rootKey: 'main', label: 'Çalışma' }]) {
   const port: EksistPort = { create, readSource: vi.fn(async input => {
     const text = input.kind === 'text' ? input.text : 'Talep İşlem Ref No: 123\nÜrün: Trafik\nPlaka: 034 - TR2491'
     return { id: 'source', extraction: parseEksist(text), text, method: input.kind === 'text' ? 'clipboard' : 'ocr' }
   }) }
-  const workspace: WorkspaceCommandPort = { listActiveRoots: async () => [{ rootKey: 'main', label: 'Çalışma' }], readPlan, readCurrentPlan: vi.fn(), createPlan: vi.fn(), approvePlan: vi.fn() }
+  const workspace: WorkspaceCommandPort = { listActiveRoots, readPlan, readCurrentPlan: vi.fn(), createPlan: vi.fn(), approvePlan: vi.fn() }
   const close = vi.fn()
   render(<MemoryRouter initialEntries={['/yeni']}><Routes>
     <Route path="/yeni" element={<CaseCreateModal currentUser={{ id: 'user', organizationId: 'org', displayName: 'User', email: 'user@example.test', roles: ['admin'] }} onClose={close} onUnauthorized={vi.fn()} referencePort={refs} eksistPort={port} workspacePort={workspace} />} />
@@ -109,6 +110,24 @@ describe('Eksist creation UI', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Aynı kaydı yeniden dene' }))
     expect(await screen.findByText('DOSYA DETAYI')).toBeInTheDocument()
     expect(create.mock.calls[0]).toEqual(create.mock.calls[1])
+  })
+  it('explains the pending folder correction and keeps the new notice editable', async () => {
+    const create = vi.fn().mockRejectedValueOnce(new CaseCommandError('validation', 'pending', [{ path: 'plate', code: 'plate_correction_pending' }]))
+    setup(create); await fill()
+    await userEvent.click(screen.getByRole('button', { name: 'Kaydet ve detayını aç' }))
+    expect(await screen.findByText(/Bu plaka için klasör düzeltmesi bekliyor/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Plaka \*/)).toBeEnabled()
+  })
+  it('keeps the notice while retrying an unavailable workspace location', async () => {
+    const roots = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([{ rootKey: 'office', label: 'Ofis' }])
+    const { create } = setup(undefined, undefined, roots)
+    await fill()
+    await userEvent.click(await screen.findByRole('button', { name: 'Konumları yeniden yükle' }))
+    await screen.findByRole('option', { name: 'Ofis' })
+    expect(screen.getByLabelText('Plaka *')).toHaveValue('34 TR 2491')
+    await userEvent.click(screen.getByRole('button', { name: 'Kaydet ve detayını aç' }))
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(create.mock.calls[0]![0]).toMatchObject({ storageRootKey: 'office', case: { notificationDate: '2026-09-19' } })
   })
   it('preserves key after a lost response and unlocks only definitive validation failure', async () => {
     const create = vi.fn().mockRejectedValueOnce(new CaseCommandError('unavailable', 'lost response')).mockRejectedValueOnce(new CaseCommandError('validation', 'invalid', [{ path: 'notificationDate', code: 'required' }]))

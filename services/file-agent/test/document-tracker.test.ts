@@ -1,5 +1,5 @@
 import { afterEach,describe,expect,it,vi } from 'vitest'
-import { mkdtemp,mkdir,writeFile,rm,rename } from 'node:fs/promises'
+import { mkdtemp,mkdir,writeFile,rm,rename,utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -18,6 +18,47 @@ async function setup() {
   return { root,report,client,create,advance: () => { time += 150 } }
 }
 describe('central document discovery with isolated real files',() => {
+  it('does not mark documents missing from a directory that changed during hashing', async () => {
+    const s = await setup()
+    const reconcile = vi.fn<NonNullable<TrackingClient['reconcile']>>().mockResolvedValue(undefined)
+    const location = { caseId: 'case', storageRootKey: 'root', relativePath: 'case', version: 1, scanStartedAt: new Date().toISOString() }
+    const file = join(s.root, 'case', 'report.pdf')
+    await writeFile(file, 'report')
+    await utimes(join(s.root, 'case'), 1000, 1000)
+    const tracker = createDocumentTracker({ ...s.client, locations: async () => ({ locations: [location], nextCursor: null }), reconcile },
+      { root: s.root }, { settleMs: 0, hashFile: async () => {
+        await writeFile(join(s.root, 'case', 'policy.pdf'), 'policy')
+        return { hash: 'a'.repeat(64), size: 6 }
+      } })
+    await tracker.scan()
+    reconcile.mockClear()
+    await tracker.scan()
+    expect(reconcile).not.toHaveBeenCalled()
+    await tracker.scan()
+    expect(reconcile.mock.calls[0]![0].paths.sort()).toEqual(['case/policy.pdf', 'case/report.pdf'])
+  })
+  it('waits out an empty placeholder and still excludes a persistently empty document', async () => {
+    const s = await setup()
+    const reconcile = vi.fn<NonNullable<TrackingClient['reconcile']>>().mockResolvedValue(undefined)
+    const location = { caseId: 'case', storageRootKey: 'root', relativePath: 'case', version: 1, scanStartedAt: new Date().toISOString() }
+    s.client.locations = async () => ({ locations: [location], nextCursor: null })
+    s.client.reconcile = reconcile
+    const tracker = s.create()
+    const file = join(s.root, 'case', 'report.pdf')
+    await writeFile(file, '')
+    await tracker.scan()
+    expect(reconcile).not.toHaveBeenCalled()
+    await writeFile(file, 'report')
+    await tracker.scan()
+    expect(reconcile.mock.calls[0]![0].paths).toEqual(['case/report.pdf'])
+    await writeFile(file, '')
+    await tracker.scan()
+    expect(reconcile).toHaveBeenCalledTimes(1)
+    s.advance()
+    await tracker.scan()
+    expect(reconcile.mock.calls[1]![0].paths).toEqual([])
+    expect(s.report).not.toHaveBeenCalled()
+  })
   it('reports progress throughout paginated scans and propagates heartbeat failures',async () => {
     const s = await setup()
     const progress = vi.fn(async () => {})

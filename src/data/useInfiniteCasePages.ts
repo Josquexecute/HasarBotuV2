@@ -31,11 +31,14 @@ export function useInfiniteCasePages(query: CasePageQuery, port?: CasesDataPort,
   const retainedPages = useRef({ queryKey, scope, count: current.pages.length })
 
   const reload = useCallback(() => {
-    retainedPages.current = { queryKey, scope, count: current.pages.length }
+    // An unavailable list hides all rows. Preserve its last successful range for the retry.
+    if (current.pages.length || retainedPages.current.queryKey !== queryKey || retainedPages.current.scope !== scope) {
+      retainedPages.current = { queryKey, scope, count: current.pages.length }
+    }
     setRevision(value => value + 1)
   }, [current.pages.length, queryKey, scope])
   const refreshVisible = useCallback(() => { if (!inFlight.current) reload() }, [reload])
-  useVisibleRefresh(refreshVisible, source === 'api' && current.status === 'ok')
+  useVisibleRefresh(refreshVisible, source === 'api' && (current.status === 'ok' || current.status === 'unavailable'))
 
   useEffect(() => {
     if (source !== 'api') return

@@ -4,6 +4,9 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionContext, type SessionContextValue } from '../../app/sessionContext'
 import { DATA_SOURCE_STORAGE_KEY } from '../../data/ports'
+import { CaseListCacheContext, createCaseListCache } from '../../data/caseListCache'
+import { createMockCasesAdapter } from '../../data/mockAdapter'
+import { mockCases } from '../../mocks/cases'
 import { CaseDetailPage } from './CaseDetailPage'
 
 function CurrentLocation() {
@@ -36,6 +39,39 @@ const CLOSED_CASE = {
 }
 
 describe('CaseDetailPage gercek API dogruluk siniri', () => {
+  it('follows the filtered order across a page boundary without downloading all open cases', async () => {
+    window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')
+    const ids = ['case-closed-38', 'case-closed-26', 'case-closed-12']
+    const rows = ids.map(caseId => ({ ...mockCases[0]!, caseId }))
+    const query = { status: 'closed' as const, search: 'API', page: 1, pageSize: 2, sortBy: 'plate' as const, sortDirection: 'desc' as const }
+    const page = { items: rows.slice(0, 2), page: 1, pageSize: 2, totalCount: 3, totalPages: 2 }
+    const listCasePage = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ...page, page: 2, items: rows.slice(2) })
+    const cache = createCaseListCache()
+    cache.write({ scope: 'api::', port: { ...createMockCasesAdapter(), listCasePage }, query, queryKey: JSON.stringify(query), pages: [page] })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const id = ids.find(value => String(input).includes(`/cases/${value}?`))
+      return id ? Response.json({ case: { ...CLOSED_CASE, id, plate: `34 API ${id.slice(-2)}0` } }) : Response.json({})
+    })
+    try {
+      render(<CaseListCacheContext.Provider value={cache}><MemoryRouter initialEntries={[{ pathname: '/dosyalar/case-closed-38', state: { fromCaseList: true } }]}>
+        <Routes><Route path="/dosyalar/:caseId" element={<CaseDetailPage />} /></Routes>
+      </MemoryRouter></CaseListCacheContext.Provider>)
+      const next = () => screen.getByRole('button', { name: 'Sonraki dosyaya geç' })
+      await screen.findByText('34 API 380')
+      await userEvent.click(next())
+      await screen.findByText('34 API 260')
+      expect(listCasePage).not.toHaveBeenCalled()
+      await userEvent.click(next())
+      await screen.findByText(/Sonraki dosya yüklenemedi/)
+      await userEvent.click(next())
+      await screen.findByText('34 API 120')
+      expect(next()).toBeDisabled()
+      expect(listCasePage).toHaveBeenLastCalledWith({ ...query, page: 2 })
+      await userEvent.click(screen.getByRole('button', { name: 'Önceki dosyaya geç' }))
+      await screen.findByText('34 API 260')
+      expect(fetchSpy.mock.calls.filter(([url]) => String(url).startsWith('/api/v1/cases?'))).toHaveLength(0)
+    } finally { fetchSpy.mockRestore(); window.localStorage.removeItem(DATA_SOURCE_STORAGE_KEY) }
+  })
   it.each(['blocked', 'full'] as const)('keeps case navigation working when session storage is %s', async (failure) => {
     window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')
     const sessionStorage = window.sessionStorage

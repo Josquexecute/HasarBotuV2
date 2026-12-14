@@ -79,7 +79,11 @@ export function createDocumentTracker(client: TrackingClient, roots: Readonly<Re
     async function walk(path: string,relative: string): Promise<void> {
       if (signal?.aborted) return
       const stat = await lstat(path)
-      if (stat.isSymbolicLink()) return
+      if (stat.isSymbolicLink() || (path === directory && !stat.isDirectory())) {
+        complete = false
+        options.onError?.('tracking_file_unavailable')
+        return
+      }
       if (stat.isDirectory()) {
         for (const entry of await readdir(path,{ withFileTypes: true })) {
           if ([workspaceMarkerName, pcloudFolderMarkerName].includes(entry.name.toLowerCase()) || isTemporaryTrackedFile(entry.name) || entry.isSymbolicLink()) continue
@@ -87,10 +91,16 @@ export function createDocumentTracker(client: TrackingClient, roots: Readonly<Re
           try { await walk(join(path,entry.name),`${relative}/${entry.name}`) }
           catch { complete = false;options.onError?.('tracking_file_unavailable') }
         }
+        // A single enumeration can miss files moved into a folder during a long scan.
+        // Publish removals only for a consistent directory snapshot.
+        if (complete && !signal?.aborted && location.scanStartedAt) {
+          const after = await lstat(path)
+          if (!after.isDirectory() || after.dev !== stat.dev || after.ino !== stat.ino || after.mtimeMs !== stat.mtimeMs) complete = false
+        }
         return
       }
-      if (!stat.isFile() || stat.size === 0) return
-      paths.push(relative)
+      if (!stat.isFile()) return
+      if (stat.size > 0) paths.push(relative)
       await assertRealPathUnderRoot(root,path)
       const key = `${location.caseId}:${location.version}:${relative}`
       seen.add(key)
@@ -99,6 +109,12 @@ export function createDocumentTracker(client: TrackingClient, roots: Readonly<Re
       if (!candidate || candidate.fingerprint !== fingerprint) {
         candidate = { fingerprint,stableSince: now(),acknowledgedAt: null }
         candidates.set(key,candidate)
+        if (stat.size > 0) return
+      }
+      // pCloud can briefly present a zero-byte placeholder while replacing a file.
+      // It is neither a usable document nor immediate evidence of removal.
+      if (stat.size === 0) {
+        if (now() - candidate.stableSince < settleMs) complete = false
         return
       }
       if (now()-candidate.stableSince < settleMs || (candidate.acknowledgedAt !== null && now()-candidate.acknowledgedAt < 3_600_000)) return

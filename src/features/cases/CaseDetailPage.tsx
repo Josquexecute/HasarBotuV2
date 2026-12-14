@@ -2,7 +2,7 @@ import { canUsePermission } from '../../app/permissions'
 import { OpenCaseFolderButton } from '../../components/OpenCaseFolderButton'
 import { NoticeSheetButton } from './NoticeSheetButton'
 import { ModalFrame } from '../../components/ModalFrame'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -27,6 +27,8 @@ import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { formatCurrency } from '../../mocks/cases'
 import { useCase } from '../../data/useCase'
 import { useCases } from '../../data/useCases'
+import { CaseListCacheContext } from '../../data/caseListCache'
+import { createHttpCasesAdapter, HttpCasesError } from '../../data/httpAdapter'
 import { useActiveCase, NOTE_SAVED_EVENT, QUICK_NOTE_EVENT } from '../../app/activeCase'
 import { useSession } from '../../app/sessionContext'
 import { LoadingState } from '../../components/StateViews'
@@ -174,11 +176,66 @@ export function CaseDetailPage({ legacyTab }: { legacyTab?: 'overview' | 'docume
   return <CaseDetail key={`${caseId}#${location.search}`} />
 }
 
+function CaseSwitcher({ caseId, source }: { caseId: string; source: 'api' | 'mock' }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { user, reportUnauthorized } = useSession()
+  const cache = useContext(CaseListCacheContext)
+  const prior = source === 'api' && location.state?.fromCaseList ? cache?.read() : null
+  const list = prior?.scope === `${source}:${user?.organizationId ?? ''}:${user?.id ?? ''}` ? prior : null
+  const { cases } = useCases({ enabled: !list })
+  const ids = useMemo(() => list ? [...new Set(list.pages?.flatMap(page => page.items.map(item => item.caseId)))]
+    : cases.map(item => item.caseId), [list, cases])
+  const index = ids.indexOf(caseId)
+  const last = list?.pages?.at(-1)
+  const hasMore = Boolean(last && last.page < last.totalPages && list?.query)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  useEffect(() => () => { pending.current = false }, [])
+
+  function open(id: string) {
+    navigate(`/dosyalar/${id}`, { state: list ? { fromCaseList: true } : null })
+  }
+  async function next() {
+    if (index < 0 || pending.current) return
+    const loaded = ids[index + 1]
+    if (loaded) return open(loaded)
+    if (!cache || !list?.query || !last || !hasMore) return
+    pending.current = true
+    setLoading(true)
+    setError('')
+    try {
+      const page = await (list.port ?? createHttpCasesAdapter()).listCasePage({ ...list.query, page: last.page + 1 })
+      if (!pending.current || cache.read() !== list) return
+      const seen = new Set(ids)
+      const following = page.items.find(item => !seen.has(item.caseId))
+      if (page.page !== last.page + 1 || !following) {
+        setError('Dosya listesi değişti. Listeye dönüp güncel sırayı kontrol edin.')
+        return
+      }
+      cache.write({ ...list, pages: [...(list.pages ?? []), page] })
+      open(following.caseId)
+    } catch (failure) {
+      if (!pending.current) return
+      if (failure instanceof HttpCasesError && failure.kind === 'unauthorized') reportUnauthorized()
+      else setError('Sonraki dosya yüklenemedi. Yeniden deneyin.')
+    } finally {
+      if (pending.current) setLoading(false)
+      pending.current = false
+    }
+  }
+  return <div className="case-switcher" aria-label="Dosyalar arasında geçiş">
+    <button className="icon-button" type="button" disabled={loading || index <= 0} onClick={() => open(ids[index - 1]!)} aria-label="Önceki dosyaya geç"><ChevronLeft size={17} /></button>
+    <button className="icon-button" type="button" disabled={loading || index < 0 || (index >= ids.length - 1 && !hasMore)} onClick={() => void next()} aria-label="Sonraki dosyaya geç"><ChevronRight size={17} /></button>
+    {error && <span role="alert">{error}</span>}
+  </div>
+}
+
 function CaseDetail() {
-  const { cases } = useCases()
   const { caseId } = useParams()
   const {
-    item: detailItem,
+    item: baseItem,
     source,
     status: dataStatus,
     reload: reloadCase,
@@ -205,9 +262,6 @@ function CaseDetail() {
   // Anahtar degisince RENDER sirasinda dusuruluyor; onceden sifirlama efekte
   // baglioldugundan bir frame boyunca eski override gorunebiliyordu.
   const [override, setOverride] = useState<{ key: string; value: CaseRecord | null }>({ key: '', value: null })
-  const baseItem = source === 'api'
-    ? detailItem
-    : cases.find((candidate) => candidate.caseId === caseId) ?? null
   const overrideKey = `${caseId}#${baseItem?.version ?? ''}`
   const caseOverride = override.key === overrideKey ? override.value : null
   const setCaseOverride = useCallback((value: CaseRecord | null) => setOverride({ key: overrideKey, value }), [overrideKey])
@@ -224,7 +278,6 @@ function CaseDetail() {
   const canChangeLifecycle = canUsePermission(session.user,'lifecycle_write',['admin','expert','case_manager'])
   const canEditCase = canUsePermission(session.user, 'case_write', ['admin', 'expert', 'case_manager', 'secretary', 'accounting'])
   const canWriteDocuments = canUsePermission(session.user, 'documents_write', ['admin', 'expert', 'case_manager', 'secretary'])
-  const currentIndex = cases.findIndex((candidate) => candidate.caseId === caseId)
   const creationResult = (location.state as {
     creationResult?: { caseId: string; officeNumber: string; plate: string }
   } | null)?.creationResult
@@ -273,16 +326,7 @@ function CaseDetail() {
     <main className="page case-detail-page">
       <section className="case-detail-head">
         <button className="icon-button" type="button" onClick={() => navigate('/dosyalar')} aria-label="Dosya listesine dön"><ArrowLeft size={19} /></button>
-        <div className="case-switcher" aria-label="Dosyalar arasında geçiş">
-          <button className="icon-button" type="button" disabled={currentIndex <= 0} onClick={() => {
-            const previous = cases[currentIndex - 1]
-            if (previous !== undefined) navigate(`/dosyalar/${previous.caseId}`)
-          }} aria-label="Önceki dosyaya geç"><ChevronLeft size={17} /></button>
-          <button className="icon-button" type="button" disabled={currentIndex < 0 || currentIndex >= cases.length - 1} onClick={() => {
-            const next = cases[currentIndex + 1]
-            if (next !== undefined) navigate(`/dosyalar/${next.caseId}`)
-          }} aria-label="Sonraki dosyaya geç"><ChevronRight size={17} /></button>
-        </div>
+        <CaseSwitcher caseId={item.caseId} source={source} />
         <div className="case-detail-head__identity">
           <span className="plate plate--large">{item.plate}</span>
           <div><strong>{item.officeNumber}</strong><span>{item.company !== '—' && `${item.company} · `}{item.type}</span></div>

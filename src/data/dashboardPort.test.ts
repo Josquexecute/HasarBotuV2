@@ -86,6 +86,23 @@ describe('dashboard data port', () => {
     expect(dashboard.stageCounts.ready_to_close).toBe(1)
     expect(dashboard.stageCounts.under_repair).toBe(0)
   })
+  it('recovers on reconnect, but stops automatic reads after session expiry', async () => {
+    window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const load = vi.fn().mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json(response)).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    vi.stubGlobal('fetch', load)
+    const view = renderHook(() => useDashboard())
+    try {
+      await waitFor(() => expect(view.result.current.status).toBe('unavailable'))
+      await act(async () => { window.dispatchEvent(new Event('online')) })
+      expect(view.result.current.status).toBe('ok')
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(view.result.current.status).toBe('unauthorized')
+      await act(async () => { window.dispatchEvent(new Event('online')) })
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally { view.unmount(); visibility.mockRestore(); vi.unstubAllGlobals() }
+  })
   it.each(['focus', 'interval'])('drops externally archived cards on %s refresh and pauses while hidden', async (trigger) => {
     vi.useFakeTimers()
     window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')

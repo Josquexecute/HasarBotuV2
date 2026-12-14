@@ -49,6 +49,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 }
 
 function fieldMessage(error: CaseCommandFieldError): string {
+  if (error.code === 'plate_correction_pending') return 'Bu plaka için klasör düzeltmesi bekliyor. Düzeltme tamamlanınca yeniden deneyin.'
   if (error.code === 'eksist_expert_review_required') return 'OCR eksper adında I/İ hatası olabilir. Adı orijinal belgeyle karşılaştırıp doğrulayın veya kaynak metni aktarın.'
   if (error.code === 'unknown_reference') return 'Bu kayıt organizasyonunuzda bulunamadı.'
   if (error.code === 'inactive_or_ineligible_reference') return 'Bu kayıt pasif veya bu alan için uygun değil.'

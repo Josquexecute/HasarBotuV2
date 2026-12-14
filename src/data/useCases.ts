@@ -4,6 +4,7 @@ import type { CaseRecord } from '../types/case'
 import { useSession } from '../app/sessionContext'
 import { getConfiguredDataSource, type DataSourceKind } from './ports'
 import { createHttpCasesAdapter, HttpCasesError } from './httpAdapter'
+import { useVisibleRefresh } from './useVisibleRefresh'
 
 export type CasesDataStatus = 'ok' | 'loading' | 'unauthorized' | 'unavailable'
 
@@ -41,6 +42,8 @@ export function useCases(options: { readonly enabled?: boolean } = {}): UseCases
     setStatus('loading')
     setReloadToken((value) => value + 1)
   }, [source])
+
+  useVisibleRefresh(reload, enabled && source === 'api' && status === 'unavailable')
 
   useEffect(() => {
     if (source !== 'api' || !enabled) return

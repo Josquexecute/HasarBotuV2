@@ -168,6 +168,10 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     expect((await decision(caseId, payload)).statusCode).toBe(204)
     expect((await decision(caseId, payload)).statusCode).toBe(409)
     expect((await management(plate)).json().items).toEqual([expect.objectContaining({ caseId, archived: true, disposition: 'recovery_requested' })])
+    const create = await app.inject({ method: 'POST', url: '/api/v1/cases', headers: { cookie: otherWriterCookie, 'idempotency-key': uuidv7() },
+      payload: { caseType: 'traffic', plate: plate.replace('WKS', ' WKS ') } })
+    expect(create.statusCode).toBe(400)
+    expect(create.json().error.fieldErrors).toContainEqual(expect.objectContaining({ path: 'plate', code: 'plate_correction_pending' }))
     expect((await pool.query('SELECT plate,is_archived FROM cases WHERE id=$1', [caseId])).rows[0])
       .toEqual({ plate: '998 - WKS123', is_archived: true })
     const request = (await pool.query("SELECT id FROM audit_events WHERE resource_id=$1 AND action='case.folder_management_changed'", [caseId])).rows[0].id

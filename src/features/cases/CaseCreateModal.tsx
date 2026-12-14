@@ -1,6 +1,6 @@
 import { canUsePermission } from '../../app/permissions'
 import { ModalFrame } from '../../components/ModalFrame'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, FilePlus2, LoaderCircle, Pencil, X } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import type { SessionUser } from '../../data/authPort'
@@ -11,7 +11,8 @@ import type { CaseStageCode } from '../../types/case'
 import type { QuickCaseCreate } from '@hasarbotu/contracts'
 import { eksistKey, getEksistFieldValues, matchEksistReference } from '@hasarbotu/domain'
 import { createEksistPort, type EksistPort, type EksistSource, type QuickCreation } from '../../data/eksistPort'
-import { createHttpWorkspaceCommandAdapter, type WorkspaceCommandPort, type WorkspaceRootRecord } from '../../data/workspacePort'
+import { createHttpWorkspaceCommandAdapter, WorkspaceCommandError, type WorkspaceCommandPort, type WorkspaceRootRecord } from '../../data/workspacePort'
+import { useVisibleRefresh } from '../../data/useVisibleRefresh'
 import { EksistImportPanel } from './EksistImportPanel'
 import { ServiceRevisionDialog } from './ServiceRevisionDialog'
 import { ServiceContactFields } from './ServiceContactFields'
@@ -83,6 +84,13 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
   const eksist = useMemo(() => eksistPort ?? createEksistPort(), [eksistPort])
   const workspace = useMemo(() => workspacePort ?? createHttpWorkspaceCommandAdapter(), [workspacePort])
   const [roots, setRoots] = useState<readonly WorkspaceRootRecord[]>([])
+  const [rootStatus, setRootStatus] = useState<'loading' | 'ok' | 'empty' | 'unavailable' | 'unauthorized'>('loading')
+  const [rootRevision, setRootRevision] = useState(0)
+  const retryRoots = useCallback(() => {
+    setRootStatus('loading')
+    setRootRevision(value => value + 1)
+  }, [])
+  useVisibleRefresh(retryRoots, quickMode && rootStatus === 'unavailable')
   const [rootKey, setRootKey] = useState('')
   const [source, setSource] = useState<EksistSource | null>(null)
   const [expertReviewName, setExpertReviewName] = useState('')
@@ -95,6 +103,7 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
   const [vehicleClass, setVehicleClass] = useState('')
   const [transmission, setTransmission] = useState<import('@hasarbotu/domain').VehicleTransmission>('unknown')
   const [creation, setCreation] = useState<QuickCreation | null>(null)
+  const waitingForFolder = Boolean(creation?.provisioning && ['queued', 'approved', 'applying', 'verifying'].includes(creation.provisioning.status))
   const [locked, setLocked] = useState(false)
   const [extracting, setExtracting] = useState(false)
   const quickAttempt = useRef<{ input: QuickCaseCreate; key: string } | null>(null)
@@ -103,9 +112,23 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
   useEffect(() => {
     if (!quickMode) return
     let cancelled = false
-    workspace.listActiveRoots().then(items => { if (!cancelled) { setRoots(items); if (items.length === 1) setRootKey(items[0]!.rootKey) } }).catch(() => { if (!cancelled) setGeneralError('Çalışma klasörü kökleri yüklenemedi. Formu yeniden açıp deneyin.') })
+    workspace.listActiveRoots().then(items => {
+      if (cancelled) return
+      setRoots(items)
+      setRootStatus(items.length ? 'ok' : 'empty')
+      if (items.length === 1) {
+        setRootKey(items[0]!.rootKey)
+        setFieldErrors(previous => {
+          const next = { ...previous }
+          delete next.storageRootKey
+          return next
+        })
+      }
+    }).catch((error: unknown) => {
+      if (!cancelled) setRootStatus(error instanceof WorkspaceCommandError && error.kind === 'unauthorized' ? 'unauthorized' : 'unavailable')
+    })
     return () => { cancelled = true }
-  }, [quickMode, workspace])
+  }, [quickMode, workspace, rootRevision])
 
   useEffect(() => {
     if (!creation) return
@@ -114,7 +137,7 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
       navigate(destination.current === 'list' ? '/dosyalar' : `/dosyalar/${creation.case.caseId}`, { replace: true, state: { creationResult: { caseId: creation.case.caseId, officeNumber: creation.case.officeNumber, plate: creation.case.plate } } })
       return
     }
-    if (!creation.provisioning || !['queued', 'approved', 'applying', 'verifying'].includes(creation.provisioning.status)) return
+    if (!waitingForFolder || creation.duplicate) return
     let cancelled = false
     const timer = window.setTimeout(() => {
       workspace.readPlan(creation.case.caseId, creation.provisioning!.id).then(provisioning => { if (!cancelled) setCreation({ ...creation, provisioning }) }).catch(() => {
@@ -122,7 +145,7 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
       })
     }, 1000)
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [creation, workspace, navigate, onClose])
+  }, [creation, waitingForFolder, workspace, navigate, onClose])
 
   function imported(value: EksistSource) {
     const data = value.extraction, refs = referenceData.references
@@ -158,12 +181,13 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
   }
 
   useEffect(() => {
-    if (referenceData.status === 'unauthorized') onUnauthorized()
-  }, [referenceData.status, onUnauthorized])
+    if (referenceData.status === 'unauthorized' || rootStatus === 'unauthorized') onUnauthorized()
+  }, [referenceData.status, rootStatus, onUnauthorized])
 
+  const submitDisabled = submitting || extracting || referenceData.status !== 'ok' || waitingForFolder || creation?.duplicate
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (submittingRef.current || extracting) return
+    if (submittingRef.current || submitDisabled) return
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     destination.current = submitter?.value === 'list' ? 'list' : 'detail'
     if (!serviceDetails.name.trim() && (serviceDetails.phone.trim() || serviceDetails.address.trim())) { setGeneralError('Telefon ve adresi kaydetmek için servis adını girin.'); return }
@@ -267,6 +291,10 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
           </header>
           <div className="modal__body case-form-scroll">
             {generalError && <div className="case-form-alert case-form-alert--error" role="alert"><AlertTriangle size={17} /><span>{generalError}</span></div>}
+            {quickMode && (rootStatus === 'unavailable' || rootStatus === 'empty') && <div className="case-form-alert case-form-alert--error" role="alert">
+              <AlertTriangle size={17} /><span>{rootStatus === 'empty' ? 'Etkin çalışma klasörü konumu yok. Ofis yöneticinizle görüşün.' : 'Çalışma klasörü konumları yüklenemedi. Girdiğiniz bilgiler korunuyor.'}</span>
+              <button className="button button--secondary" type="button" onClick={retryRoots}>Konumları yeniden yükle</button>
+            </div>}
             {creation && <div role="status" className="case-form-note">{creation.duplicate ? 'Bu Eksist talebi zaten aktarılmış. Yeni dosya oluşturulmadı.' : `Dosya ${creation.case.officeNumber} kaydedildi.`} {creation.provisioning?.status === 'ready' ? 'Çalışma klasörü doğrulandı.' : creation.provisioning?.status === 'failed' ? `Klasör oluşturulamadı (${creation.provisioning.lastErrorCode ?? 'hata'}). Yeniden deneme aynı dosya ve klasörü kullanır.` : 'Çalışma klasörü henüz doğrulanmadı; işlem tamamlanmış sayılmıyor.'}
               {creation.duplicate && <button type="button" onClick={() => { onClose(); navigate(`/dosyalar/${creation.case.caseId}`) }}>Mevcut dosyayı aç</button>}
             </div>}
@@ -295,7 +323,7 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
               <label className="form-field" data-field="lossDate"><span>Hasar tarihi</span><input type="date" value={lossDate} onChange={(event) => setLossDate(event.target.value)} aria-invalid={fieldErrors.lossDate !== undefined} /><FieldError message={fieldErrors.lossDate} /></label>
               <label className="form-field"><span>İhbar tarihi</span><input type="date" value={notificationDate} onChange={(event) => setNotificationDate(event.target.value)} aria-invalid={fieldErrors.notificationDate !== undefined} /><small>Hasar tarihinden önce olamaz.</small><FieldError message={fieldErrors.notificationDate} /></label>
               <label className="form-field"><span>Vites</span><select value={transmission} onChange={event => setTransmission(event.target.value as typeof transmission)}>{VEHICLE_TRANSMISSION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><FieldError message={fieldErrors.transmission} /></label>
-              {quickMode && <label className="form-field"><span>Çalışma klasörü konumu *</span><select value={rootKey} onChange={event => setRootKey(event.target.value)}><option value="">Seçin</option>{roots.map(root => <option key={root.rootKey} value={root.rootKey}>{root.label}</option>)}</select><FieldError message={fieldErrors.storageRootKey} /></label>}
+              {quickMode && <label className="form-field" data-field="storageRootKey"><span>Çalışma klasörü konumu *</span><select disabled={rootStatus !== 'ok'} value={rootKey} onChange={event => setRootKey(event.target.value)}><option value="">{rootStatus === 'loading' ? 'Yükleniyor…' : 'Seçin'}</option>{roots.map(root => <option key={root.rootKey} value={root.rootKey}>{root.label}</option>)}</select><FieldError message={fieldErrors.storageRootKey} /></label>}
               {source && <>
                 <label className="form-field" data-field="reference"><span>Eksist talep referansı *</span><input value={reference} onChange={event => setReference(event.target.value)} /><FieldError message={fieldErrors.reference} /></label>
                 <label className="form-field" data-field="brand"><span>Marka</span><input readOnly value={brand} maxLength={60} onChange={event => setBrand(event.target.value)} /><FieldError message={fieldErrors.brand} /></label>
@@ -314,9 +342,9 @@ export function CaseCreateModal({ currentUser, onClose, onUnauthorized, commandP
           <footer className="modal__footer">
             <button className="button button--secondary" type="button" onClick={onClose} disabled={submitting}>İptal</button>
             {quickMode ? <>
-              <button className="button button--secondary" type="submit" value="list" disabled={submitting || extracting || referenceData.status !== 'ok' || Boolean(creation?.provisioning && ['queued','approved','applying','verifying'].includes(creation.provisioning.status)) || creation?.duplicate}>Kaydet ve kapat</button>
-              <button className="button button--primary" type="submit" value="detail" disabled={submitting || extracting || referenceData.status !== 'ok' || Boolean(creation?.provisioning && ['queued','approved','applying','verifying'].includes(creation.provisioning.status)) || creation?.duplicate}>{submitting ? 'Kaydediliyor…' : locked ? 'Aynı kaydı yeniden dene' : 'Kaydet ve detayını aç'}</button>
-            </> : <button className="button button--primary" type="submit" disabled={submitting || extracting || referenceData.status !== 'ok'}>{submitting ? <><LoaderCircle className="spin" size={16} /> Kaydediliyor…</> : <><FilePlus2 size={16} /> Dosyayı Oluştur</>}</button>}
+              <button className="button button--secondary" type="submit" value="list" disabled={submitDisabled}>Kaydet ve kapat</button>
+              <button className="button button--primary" type="submit" value="detail" disabled={submitDisabled}>{submitting ? 'Kaydediliyor…' : waitingForFolder ? 'Klasör bekleniyor…' : locked ? 'Aynı kaydı yeniden dene' : 'Kaydet ve detayını aç'}</button>
+            </> : <button className="button button--primary" type="submit" disabled={submitDisabled}>{submitting ? <><LoaderCircle className="spin" size={16} /> Kaydediliyor…</> : <><FilePlus2 size={16} /> Dosyayı Oluştur</>}</button>}
           </footer>
         </form>
       </ModalFrame>

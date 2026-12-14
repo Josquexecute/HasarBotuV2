@@ -41,6 +41,11 @@ export const activeFolderOperations = `(EXISTS(SELECT 1 FROM case_file_operation
     j.target_type='file_operation' AND j.target_id IN (SELECT id FROM case_file_operations WHERE organization_id=c.organization_id AND case_id=c.id)
     OR j.target_type='workspace_provisioning' AND j.target_id IN (SELECT id FROM case_workspace_provisionings WHERE organization_id=c.organization_id AND case_id=c.id))))`
 
+// Both new notices and correction requests must check the target under the same transaction lock.
+export async function lockPlateTarget(db: pg.PoolClient, organizationId: string, normalizedPlate: string) {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('plate-correction:' || $1 || ':' || $2,0))", [organizationId, normalizedPlate])
+}
+
 export async function hasPendingPlateCorrection(db: Pick<pg.Pool, 'query'>, organizationId: string, normalizedPlate: string) {
   return Boolean((await db.query(`SELECT 1 FROM cases c ${folderManagementJoin}
     WHERE c.organization_id=$1 AND m.details->>'correctedPlateNormalized'=$2 AND ${pendingPlateCorrection} LIMIT 1`,
@@ -143,7 +148,7 @@ export async function decideFolderManagement(pool: pg.Pool, actor: { organizatio
       if (!correctedPlate.ok) return 'invalid_state'
       const normalized = plateSearchKey(correctedPlate.value)
       if (normalized === row.plate_normalized) return 'invalid_state'
-      await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('plate-correction:' || $1 || ':' || $2,0))`, [actor.organizationId, normalized])
+      await lockPlateTarget(db, actor.organizationId, normalized)
       if ((await db.query('SELECT 1 FROM cases WHERE organization_id=$1 AND id<>$2 AND plate_normalized=$3 LIMIT 1',
         [actor.organizationId, caseId, normalized])).rowCount || await hasPendingPlateCorrection(db, actor.organizationId, normalized)) return 'plate_owner'
       if (!location) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from '../app/sessionContext'
 import { useUserDirectoryRefresh } from '../app/userDirectory'
+import { useVisibleRefresh } from './useVisibleRefresh'
 import {
   ReportsFeesError,
   createHttpReportsFeesAdapter,
@@ -93,6 +94,7 @@ export function useCaseSummaryReport(
     () => ({ key: requestKey, report: null, status: 'loading' }),
   )
   const current = loaded.key === requestKey ? loaded : { key: requestKey, report: null, status: 'loading' as const }
+  useVisibleRefresh(reload, enabled && current.status === 'unavailable')
 
   useEffect(() => {
     if (!enabled) return undefined
@@ -133,6 +135,8 @@ export function useClosureFeeList(
   // durumu 'loading'dir; böylece ilk okuma öncesinde 'idle' görünmez.
   const [items, setItems] = useState<readonly ClosureFeeListItemRecord[]>([])
   const [status, setStatus] = useState<ReportsFeesLoadStatus>('loading')
+  const retry = useCallback(() => { setStatus('loading'); refresh() }, [refresh])
+  useVisibleRefresh(retry, enabled && status === 'unavailable')
 
   useEffect(() => {
     if (!enabled) return undefined
@@ -167,6 +171,9 @@ export function useValueLossClosureList(
   const supported = port.listValueLossClosures !== undefined
   const [items, setItems] = useState<readonly TrafficValueLossClosureListItemRecord[]>([])
   const [status, setStatus] = useState<ReportsFeesLoadStatus>('loading')
+  const [revision, setRevision] = useState(0)
+  const retry = useCallback(() => { setStatus('loading'); setRevision(value => value + 1) }, [])
+  useVisibleRefresh(retry, enabled && supported && status === 'unavailable')
 
   useEffect(() => {
     const list = port.listValueLossClosures
@@ -184,7 +191,7 @@ export function useValueLossClosureList(
       if (kind === 'unauthorized') reportUnauthorized()
     })
     return () => { cancelled = true }
-  }, [enabled, port, reportUnauthorized])
+  }, [enabled, port, reportUnauthorized, revision])
 
   if (!enabled) return { items: NO_VALUE_LOSS_CLOSURES, status: 'idle' as ReportsFeesLoadStatus }
   if (!supported) return { items: NO_VALUE_LOSS_CLOSURES, status: 'unavailable' as ReportsFeesLoadStatus }

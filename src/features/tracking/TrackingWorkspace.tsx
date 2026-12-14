@@ -104,24 +104,32 @@ export function TrackingWorkspace({ caseId, view = 'all' }: { caseId?: string; v
   const [documentLimit,setDocumentLimit] = useState(ROW_BATCH_SIZE)
   const [notificationLimit,setNotificationLimit] = useState(ROW_BATCH_SIZE)
   const visibleNotifications = data?.notifications.filter((n) => !unreadOnly || !n.readAt) ?? []
-  const reload = useCallback(async () => { setData(await loadTracking(caseId,undefined,view === 'center')) },[caseId,view])
+  const currentRead = useRef<AbortController | null>(null)
+  const reload = useCallback(async () => {
+    currentRead.current?.abort()
+    const controller = new AbortController()
+    currentRead.current = controller
+    try {
+      const next = await loadTracking(caseId,controller.signal,view === 'center')
+      if (!controller.signal.aborted) setData(next)
+    } catch (failure) {
+      if (!controller.signal.aborted) throw failure
+    }
+  },[caseId,view])
   useEffect(() => {
-    let controller: AbortController | undefined
     const refresh = () => {
       if (busyRef.current) return
-      controller?.abort()
-      controller = new AbortController()
-      const { signal } = controller
-      void loadTracking(caseId,signal,view === 'center').then((next) => { if (!signal.aborted && !busyRef.current) { setData(next);setError('') } })
-        .catch((e: unknown) => { if (!signal.aborted && !busyRef.current) setError(e instanceof Error ? e.message : 'Takip yüklenemedi.') })
+      setError('')
+      void reload().catch((e: unknown) => setError(e instanceof Error ? e.message : 'Takip yüklenemedi.'))
     }
     window.addEventListener('tracking-received',refresh)
     refresh()
-    return () => { controller?.abort();window.removeEventListener('tracking-received',refresh) }
-  },[caseId,view])
+    return () => { currentRead.current?.abort();window.removeEventListener('tracking-received',refresh) }
+  },[reload])
   const run: Run = async (work) => {
     if (busyRef.current) return
     busyRef.current = true
+    currentRead.current?.abort()
     setBusy(true);setError('')
     try { if (work) await work() }
     catch (e) { setError(e instanceof Error ? e.message : 'İşlem tamamlanamadı.') }

@@ -3,6 +3,7 @@ import { useSession } from '../app/sessionContext'
 import { mockCases } from '../mocks/cases'
 import type { CaseRecord } from '../types/case'
 import { createHttpCasesAdapter, HttpCasesError } from './httpAdapter'
+import { useVisibleRefresh } from './useVisibleRefresh'
 import { getConfiguredDataSource, type CasesDataPort, type DataSourceKind } from './ports'
 
 export type CaseDataStatus = 'loading' | 'ok' | 'not_found' | 'unauthorized' | 'unavailable'
@@ -42,6 +43,8 @@ export function useCase(caseId: string, suppliedPort?: CasesDataPort): UseCaseRe
     if (source !== 'api') return
     setRequestVersion((value) => value + 1)
   }, [source])
+
+  useVisibleRefresh(reload, source === 'api' && active.status === 'unavailable')
 
   useEffect(() => {
     if (source !== 'api') return undefined

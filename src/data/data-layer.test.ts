@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { caseListItemSchema } from '@hasarbotu/contracts'
 import { mockCases } from '../mocks/cases'
 import { createHttpCasesAdapter, deriveFollowUp, deriveStatus, HttpCasesError, mapCaseDtoToRecord } from './httpAdapter'
@@ -7,6 +7,7 @@ import { createMockCasesAdapter } from './mockAdapter'
 import { DATA_SOURCE_STORAGE_KEY, resolveConfiguredDataSource } from './ports'
 import { useCase } from './useCase'
 import { useCases } from './useCases'
+import { useClosedCases } from './useClosedCases'
 
 const TODAY = new Date(2026, 6, 12) // 12 Temmuz 2026 (yerel)
 
@@ -156,6 +157,22 @@ describe('HttpApiAdapter esleme', () => {
       createHttpCasesAdapter({ fetchImpl: networkFail }).listCases(),
     ).rejects.toBeInstanceOf(HttpCasesError)
   })
+})
+
+it('recovers open, closed and individual case reads without retrying a missing record', async () => {
+  window.localStorage.setItem(DATA_SOURCE_STORAGE_KEY, 'api')
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
+  const view = renderHook(() => [useCases().status, useClosedCases().status, useCase('case-1').status])
+  try {
+    await waitFor(() => expect(view.result.current).toEqual(['unavailable', 'unavailable', 'unavailable']))
+    fetchSpy.mockImplementation(async path => String(path).includes('/cases/case-1?')
+      ? new Response(null, { status: 404 })
+      : Response.json({ items: [], pageInfo: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } }))
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(view.result.current).toEqual(['ok', 'ok', 'not_found']))
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(fetchSpy).toHaveBeenCalledTimes(6)
+  } finally { view.unmount(); fetchSpy.mockRestore(); window.localStorage.removeItem(DATA_SOURCE_STORAGE_KEY) }
 })
 
 describe('useCases kancasi (HB-2026-014)', () => {

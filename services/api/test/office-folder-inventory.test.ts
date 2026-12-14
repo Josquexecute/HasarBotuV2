@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { discoverPlateFolders } from '../src/cases/folder-discovery.js'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
+import { caseCreateRequestSchema } from '@hasarbotu/contracts'
 import { reconcileOfficeFolderInventory } from '../src/cases/office-folder-inventory.js'
 import { applyFolderRegistration, planFolderRegistration } from '../src/cases/folder-registration.js'
 import type { AutomaticFolderPolicy } from '../src/cases/automatic-folder-registration.js'
 import { createAuditService } from '../src/audit/service.js'
 import { registerAutomaticFolders } from '../src/cases/automatic-folder-registration.js'
 import { listFolderManagement } from '../src/cases/folder-management-store.js'
+import { createCasesWriteStore } from '../src/cases/write-store.js'
 
 const describeDb = process.env.TEST_DATABASE_URL ? describe : describe.skip
 describeDb('verified office folder inventory', () => {
@@ -246,6 +248,32 @@ describeDb('verified office folder inventory', () => {
     expect((await reconcile([moved])).inventoryDeferred).toBeGreaterThanOrEqual(1)
     expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(true)
     expect((await pool.query('SELECT relative_path FROM case_locations WHERE case_id=$1', [id])).rows[0].relative_path).toBe(old.relativePath)
+  })
+  it('keeps an office notice visible until its first folder is created, including a retryable failed attempt', async () => {
+    const keep = await register('2026 OFİS/Ekim 2026/34KEP493')
+    const { organizationId, actorUserId } = policy
+    const item = await createCasesWriteStore(pool).createCase({ organizationId, actorUserId, requestId: 'notice' },
+      caseCreateRequestSchema.parse({ caseType: 'traffic', plate: '34 YEN 491' }),
+      { scope: 'cases.create', key: uuidv7(), requestHash: 'b'.repeat(64), buildResponse: value => ({ case: value }) })
+    const id = item!.id
+    await reconcile([keep])
+    expect((await pool.query('SELECT is_archived,version FROM cases WHERE id=$1', [id])).rows[0]).toEqual({ is_archived: false, version: 1 })
+    await pool.query(`INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status,created_by_user_id,request_id)
+      VALUES($1,$2,$3,'office','2026 OFİS/Ekim 2026/34YEN491','failed',$4,'first-workspace')`, [uuidv7(), organizationId, id, actorUserId])
+    await reconcile([keep])
+    expect((await pool.query('SELECT is_archived,version FROM cases WHERE id=$1', [id])).rows[0]).toEqual({ is_archived: false, version: 1 })
+    await pool.query("UPDATE case_workspace_provisionings SET status='cancelled' WHERE case_id=$1", [id])
+    await reconcile([keep])
+    expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(true)
+  })
+  it('keeps the registered case visible without rebinding a folder renamed to a different plate', async () => {
+    const original = await register('2026 OFİS/Ekim 2026/06PLK421')
+    const changed = { ...original, relativePath: '2026 OFİS/KAPALI/06PLK422' }
+    await reconcile([changed])
+    await reconcile([changed])
+    const row = (await pool.query(`SELECT c.is_archived,c.plate_normalized,c.lifecycle_status,l.relative_path
+      FROM cases c JOIN case_locations l ON c.id=l.case_id WHERE c.plate_normalized='06PLK421'`)).rows[0]
+    expect(row).toEqual({ is_archived: false, plate_normalized: '06PLK421', lifecycle_status: 'open', relative_path: original.relativePath })
   })
   it('paginates the archive audit without skipping results or including a manual removal', async () => {
     const organizationId = uuidv7(), actorUserId = uuidv7()

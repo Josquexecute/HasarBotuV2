@@ -130,6 +130,28 @@ it('updates already loaded follow-up labels and overdue state when the office da
   } finally { visibility.mockRestore(); vi.useRealTimers() }
 })
 
+it.each(['online', 'interval'])('recovers the office list after a failed refresh on %s', async trigger => {
+  vi.useFakeTimers()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const { port } = stubCasesPort(2)
+  const load = vi.spyOn(port, 'listCasePage')
+  const view = renderPage(port, stubAlertPort().port)
+  try {
+    await act(async () => {})
+    expect(rowPlates()).toHaveLength(2)
+    load.mockRejectedValueOnce(new HttpCasesError('unavailable', 'offline'))
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByRole('alert')).toHaveTextContent('Dosyalar yüklenemedi')
+    expect(rowPlates()).toHaveLength(0)
+    await act(async () => {
+      if (trigger === 'online') window.dispatchEvent(new Event('online'))
+      else await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(rowPlates()).toEqual(['34 PG 1', '34 PG 2'])
+    expect(load).toHaveBeenCalledTimes(3)
+  } finally { view.unmount(); visibility.mockRestore(); vi.useRealTimers() }
+})
+
 it.each(['focus', 'interval'])('shows a returned office folder and removes an externally archived case on %s refresh', async (trigger) => {
   vi.useFakeTimers()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -344,6 +366,28 @@ describe('Dosyalar sonsuz kaydırma', () => {
     await waitFor(() => expect(rowPlates()).toHaveLength(55))
     expect(screen.getByText('55 / 55 dosya gösteriliyor')).toBeInTheDocument()
     expect(queries.slice(-3).map(query => query.page)).toEqual([3, 1, 2])
+  })
+
+  it('recovers a selected row on the second page after a failed background refresh', async () => {
+    const { port, queries } = stubCasesPort()
+    const load = vi.spyOn(port, 'listCasePage')
+    renderPage(port, stubAlertPort().port)
+    await findRow('34 PG 1')
+    await userEvent.click(screen.getByRole('button', { name: 'Daha fazla dosya yükle' }))
+    await findRow('34 PG 80')
+    fireEvent.click(document.querySelectorAll('tbody tr')[79]!)
+    const scroller = screen.getByLabelText('Dosya listesi')
+    fireEvent.scroll(scroller, { target: { scrollTop: 1140, scrollLeft: 220 } })
+    load.mockRejectedValueOnce(new HttpCasesError('unavailable', 'offline'))
+    fireEvent(window, new Event('focus'))
+    await screen.findByText(/Dosyalar yüklenemedi/)
+    fireEvent.scroll(scroller, { target: { scrollTop: 0, scrollLeft: 0 } })
+    fireEvent(window, new Event('online'))
+    await findRow('34 PG 80')
+    expect(queries.map(query => query.page)).toEqual([1, 2, 1, 2])
+    expect(document.querySelectorAll('tbody tr')[79]).toHaveClass('is-selected')
+    expect(scroller.scrollTop).toBe(1140)
+    expect(scroller.scrollLeft).toBe(220)
   })
 
   it('restores selection, filters and both scroll axes on return while refreshing the loaded range', async () => {

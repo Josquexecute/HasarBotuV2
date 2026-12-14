@@ -29,7 +29,7 @@ export function useDashboard(): UseDashboardResult {
   const [reloadToken, setReloadToken] = useState(0)
   const requestActive = useRef(false)
   const refreshVisible = useCallback(() => { if (!requestActive.current) setReloadToken(value => value + 1) }, [])
-  useVisibleRefresh(refreshVisible, source === 'api' && status === 'ok')
+  useVisibleRefresh(refreshVisible, source === 'api' && (status === 'ok' || status === 'unavailable'))
 
   const reload = useCallback(() => {
     if (source !== 'api') return

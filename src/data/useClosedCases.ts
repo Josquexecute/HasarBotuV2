@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from '../app/sessionContext'
 import type { CaseRecord } from '../types/case'
 import { createHttpCasesAdapter, HttpCasesError } from './httpAdapter'
+import { useVisibleRefresh } from './useVisibleRefresh'
 import { getConfiguredDataSource, type CasesDataPort, type DataSourceKind } from './ports'
 
 export type ClosedCasesDataStatus = 'idle' | 'loading' | 'ok' | 'unauthorized' | 'unavailable'
@@ -26,6 +27,8 @@ export function useClosedCases(suppliedPort?: CasesDataPort): UseClosedCasesResu
     setStatus('loading')
     setRequestVersion((value) => value + 1)
   }, [source])
+
+  useVisibleRefresh(reload, source === 'api' && status === 'unavailable')
 
   useEffect(() => {
     if (source !== 'api') return
