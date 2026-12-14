@@ -6,6 +6,7 @@ import { decideV1ClaimTypeFromEvidence, matchSourceFolderInsurer, parseSourcePla
 import { uuidv7 } from '@hasarbotu/database'
 import { createAuditService } from '../audit/service.js'
 import { enqueueVerifyJob } from '../agent/enqueue.js'
+import { hasPendingPlateCorrection } from './folder-management-store.js'
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 export const folderRegistrationManifestSchema = z.strictObject({
@@ -88,7 +89,9 @@ export async function planFolderRegistration(db: Queryable, organizationId: stri
     }
     // A plate is not a case identity. Existing cases require explicit reconciliation;
     // distinct source folders within this new batch may legitimately share a plate.
-    const candidate = await db.query('SELECT id::text FROM cases WHERE organization_id=$1 AND plate_normalized=$2', [organizationId, plateSearchKey(parsedName!.plate)])
+    const normalized = plateSearchKey(parsedName!.plate)
+    if (await hasPendingPlateCorrection(db, organizationId, normalized)) fail('folder_plate_correction_pending')
+    const candidate = await db.query('SELECT id::text FROM cases WHERE organization_id=$1 AND plate_normalized=$2', [organizationId, normalized])
     const candidateIds = candidate.rows.map(row => row.id as string).sort()
     if (candidateIds.length && (!folder.evidence.userIdentityDecision
       || JSON.stringify(candidateIds) !== JSON.stringify([...(folder.existingPlateCaseIds ?? [])].sort()))) fail('folder_existing_plate_requires_reconciliation')

@@ -1,7 +1,8 @@
 import { trackingSnapshotSchema, type TramerCommand } from '@hasarbotu/contracts'
 
-export async function trackingRequest(path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
-  const response = await fetch(`/api/v1/${path}`,{ credentials: 'include',...(signal ? { signal } : {}),...(body === undefined ? {} : { method: 'POST',headers: { 'content-type': 'application/json' },body: JSON.stringify(body) }) })
+export async function trackingRequest(path: string, body?: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<unknown> {
+  const response = await fetch(`/api/v1/${path}`, { credentials: 'include', ...(signal ? { signal } : {}), ...(headers ? { headers } : {}),
+    ...(body === undefined ? {} : { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
   if (!response.ok) {
     let message = 'Takip servisine ulaşılamadı.'
     try {

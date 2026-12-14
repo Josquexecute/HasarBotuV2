@@ -7,7 +7,7 @@ import { uuidv7 } from '@hasarbotu/database'
 import { createAuditService } from '../audit/service.js'
 import { enqueueVerifyJob } from '../agent/enqueue.js'
 import { resolveFileLocations } from '../storage/file-location.js'
-import { activeFolderOperations, folderManagementJoin, pendingPlateCorrection } from './folder-management-store.js'
+import { activeFolderOperations, folderManagementJoin, folderPathOwnedByAnotherCase, pendingPlateCorrection } from './folder-management-store.js'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 export const sourceFolderRelocationSchema = z.strictObject({
@@ -98,9 +98,10 @@ export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, or
     const plate = parseSourcePlateFolderName(binding.relativePath.split('/').at(-1)!)?.plate
     if (binding.plateCorrectionRequestId) {
       const request = row.management
-      if (!row.correction_pending || row.management_id !== binding.plateCorrectionRequestId || !row.is_archived
-        || row.lifecycle_status !== 'open' || binding.physicallyClosed || binding.identity.kind !== 'registered'
-        || request.sourceFolderId !== binding.sourceFolderId || request.expectedLocationVersion !== binding.previousLocation.version
+      const previousSourceFolderId = binding.identity.kind === 'registered' ? binding.sourceFolderId
+        : binding.identity.kind === 'workspace' || binding.identity.kind === 'reviewed_recreation' ? binding.identity.previousSourceFolderId : null
+      if (!row.correction_pending || row.management_id !== binding.plateCorrectionRequestId
+        || request.sourceFolderId !== previousSourceFolderId || request.expectedLocationVersion !== binding.previousLocation.version
         || request.correctedPlateNormalized === row.plate_normalized) fail('folder_relocation_plate_correction_stale')
       if (!plate || plateSearchKey(plate) !== request.correctedPlateNormalized) fail('folder_relocation_plate_mismatch')
       if ((await db.query('SELECT 1 FROM cases WHERE organization_id=$1 AND id<>$2 AND plate_normalized=$3 LIMIT 1',
@@ -118,10 +119,7 @@ export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, or
       || previous.relativePath.toLowerCase() === binding.relativePath.toLowerCase()
         && (!['reviewed_recreation', 'workspace'].includes(binding.identity.kind)
           || !('previousSourceFolderId' in binding.identity) || binding.identity.previousSourceFolderId === binding.sourceFolderId)) fail('folder_relocation_move_required')
-    if ((await db.query(`SELECT 1 FROM case_locations WHERE organization_id=$1 AND storage_root_key=$2 AND hb_folder_path_key(relative_path)=hb_folder_path_key($3) AND case_id<>$4
-      UNION ALL SELECT 1 FROM case_workspace_provisionings WHERE organization_id=$1 AND storage_root_key=$2 AND hb_folder_path_key(relative_path)=hb_folder_path_key($3) AND case_id<>$4
-      UNION ALL SELECT 1 FROM case_file_operations WHERE organization_id=$1 AND destination_storage_root_key=$2 AND hb_folder_path_key(destination_relative_path)=hb_folder_path_key($3)
-        AND case_id<>$4 AND status NOT IN ('ready','stale','cancelled')`, [organizationId, manifest.storageRootKey, binding.relativePath, binding.caseId])).rowCount) fail('folder_relocation_location_in_use')
+    if (await folderPathOwnedByAnotherCase(db, organizationId, manifest.storageRootKey, binding.relativePath, binding.caseId)) fail('folder_relocation_location_in_use')
     const registrations = (await db.query('SELECT case_id,storage_root_key,source_folder_id FROM case_folder_registrations WHERE organization_id=$1 AND (case_id=$2 OR (storage_root_key=$3 AND source_folder_id=$4)) FOR SHARE', [organizationId, binding.caseId, manifest.storageRootKey, binding.sourceFolderId])).rows
     if (binding.identity.kind === 'registered') {
       if (registrations.length !== 1 || registrations[0].case_id !== binding.caseId || registrations[0].storage_root_key !== manifest.storageRootKey || registrations[0].source_folder_id !== binding.sourceFolderId) fail('folder_relocation_registered_identity_required')
@@ -210,7 +208,7 @@ export async function applySourceFolderRelocation(pool: pg.Pool, actor: Actor,
         const request = (await client.query('SELECT actor_user_id,details FROM audit_events WHERE organization_id=$1 AND id=$2',
           [actor.organizationId, binding.plateCorrectionRequestId])).rows[0]
         const changed = await client.query(`UPDATE cases SET plate=$3,plate_normalized=$4,version=version+1,updated_at=now()
-          WHERE organization_id=$1 AND id=$2 AND version=$5 AND is_archived RETURNING version`,
+          WHERE organization_id=$1 AND id=$2 AND version=$5 RETURNING version`,
         [actor.organizationId, binding.caseId, request.details.correctedPlate, request.details.correctedPlateNormalized, binding.expectedCaseVersion])
         if (changed.rowCount !== 1) fail('folder_relocation_case_changed')
         await audit.record(client, { ...actor, action: 'case.plate_folder_corrected', entityType: 'case', entityId: binding.caseId,

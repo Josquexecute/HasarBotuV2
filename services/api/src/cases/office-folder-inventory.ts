@@ -71,7 +71,7 @@ export async function reconcileOfficeFolderInventory(pool: pg.Pool, input: Autom
       // Only this reconciler's archives may be automatically restored.
       if (row.management_disposition === 'removed'
         || row.is_archived && !row.previous_inventory?.managedArchive && row.management_disposition !== 'recovery_requested') continue
-      if (row.is_archived && (row.correction_pending || row.correction_applied && row.verification_status !== 'verified')) {
+      if (row.correction_pending || row.correction_applied && row.verification_status !== 'verified') {
         result.inventoryDeferred++
         continue
       }

@@ -37,6 +37,7 @@ export const folderManagementDecisionSchema = z.discriminatedUnion('action', [
   z.strictObject({ ...folderManagementDecisionFields, action: z.enum(['remove', 'recover', 'dispute']) }),
   z.strictObject({ ...folderManagementDecisionFields, action: z.literal('correct_plate'),
     expectedLocationVersion: z.number().int().positive(),
+    renameFolder: z.literal(true).optional(),
     correctedPlate: z.string().trim().max(32).transform(value => value.toUpperCase().replace(/[\s-]+/g, ''))
       .pipe(z.string().regex(turkishPlate)).transform(value => value.replace(turkishPlate, '$1 $2 $3')),
   }),
@@ -56,6 +57,7 @@ export const folderManagementResponseSchema = z.strictObject({
     disposition: z.enum(['removed', 'recovery_requested']).nullable(),
     explanation: z.string().nullable(),
     hasActiveOperations: z.boolean(),
+    pendingCorrectedPlate: z.string().nullable().optional(),
     documentCount: z.number().int().nonnegative(),
     noteCount: z.number().int().nonnegative(),
     registeredIdentity: z.enum(['workspace', 'pcloud']).nullable().optional(),

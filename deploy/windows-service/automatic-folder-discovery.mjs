@@ -28,7 +28,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     ? (await load('services/api/dist/cases/office-folder-inventory.js')).reconcileOfficeFolderInventory : undefined
   const { planSourceFolderRelocation, applySourceFolderRelocation, readTrackedFolderIdentity, readWorkspaceFolderIdentity } = await load('services/api/dist/cases/source-folder-relocation.js')
   const { completeFolderChecks, hasFolderCheckRequestedDuringScan } = await load('services/api/dist/cases/folder-recovery-store.js')
-  const { folderManagementJoin, pendingPlateCorrection, plateCorrectionIssue } = await load('services/api/dist/cases/folder-management-store.js')
+  const { folderManagementJoin, pendingPlateCorrection, plateCorrectionIssue, renameRequestedPlateFolder } = await load('services/api/dist/cases/folder-management-store.js')
   const { createAuditService } = await load('services/api/dist/audit/service.js')
   const audit = createAuditService()
   const { readV1Sidecar } = await load('services/api/dist/v1-import/store.js')
@@ -58,6 +58,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     await rename(temporary, config.statusFile)
     // Paths, names and credentials stay in the administrator-owned configuration.
     const log = JSON.stringify({ status: status.status, ...(status.code === undefined ? {} : { code: status.code }), created: status.created ?? 0, deferred: status.deferred ?? 0, relocated: status.relocated ?? 0, relocationDeferred: status.relocationDeferred ?? 0,
+      ...(status.plateFoldersRenamed === undefined ? {} : { plateFoldersRenamed: status.plateFoldersRenamed }),
       ...(status.visibilityIntegrity ? { visibilityIntegrity: status.visibilityIntegrity } : {}),
       ...(status.archived === undefined ? {} : { archived: status.archived, restored: status.restored, statusUpdated: status.statusUpdated, inventoryDeferred: status.inventoryDeferred }) })
     if (log !== lastLogStatus || status.created) { onStatus?.(log); lastLogStatus = log }
@@ -80,6 +81,34 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   async function oldPathAbsent(relativePath) {
     try { await safeDirectory(relativePath); return false }
     catch (error) { if (error.code === 'ENOENT') return true; throw error }
+  }
+  async function renamePlateFolder(row, folder, sourceFolderId) {
+    const plate = row.plate_normalized.toUpperCase()
+    if (!/^[\p{L}\p{N}]+$/u.test(plate)) throw new Error('folder_relocation_plate_target_missing')
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${[...plate].join('[\\s-]*')}(?![\\p{L}\\p{N}])`, 'giu')
+    const occurrences = [...folder.folderName.matchAll(pattern)]
+    if (occurrences.length !== 1) throw new Error('folder_relocation_plate_target_missing')
+    const [oldPlate] = occurrences, newPlate = /\s/u.test(oldPlate[0]) ? row.corrected_plate : plateSearchKey(row.corrected_plate)
+    const name = folder.folderName.slice(0, oldPlate.index) + newPlate + folder.folderName.slice(oldPlate.index + oldPlate[0].length)
+    if (plateSearchKey(parseSourcePlateFolderName(name)?.plate ?? '') !== plateSearchKey(row.corrected_plate)) {
+      throw new Error('folder_relocation_plate_target_missing')
+    }
+    const targetPath = row.relative_path.slice(0, row.relative_path.lastIndexOf('/') + 1) + name
+    await renameRequestedPlateFolder(pool, policy.organizationId, policy.storageRootKey, row.plate_correction_request_id,
+      sourceFolderId, row.relative_path, targetPath, async () => {
+        const source = await safeDirectory(row.relative_path)
+        const ids = await resolveIds([folder, { relativePath: targetPath }])
+        if (String(ids.get(row.relative_path)) !== sourceFolderId) throw new Error('source_changed')
+        const target = join(dirname(source), name)
+        const existing = await lstat(target).catch(error => { if (error.code !== 'ENOENT') throw error })
+        if (existing || ids.get(targetPath) != null) throw new Error('folder_relocation_rename_conflict')
+        // Windows rename rejects an existing destination directory even if it appears after the check.
+        try { await rename(source, target) }
+        catch (error) {
+          if (!['EACCES','EPERM','EBUSY','EEXIST','ENOTEMPTY','EINVAL','ENOSYS','ENOENT'].includes(error.code)) throw error
+          throw new Error('folder_relocation_rename_failed')
+        }
+      })
   }
   async function trackedContinuity(folder, identity, previousPath) {
     if (!config.attestationStoreDirectory) return undefined
@@ -172,10 +201,12 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       }
       if (!row && workspaceId) {
         row = (await pool.query(`SELECT c.id AS case_id,c.version AS case_version,c.lifecycle_status,
-          l.id AS location_id,l.relative_path,l.version AS location_version,r.source_folder_id
+          l.id AS location_id,l.relative_path,l.version AS location_version,r.source_folder_id,
+          CASE WHEN ${pendingPlateCorrection} THEN m.id END plate_correction_request_id
           FROM case_workspace_provisionings w JOIN cases c ON c.organization_id=w.organization_id AND c.id=w.case_id
           JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id AND l.storage_root_key=w.storage_root_key
           JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id AND r.storage_root_key=w.storage_root_key
+          ${folderManagementJoin}
           WHERE w.organization_id=$1 AND w.id=$2 AND w.storage_root_key=$3 AND w.status='ready'`,
         [policy.organizationId, workspaceId, policy.storageRootKey])).rows[0]
         if (row) workspaceIdentity = { kind: 'workspace', workspaceId, previousSourceFolderId: row.source_folder_id }
@@ -308,9 +339,10 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         if (new Set(cloudIds).size !== cloudIds.length) throw new Error('automatic_folder_duplicate_inventory')
         const baseline = new Set(policy.baselineSourceFolderIds)
         const registered = new Map((await pool.query(`SELECT r.source_folder_id,c.id AS case_id,c.version AS case_version,c.lifecycle_status,
-          l.id AS location_id,l.relative_path,l.version AS location_version,
+          l.id AS location_id,l.relative_path,l.version AS location_version,c.plate_normalized,
           CASE WHEN ${pendingPlateCorrection} THEN m.id END plate_correction_request_id,
           CASE WHEN ${pendingPlateCorrection} THEN ${plateCorrectionIssue} END plate_correction_issue,
+          m.details->>'correctedPlate' AS corrected_plate,m.details->>'renameFolder'='true' AS rename_folder,
           EXISTS(SELECT 1 FROM case_file_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id AND o.status NOT IN ('ready','failed','stale','cancelled')) AS operation_active
           FROM case_folder_registrations r JOIN cases c ON c.organization_id=r.organization_id AND c.id=r.case_id
           JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id AND l.storage_root_key=r.storage_root_key
@@ -330,23 +362,6 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         }
         const duplicateMarkers = new Set([...markerCounts].filter(([, count]) => count > 1).map(([marker]) => marker))
         const moves = await reconcileMoves(moveInventory, ids, registered, markers, duplicateMarkers)
-        if (config.officeInventoryOnly && moveInventory.length && cloudIds.length === moveInventory.length) {
-          const pending = [...registered].filter(([, row]) => row.plate_correction_request_id)
-          if (pending.length) {
-            const pathsById = new Map([...ids].map(([path, sourceId]) => [String(sourceId), path]))
-            const issues = new Map(moves.relocationIssues.map(issue => [issue.sourceFolderId, issue.code]))
-            for (const [sourceId, row] of pending) {
-              const path = pathsById.get(sourceId)
-              const reason = issues.get(sourceId) ?? (!path ? 'folder_relocation_cloud_identity_missing'
-                : pathKey(path) === pathKey(row.relative_path) ? 'folder_relocation_plate_target_missing' : undefined)
-              if (reason && reason !== row.plate_correction_issue) await audit.record(pool, {
-                organizationId: policy.organizationId, actorUserId: policy.actorUserId,
-                action: 'case.plate_correction_deferred', entityType: 'case', entityId: row.case_id,
-                details: { correctionRequestId: row.plate_correction_request_id, reason },
-              })
-            }
-          }
-        }
         const observations = [], seen = new Set()
         let waitingForCloudIdentity = 0, settling = 0
         for (const folder of discovered) {
@@ -387,19 +402,47 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           } else inventory = { inventorySettling: true }
           previousInventoryHash = currentHash
         }
-        settlingPending = !!(settling || moves.relocationSettling || inventory.inventorySettling)
+        let plateFoldersRenamed = 0, plateCorrectionsDeferred = 0
+        if (config.officeInventoryOnly && moveInventory.length && cloudIds.length === moveInventory.length) {
+          const foldersById = new Map(moveInventory.map(folder => [String(ids.get(folder.relativePath)), folder]))
+          const issues = new Map(moves.relocationIssues.map(issue => [issue.sourceFolderId, issue.code]))
+          for (const [sourceId, row] of registered) {
+            if (signal?.aborted || !row.plate_correction_request_id) continue
+            const folder = foldersById.get(sourceId)
+            const unchanged = folder && pathKey(folder.relativePath) === pathKey(row.relative_path)
+            let reason = issues.get(sourceId) ?? (!folder ? 'folder_relocation_cloud_identity_missing'
+              : unchanged ? 'folder_relocation_plate_target_missing' : undefined)
+            if (unchanged && row.rename_folder) {
+              try { await renamePlateFolder(row, folder, sourceId); plateFoldersRenamed++; continue }
+              catch (error) {
+                if (!['source_changed','source_unavailable','folder_relocation_plate_target_missing', 'folder_relocation_rename_conflict',
+                  'folder_relocation_rename_failed','folder_relocation_plate_correction_stale','folder_relocation_operation_active',
+                  'folder_relocation_plate_in_use','folder_relocation_location_in_use'].includes(error.message)) throw error
+                reason = error.message
+              }
+            }
+            if (!reason) continue
+            plateCorrectionsDeferred++
+            if (reason !== row.plate_correction_issue) await audit.record(pool, {
+              organizationId: policy.organizationId, actorUserId: policy.actorUserId,
+              action: 'case.plate_correction_deferred', entityType: 'case', entityId: row.case_id,
+              details: { correctionRequestId: row.plate_correction_request_id, reason },
+            })
+          }
+        }
+        settlingPending = !!(settling || moves.relocationSettling || inventory.inventorySettling || plateFoldersRenamed)
         if (Date.now() - lastIntegrityCheck >= 300_000) {
           visibilityIntegrity = await inspectCaseListIntegrity(pool, policy.organizationId)
           lastIntegrityCheck = Date.now()
         }
         if (!settlingPending) await completeFolderChecks(pool, policy, scanStartedAt, {
           repaired: moves.relocated + (inventory.restored ?? 0),
-          remaining: summary.deferred + moves.relocationDeferred + waitingForCloudIdentity + (inventory.inventoryDeferred ?? 0),
+          remaining: summary.deferred + moves.relocationDeferred + waitingForCloudIdentity + (inventory.inventoryDeferred ?? 0) + plateCorrectionsDeferred,
         })
-        await saveStatus({ status: summary.deferred || moves.relocationDeferred || waitingForCloudIdentity || inventory.inventoryDeferred || visibilityIntegrity?.status !== 'PASS' ? 'ATTENTION' : 'PASS', ...summary, ...moves, ...inventory, visibilityIntegrity,
+        await saveStatus({ status: summary.deferred || moves.relocationDeferred || waitingForCloudIdentity || inventory.inventoryDeferred || plateCorrectionsDeferred || visibilityIntegrity?.status !== 'PASS' ? 'ATTENTION' : 'PASS', ...summary, ...moves, ...inventory, visibilityIntegrity,
           scanDurationMs: Date.now() - Date.parse(scanStartedAt),
           discovered: discovered.length, registeredMoveScanFolders: config.trackRegisteredMoves ? moveInventory.length : 0,
-          waitingForCloudIdentity, settling, watching: !!watcher, ...(watchErrorCode ? { watchErrorCode } : {}), sourceReadOnly: true, defaultCaseType: null })
+          waitingForCloudIdentity, settling, plateFoldersRenamed, watching: !!watcher, ...(watchErrorCode ? { watchErrorCode } : {}), sourceReadOnly: plateFoldersRenamed === 0, defaultCaseType: null })
       } catch (error) {
         previousInventoryHash = undefined
         // Inventory verifiers raise these expected source races as Error(message).

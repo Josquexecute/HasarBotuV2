@@ -41,7 +41,7 @@ const expectedFailures = new Set([
   'folder_workspace_identity_unknown', 'folder_workspace_pending', 'folder_workspace_location_changed',
   'folder_identity_owner_conflict', 'folder_location_identity_unproven', 'folder_workspace_reserved',
   'folder_existing_plate_requires_reconciliation',
-  'folder_nonstandard_plate_requires_review',
+  'folder_nonstandard_plate_requires_review', 'folder_plate_correction_pending',
 ])
 
 /** Authorized recurring creation; old folders, case fields and V1 history are never rewritten. */

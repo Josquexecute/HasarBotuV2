@@ -46,7 +46,8 @@ export function FolderRecovery() {
   useEffect(() => () => controller.current?.abort(), [])
 
   const load = async (plate: string, signal: AbortSignal, audit = archiveAudit, after?: string) => folderManagementResponseSchema.parse(await trackingRequest(
-    'administration/folder-management?' + new URLSearchParams(audit ? { archiveAudit: 'true', ...(after ? { after } : {}) } : { search: plate, includeRemoved: String(includeRemoved) }), undefined, signal))
+    'administration/folder-management?' + new URLSearchParams(audit ? { archiveAudit: 'true', ...(after ? { after } : {}) }
+      : { search: plate, includeRemoved: String(includeRemoved) }), undefined, signal, { 'x-hasarbotu-plate-correction': '1' }))
 
   async function scan(plate: string, audit: boolean, signal: AbortSignal) {
     const requested = folderCheckSchema.parse(await trackingRequest('administration/folder-recovery/check', {}, signal))
@@ -107,7 +108,8 @@ export function FolderRecovery() {
     const nextPlate = correctedPlate.trim()
     if (decision.action === 'correct_plate' && (!expectedLocationVersion || !nextPlate)) return
     const payload: FolderManagementDecision = decision.action === 'correct_plate'
-      ? { ...fields, action: decision.action, expectedLocationVersion: expectedLocationVersion!, correctedPlate: nextPlate }
+      ? { ...fields, action: decision.action, expectedLocationVersion: expectedLocationVersion!, correctedPlate: nextPlate,
+        ...(decision.item.pendingCorrectedPlate !== undefined ? { renameFolder: true as const } : {}) }
       : { ...fields, action: decision.action, expectedLocationVersion }
     const scanForMissingFolder = decision.action === 'dispute' && reason === 'missing_folder'
     const current = new AbortController()
@@ -120,8 +122,14 @@ export function FolderRecovery() {
       setDecision(null); setData(null)
       if (decision.action === 'correct_plate') {
         setSearch(nextPlate); setArchiveAudit(false)
-        setNotice('Plaka düzeltme isteği kaydedildi. Ofis taraması aynı klasörü doğruladıktan sonra kayıt açılır. Sonucu Bul ile yenileyebilir veya Kontrol et ve düzelt ile tarama isteyebilirsiniz.')
+        setNotice('Plaka düzeltme isteği kaydedildi. Ofis taraması klasörün kimliğini doğrulayınca plaka ve klasör bağlantısı güncellenir. Sonucu Bul ile yenileyebilirsiniz.')
         setData(await load(nextPlate, current.signal, false))
+        return
+      }
+      if (decision.item.pendingCorrectedPlate && decision.action === 'dispute') {
+        setSearch(decision.item.plate); setArchiveAudit(false)
+        setNotice('Plaka düzeltme isteği iptal edildi. Kayıtlı klasörün yeniden doğrulaması sıraya alındı.')
+        setData(await load(decision.item.plate, current.signal, false))
         return
       }
       if (scanForMissingFolder) {
@@ -192,14 +200,17 @@ export function FolderRecovery() {
           {item.archived && <p>Arşivdeki dosya, klasörü doğrulanarak geri getirildikten sonra açılabilir.</p>}
           {item.hasActiveOperations && <p>Devam eden klasör veya fotoğraf işlemi var; kayıt değişiklikleri tamamlanmasını bekler.</p>}
           <div className="folder-recovery__actions">
-          {item.disposition !== 'removed' && <>
+          {!item.pendingCorrectedPlate && item.disposition !== 'removed' && <>
             <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations || !item.relativePath} onClick={() => choose(item, 'dispute')}>Kayıtlı klasörü yeniden doğrula</button>
             <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'remove')}>Bottan kaldır</button>
           </>}
-          {item.archived && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'recover')}>{item.disposition === 'removed' ? 'Kaldırmayı geri al' : 'Doğrulayarak geri getir'}</button>}
-          {item.archived && item.lifecycleStatus === 'open' && item.disposition !== 'removed' && item.sourceFolderId && item.locationVersion
+          {item.archived && !item.pendingCorrectedPlate && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations} onClick={() => choose(item, 'recover')}>{item.disposition === 'removed' ? 'Kaldırmayı geri al' : 'Doğrulayarak geri getir'}</button>}
+          {!item.pendingCorrectedPlate && (item.pendingCorrectedPlate !== undefined || item.archived && item.lifecycleStatus === 'open')
+            && item.disposition !== 'removed' && item.sourceFolderId && item.locationVersion
             && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations}
               onClick={() => choose(item, 'correct_plate')}>Plakayı düzelt ve klasörü bağla</button>}
+          {item.pendingCorrectedPlate && <button type="button" className="button button--secondary" disabled={busy || item.hasActiveOperations}
+            onClick={() => choose(item, 'dispute')}>Plaka düzeltme isteğini iptal et</button>}
           </div>
         </details></td>
       </tr>)}</tbody>
@@ -207,11 +218,14 @@ export function FolderRecovery() {
     {data && data.items.length > 0 && <p className="folder-recovery__message">Durum son kayıtlı doğrulamayı gösterir. Aynı plakalı kayıtları dosya numarasıyla ayırt edin.</p>}
     {decision && <ModalFrame labelledBy="folder-decision-title" onClose={() => setDecision(null)} busy={busy} role="alertdialog">
       <form onSubmit={event => { event.preventDefault(); void saveDecision() }}>
-        <header className="modal-header"><h2 id="folder-decision-title">{decision.action === 'correct_plate' ? 'Plakayı düzelt ve klasörü bağla'
+        <header className="modal-header"><h2 id="folder-decision-title">{decision.item.pendingCorrectedPlate ? 'Plaka düzeltme isteğini iptal et' : decision.action === 'correct_plate' ? 'Plakayı düzelt ve klasörü bağla'
           : decision.action === 'remove' ? 'Kaydı bottan kaldır' : decision.action === 'recover' ? 'Doğrulayarak geri getirme izni ver' : 'Kayıtlı klasörü yeniden doğrula'}</h2></header>
         <div className="modal-body">
           <p><strong>{decision.item.plate} · {decision.item.officeNumber}</strong><br />{decision.item.relativePath ?? 'Klasör bağlantısı yok'}</p>
-          <p>{decision.action === 'correct_plate' ? 'Ruhsattaki plakayı girin. Mevcut ofis klasörünün adı doğru plakayı taşımalı. Bot aynı pCloud klasörünü doğrulayınca dosyayı geri getirir.'
+          <p>{decision.item.pendingCorrectedPlate ? 'Kayıtlı klasör yeniden doğrulanır. pCloud klasörünün adı değiştiyse yeni bir düzeltme isteğiyle devam edebilirsiniz.'
+            : decision.action === 'correct_plate' ? (decision.item.pendingCorrectedPlate === undefined
+              ? 'Ruhsattaki doğru plakayı girin. Bot klasörün yeni adını ve pCloud kimliğini doğrulayınca dosya kaydını günceller.'
+              : 'Ruhsattaki doğru plakayı girin. Bot pCloud klasörünün kimliğini doğrular, gerekirse aynı klasörün adını değiştirir ve dosya kaydını günceller.')
             : decision.action === 'remove' ? 'Yalnız bu kayıt tüm normal bot listelerinden kaldırılır ve tarama ile kendiliğinden geri gelmez. Diskteki klasörler, belgeler, notlar ve denetim geçmişi korunur. Kaldırılanları göstererek geri alabilirsiniz.'
             : decision.action === 'recover' ? 'Kayıt, klasör kimliği doğrulanana kadar arşivde kalır. Ardından Kontrol et ve düzelt işlemini çalıştırın. Kapalı dosyanın iş durumu bu izinle değiştirilmez.'
               : reason === 'missing_folder'
