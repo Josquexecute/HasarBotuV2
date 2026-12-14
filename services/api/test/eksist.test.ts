@@ -144,6 +144,7 @@ describeDb('case workspace provisioning (gerçek PostgreSQL + sentetik geçici f
     return app.inject({ method: 'POST', url: '/api/v1/cases/quick-create', headers: { cookie, 'idempotency-key': key }, payload })
   }
   const manual = { case: { caseType: 'traffic', plate: '34 TR 2491', notificationDate: '2026-09-19', lossDate: '2026-09-17' }, storageRootKey: 'test-primary' }
+
   it('does not publish contradictory body fields as authoritative calculator defaults', async () => {
     const src = await source('Talep İşlem Ref No: body-conflict\nPlaka: 034 - AB1234\nKasa Tipi: Sedan\nKasa Tipi: SUV')
     const response = await quick({ ...manual, source: { id: src.id, reference: 'body-conflict' } })
@@ -349,6 +350,26 @@ describeDb('case workspace provisioning (gerçek PostgreSQL + sentetik geçici f
     await runOnce(agentClient, agentConfig)
   })
 
+  it('opens an imported foreign-plate notice, creates its folder and finds the case in search', async () => {
+    const src = await source('Talep İşlem Ref No: DE-FOREIGN-PLATE\nÜrün: Trafik\nPlaka: B-AB 1234')
+    const response = await quick({ ...manual, case: { ...manual.case, plate: 'B-AB 1234' }, source: { id: src.id, reference: 'DE-FOREIGN-PLATE' } })
+    expect(response.statusCode).toBe(202)
+    const { case: item, provisioning } = response.json()
+    expect(item.plate).toBe('B-AB 1234')
+    expect(provisioning.relativePath).toBe('2026 OFİS/_EKSİK DOSYALAR/PLAKA - BAB1234')
+    const jobId = (await pool.query('SELECT id FROM jobs WHERE target_id=$1', [provisioning.id])).rows[0].id
+    let processed = false
+    for (let index = 0; index < 8 && !processed; index++) {
+      const result = await runOnce(agentClient, agentConfig)
+      if (result.kind === 'reported' && result.jobId === jobId) {
+        expect(result.reported.status).toBe('succeeded')
+        processed = true
+      }
+    }
+    expect(processed).toBe(true)
+    for (const directory of provisioning.requiredSubdirectories) await access(join(root, provisioning.relativePath, directory))
+    expect((await app.inject({ url: '/api/v1/cases?search=BAB1234', headers: { cookie: cookieA } })).body).toContain(item.id)
+  })
 
 })
 

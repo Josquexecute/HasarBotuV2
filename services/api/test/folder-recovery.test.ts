@@ -12,6 +12,7 @@ import { reconcileOfficeFolderInventory } from '../src/cases/office-folder-inven
 const testUrl = process.env.TEST_DATABASE_URL
 describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreSQL)', () => {
   let pool: pg.Pool, app: FastifyInstance, org: string, admin: string, adminCookie: string, readerCookie: string, foreignCookie: string
+  let creator: { id: string; cookie: string }, otherWriterCookie: string
   let sequence = 100
   const actor = () => ({ organizationId: org, actorUserId: admin, requestId: 'workspace-recovery-test' })
   beforeAll(async () => {
@@ -37,11 +38,34 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     const owner = await user(org, 'admin'); admin = owner.id; adminCookie = owner.cookie
     await pool.query("INSERT INTO user_roles(user_id,role_id) SELECT $1,id FROM roles WHERE code IN ('expert','case_manager')", [admin])
     readerCookie = (await user(org, 'read_only')).cookie
+    creator = await user(org, 'secretary')
+    otherWriterCookie = (await user(org, 'secretary')).cookie
     const other = uuidv7()
     await pool.query("INSERT INTO organizations(id,code,name) VALUES($1,'foreign-recovery','Synthetic')", [other])
     foreignCookie = (await user(other, 'admin')).cookie
   }, 60_000)
   afterAll(async () => { await app?.close(); await pool?.end() })
+
+  it('allows the original case creator to correct a foreign plate and denies other office users', async () => {
+    const create = await app.inject({ method: 'POST', url: '/api/v1/cases', headers: { cookie: creator.cookie, 'idempotency-key': uuidv7() },
+      payload: { caseType: 'traffic', plate: '34 COR 123' } })
+    expect(create.statusCode).toBe(201)
+    const { id, version } = create.json().case
+    const url = `/api/v1/cases/${id}/plate-correction`
+    const state = await app.inject({ url, headers: { cookie: creator.cookie } })
+    expect(state.json().correction).toMatchObject({ version, locationVersion: null, availability: 'ready' })
+    const payload = { action: 'correct_plate', correctedPlate: 'W / 12345', explanation: 'Registration checked', expectedVersion: version, expectedLocationVersion: null }
+    const correct = (cookie: string) => app.inject({ method: 'POST', url, headers: { cookie }, payload })
+    expect((await correct(otherWriterCookie)).statusCode).toBe(404)
+    expect((await correct(foreignCookie)).statusCode).toBe(404)
+    expect((await correct(readerCookie)).statusCode).toBe(403)
+    expect((await app.inject({ url, headers: { cookie: otherWriterCookie } })).json()).toEqual({ correction: null })
+    expect((await correct(creator.cookie)).statusCode).toBe(204)
+    expect((await correct(creator.cookie)).statusCode).toBe(409)
+    expect((await pool.query('SELECT plate_normalized FROM cases WHERE id=$1', [id])).rows[0]).toEqual({ plate_normalized: 'W12345' })
+    expect((await app.inject({ url: '/api/v1/cases?search=W-12345', headers: { cookie: creator.cookie } })).body).toContain(id)
+    expect((await app.inject({ url: '/api/v1/cases?search=34COR123', headers: { cookie: creator.cookie } })).body).not.toContain(id)
+  })
 
   async function fixture() {
     const plate = `34WKS${++sequence}`, path = '2026 OFİS/_EKSİK DOSYALAR/' + plate
@@ -139,7 +163,8 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     const payload = { ...removal(), action: 'correct_plate', reason: 'wrong_link', correctedPlate: plate }
     expect((await decision(caseId, payload, readerCookie)).statusCode).toBe(403)
     expect((await decision(caseId, payload, foreignCookie)).statusCode).toBe(404)
-    expect((await decision(caseId, { ...payload, correctedPlate: '998WKS123' })).statusCode).toBe(400)
+    expect((await decision(caseId, { ...payload, correctedPlate: '998WKS123' })).statusCode).toBe(409)
+    expect((await decision(caseId, { ...payload, correctedPlate: '---' })).statusCode).toBe(400)
     expect((await decision(caseId, payload)).statusCode).toBe(204)
     expect((await decision(caseId, payload)).statusCode).toBe(409)
     expect((await management(plate)).json().items).toEqual([expect.objectContaining({ caseId, archived: true, disposition: 'recovery_requested' })])

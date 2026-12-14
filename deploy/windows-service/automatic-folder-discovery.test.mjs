@@ -287,12 +287,13 @@ test('real background scans discover folders, follow stable identity moves and r
       FROM cases c JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1`, [manualCaseId])).rows[0]
     await writeFile(join(source, correctedPath, 'notice.txt'), 'Synthetic notice')
     assert.equal(await decideFolderManagement(pool, { organizationId: org, actorUserId: admin, requestId: 'automatic-plate-correction' }, manualCaseId,
-      { ...autoVersions, action: 'correct_plate', correctedPlate: '02 OWN 123', renameFolder: true, reason: 'wrong_link', explanation: 'Synthetic registration checked' }), 'ok')
-    const autoPath = '2026 OFİS/_EKSİK DOSYALAR/02OWN123'
+      { ...autoVersions, action: 'correct_plate', correctedPlate: 'B-AB 1234', renameFolder: true, reason: 'wrong_link', explanation: 'Synthetic registration checked' }), 'ok')
+    const autoName = 'PLAKA - BAB1234'
+    const autoPath = '2026 OFİS/_EKSİK DOSYALAR/' + autoName
     await mkdir(join(source, autoPath))
     await writeFile(join(source, autoPath, 'other.txt'), 'Existing destination')
     // Add the occupied name to both filesystem and cloud inventories.
-    sqlite.prepare('INSERT INTO folder VALUES(201,116,?)').run('02OWN123')
+    sqlite.prepare('INSERT INTO folder VALUES(201,116,?)').run(autoName)
     assert.equal((await officeCycle('ATTENTION')).plateFoldersRenamed, 0)
     assert.equal((await pool.query('SELECT count(*)::int n FROM cases')).rows[0].n, caseCount)
     assert.equal(await readFile(join(source, autoPath, 'other.txt'), 'utf8'), 'Existing destination')
@@ -305,11 +306,11 @@ test('real background scans discover folders, follow stable identity moves and r
     assert.equal(await readFile(join(source, autoPath, 'notice.txt'), 'utf8'), 'Synthetic notice')
     await assert.rejects(readFile(join(source, correctedPath, 'notice.txt')), { code: 'ENOENT' })
     // Model pCloud independently observing the rename and retaining the folder ID.
-    sqlite.prepare('UPDATE folder SET name=? WHERE id=200').run('02OWN123')
+    sqlite.prepare('UPDATE folder SET name=? WHERE id=200').run(autoName)
     assert.equal((await officeCycle('ATTENTION')).relocated, 1)
     assert.deepEqual((await pool.query(`SELECT plate_normalized,is_archived,relative_path,verification_status FROM cases c
       JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1`, [manualCaseId])).rows[0],
-    { plate_normalized: '02OWN123', is_archived: false, relative_path: autoPath, verification_status: 'pending' })
+    { plate_normalized: 'BAB1234', is_archived: false, relative_path: autoPath, verification_status: 'pending' })
     await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [manualCaseId])
     assert.equal((await officeCycle()).relocated, 0)
     // Legacy workspaces had no UUID marker or cloud registration before being moved.

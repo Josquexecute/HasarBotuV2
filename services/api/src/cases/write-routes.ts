@@ -32,7 +32,7 @@ const CREATE_SCOPE = 'cases.create'
  * ve `read_only` rolü dahi dosya oluşturabiliyordu (gerçek Dosyalar UAT'ında
  * bulunan kusur).
  */
-const WRITE_ROLES = ['admin', 'expert', 'case_manager', 'secretary', 'accounting'] as const satisfies readonly RoleCode[]
+export const CASE_WRITE_ROLES = ['admin', 'expert', 'case_manager', 'secretary', 'accounting'] as const satisfies readonly RoleCode[]
 
 function sendValidation(reply: FastifyReply, requestId: string, path: string, code: string): void {
   void reply.code(400).send(
@@ -62,7 +62,7 @@ export function registerCasesWriteRoutes(app: FastifyInstance, options: CasesWri
 
   app.post(CASES_ROUTE, async (request, reply) => {
     const requestId = String(request.id)
-    const session = await requireAnyRole(authStore, request, reply, WRITE_ROLES)
+    const session = await requireAnyRole(authStore, request, reply, CASE_WRITE_ROLES)
     if (session === undefined) return
 
     const keyHeader = request.headers[IDEMPOTENCY_KEY_HEADER]
@@ -127,7 +127,7 @@ export function registerCasesWriteRoutes(app: FastifyInstance, options: CasesWri
 
   app.patch(CASE_DETAIL_ROUTE, async (request, reply) => {
     const requestId = String(request.id)
-    const session = await requireAnyRole(authStore, request, reply, WRITE_ROLES)
+    const session = await requireAnyRole(authStore, request, reply, CASE_WRITE_ROLES)
     if (session === undefined) return
 
     const params = caseDetailParamsSchema.safeParse(request.params)

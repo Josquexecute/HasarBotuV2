@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { idSchema, relativePathSchema } from '../common/primitives.js'
+import { parsePlateNumber } from '@hasarbotu/domain'
+import { idSchema, plateNumberSchema, relativePathSchema } from '../common/primitives.js'
 
 export const folderRecoveryQuerySchema = z.strictObject({ search: z.string().trim().min(1).max(120) })
 export const folderCheckSchema = z.strictObject({
@@ -32,16 +33,33 @@ const folderManagementDecisionFields = {
   reason: z.enum(['missing_folder', 'duplicate', 'wrong_link', 'other']),
   explanation: z.string().trim().min(3).max(1000),
 }
-const turkishPlate = /^(0[1-9]|[1-7][0-9]|8[01])([A-Z]{1,3})([0-9]{2,4})$/
+const correctedPlateSchema = plateNumberSchema.transform(value => {
+  const plate = parsePlateNumber(value)
+  return plate.ok ? String(plate.value) : z.NEVER
+})
 export const folderManagementDecisionSchema = z.discriminatedUnion('action', [
   z.strictObject({ ...folderManagementDecisionFields, action: z.enum(['remove', 'recover', 'dispute']) }),
   z.strictObject({ ...folderManagementDecisionFields, action: z.literal('correct_plate'),
-    expectedLocationVersion: z.number().int().positive(),
     renameFolder: z.literal(true).optional(),
-    correctedPlate: z.string().trim().max(32).transform(value => value.toUpperCase().replace(/[\s-]+/g, ''))
-      .pipe(z.string().regex(turkishPlate)).transform(value => value.replace(turkishPlate, '$1 $2 $3')),
+    correctedPlate: correctedPlateSchema,
   }),
 ])
+export const casePlateCorrectionCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ expectedVersion: folderManagementDecisionFields.expectedVersion,
+    expectedLocationVersion: folderManagementDecisionFields.expectedLocationVersion, explanation: folderManagementDecisionFields.explanation,
+    action: z.literal('correct_plate'), correctedPlate: correctedPlateSchema }),
+  z.strictObject({ expectedVersion: folderManagementDecisionFields.expectedVersion,
+    expectedLocationVersion: z.number().int().positive(), explanation: folderManagementDecisionFields.explanation,
+    action: z.literal('cancel') }),
+])
+export const casePlateCorrectionStateSchema = z.strictObject({ correction: z.strictObject({
+  version: folderManagementDecisionFields.expectedVersion,
+  locationVersion: folderManagementDecisionFields.expectedLocationVersion,
+  availability: z.enum(['ready', 'pending', 'waiting_for_folder', 'busy']),
+  plate: plateNumberSchema,
+  pendingPlate: plateNumberSchema.nullable(),
+  issue: z.string().nullable(),
+}).nullable() })
 export const folderManagementResponseSchema = z.strictObject({
   items: z.array(folderRecoveryResponseSchema.shape.items.element.extend({
     version: z.number().int().positive(),

@@ -1,7 +1,7 @@
 import type pg from 'pg'
 import { uuidv7 } from '@hasarbotu/database'
 import { parsePlateNumber, plateSearchKey } from '@hasarbotu/domain'
-import { folderManagementResponseSchema, type FolderManagementDecision } from '@hasarbotu/contracts'
+import { casePlateCorrectionStateSchema, folderManagementResponseSchema, type FolderManagementDecision } from '@hasarbotu/contracts'
 import { createAuditService } from '../audit/service.js'
 import { withTransaction } from '../db/executor.js'
 import { latestCheck } from './folder-recovery-store.js'
@@ -17,6 +17,18 @@ export const pendingPlateCorrection = `(m.details->>'action'='correct_plate' AND
 export const plateCorrectionIssue = `(SELECT a.details->>'reason' FROM audit_events a
   WHERE a.organization_id=c.organization_id AND a.resource_id=c.id::text AND a.action='case.plate_correction_deferred'
     AND a.details->>'correctionRequestId'=m.id::text ORDER BY occurred_at DESC,id DESC LIMIT 1)`
+const plateCorrectionIssueMessage = `CASE ${plateCorrectionIssue}
+  WHEN 'folder_relocation_plate_target_missing' THEN 'Klasör adı doğru plakayla eşleşmiyor.'
+  WHEN 'folder_relocation_cloud_identity_missing' THEN 'Kayıtlı klasör kimliği pCloud’da bulunamadı. Klasörün yerini ve eşitlemesini kontrol edin.'
+  WHEN 'folder_relocation_plate_mismatch' THEN 'Bulunan klasörün adı doğru plakayla eşleşmiyor.'
+  WHEN 'folder_relocation_plate_in_use' THEN 'Doğru plaka başka bir ofis kaydında bulunuyor.'
+  WHEN 'folder_relocation_location_in_use' THEN 'Hedef klasör başka bir kayda bağlı veya ayrılmış.'
+  WHEN 'folder_relocation_rename_conflict' THEN 'Yeni klasör adı kullanımda. Mevcut klasörleri karşılaştırın.'
+  WHEN 'folder_relocation_rename_failed' THEN 'pCloud klasör adını değiştiremedi. Klasörün erişimini ve eşitlemesini kontrol edin.'
+  WHEN 'source_previous_path_exists' THEN 'Önceki klasör yolu hâlâ var. pCloud’daki klasörleri karşılaştırın.'
+  WHEN 'folder_relocation_plate_correction_stale' THEN 'Kayıt veya konum değişti. Dosya bilgilerini kontrol edip yeni istek oluşturun.'
+  WHEN 'folder_relocation_operation_active' THEN 'Devam eden dosya işleminin tamamlanması bekleniyor.'
+END`
 export const activeFolderOperations = `(EXISTS(SELECT 1 FROM case_file_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id
     AND o.status NOT IN ('ready','failed','stale','cancelled')) OR
   EXISTS(SELECT 1 FROM case_lifecycle_operations o WHERE o.organization_id=c.organization_id AND o.case_id=c.id
@@ -35,6 +47,29 @@ export async function hasPendingPlateCorrection(db: Pick<pg.Pool, 'query'>, orga
   [organizationId, normalizedPlate])).rowCount)
 }
 
+// The creator is immutable and is also recorded for cases opened through SBM/Eksist.
+const caseCreator = `EXISTS (SELECT 1 FROM audit_events a WHERE a.organization_id=c.organization_id
+  AND a.resource_type='case' AND a.resource_id=c.id::text AND a.action='case.created' AND a.actor_user_id=$3)`
+const noFolder = `(l.id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM case_workspace_provisionings w WHERE w.organization_id=c.organization_id AND w.case_id=c.id)
+  AND NOT EXISTS (SELECT 1 FROM case_folder_registrations f WHERE f.organization_id=c.organization_id AND f.case_id=c.id))`
+
+export async function getCasePlateCorrection(pool: pg.Pool, organizationId: string, caseId: string, creatorId: string | null) {
+  const { rows } = await pool.query(`SELECT c.plate,c.version,l.version AS "locationVersion",
+    CASE WHEN ${pendingPlateCorrection} THEN m.details->>'correctedPlate' END AS "pendingPlate",
+    CASE WHEN ${pendingPlateCorrection} THEN ${plateCorrectionIssueMessage} END AS issue,
+    CASE WHEN ${pendingPlateCorrection} THEN 'pending' WHEN ${activeFolderOperations} THEN 'busy'
+      WHEN ${noFolder} OR (r.id IS NOT NULL AND s.root_key IS NOT NULL) THEN 'ready' ELSE 'waiting_for_folder' END AS availability
+    FROM cases c ${folderManagementJoin}
+    LEFT JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
+    LEFT JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id
+      AND r.storage_root_key=l.storage_root_key AND r.source_relative_path=l.relative_path
+    LEFT JOIN storage_roots s ON s.organization_id=c.organization_id AND s.root_key=l.storage_root_key AND s.is_active
+    WHERE c.organization_id=$1 AND c.id=$2 AND NOT c.is_archived AND coalesce(m.details->>'disposition','')<>'removed'
+      AND ($3::uuid IS NULL OR ${caseCreator})`, [organizationId, caseId, creatorId])
+  return casePlateCorrectionStateSchema.parse({ correction: rows[0] ?? null })
+}
+
 export async function listFolderManagement(pool: pg.Pool, organizationId: string, search: string, includeRemoved: boolean, archiveAudit = false, after?: string, plateCorrectionDetails = false) {
   const plate = parsePlateNumber(search)
   const normalized = plate.ok ? plateSearchKey(plate.value) : ''
@@ -44,19 +79,7 @@ export async function listFolderManagement(pool: pg.Pool, organizationId: string
     l.storage_root_key AS "storageRootKey",r.source_folder_id AS "sourceFolderId",l.updated_at AS "locationUpdatedAt",
     ${plateCorrectionDetails ? `CASE WHEN ${pendingPlateCorrection} THEN m.details->>'correctedPlate' END AS "pendingCorrectedPlate",` : ''}
     m.details->>'disposition' disposition,CASE WHEN ${pendingPlateCorrection}
-      THEN concat(m.details->>'explanation',' · Beklenen plaka: ',m.details->>'correctedPlate',
-        CASE ${plateCorrectionIssue}
-          WHEN 'folder_relocation_plate_target_missing' THEN ' · pCloud’da aynı klasörün adını doğru plakayla güncelleyin.'
-          WHEN 'folder_relocation_cloud_identity_missing' THEN ' · Kayıtlı klasör kimliği pCloud’da bulunamadı. Mevcut klasörün yerini ve eşitlemesini kontrol edin.'
-          WHEN 'folder_relocation_plate_mismatch' THEN ' · Bulunan klasörün adı doğru plakayla eşleşmiyor.'
-          WHEN 'folder_relocation_plate_in_use' THEN ' · Doğru plaka başka bir ofis kaydında bulunuyor.'
-          WHEN 'folder_relocation_location_in_use' THEN ' · Hedef klasör başka bir kayda bağlı veya ayrılmış.'
-          WHEN 'folder_relocation_rename_conflict' THEN ' · Yeni klasör adı kullanımda. Mevcut klasörleri karşılaştırın.'
-          WHEN 'folder_relocation_rename_failed' THEN ' · pCloud klasör adını değiştiremedi. Klasörün erişimini ve eşitlemesini kontrol edin.'
-          WHEN 'source_previous_path_exists' THEN ' · Önceki klasör yolu hâlâ var. pCloud’daki klasörleri karşılaştırın.'
-          WHEN 'folder_relocation_plate_correction_stale' THEN ' · Kayıt veya konum değişti. Dosya bilgilerini kontrol edip yeni istek oluşturun.'
-          WHEN 'folder_relocation_operation_active' THEN ' · Devam eden dosya işleminin tamamlanması bekleniyor.'
-        END)
+      THEN concat_ws(' · ',m.details->>'explanation',concat('Beklenen plaka: ',m.details->>'correctedPlate'),${plateCorrectionIssueMessage})
       ELSE m.details->>'explanation' END explanation,
     ${archiveAudit ? `(${caseFolderIdentitySql})->>'kind' AS "registeredIdentity",` : ''}
     ${activeFolderOperations} AS "hasActiveOperations",
@@ -92,7 +115,7 @@ export async function listFolderManagement(pool: pg.Pool, organizationId: string
 
 type DecisionResult = 'ok' | 'not_found' | 'changed' | 'active' | 'invalid_state' | 'plate_owner'
 export async function decideFolderManagement(pool: pg.Pool, actor: { organizationId: string; actorUserId: string; requestId: string },
-  caseId: string, input: FolderManagementDecision): Promise<DecisionResult> {
+  caseId: string, input: FolderManagementDecision, caseAccess?: { creatorOnly: boolean }): Promise<DecisionResult> {
   return withTransaction(pool, async db => {
     // Use the scanner's lock order so a concurrent scan cannot republish an operator removal.
     const root = (await db.query('SELECT storage_root_key FROM case_locations WHERE organization_id=$1 AND case_id=$2', [actor.organizationId, caseId])).rows[0]
@@ -100,8 +123,11 @@ export async function decideFolderManagement(pool: pg.Pool, actor: { organizatio
     const row = (await db.query(`SELECT c.version,c.is_archived,c.plate,c.plate_normalized,m.details->>'disposition' disposition,
       m.details->>'previousDisposition' previous_disposition,
       ${pendingPlateCorrection} AS correction_pending
-      FROM cases c ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2 FOR UPDATE OF c`, [actor.organizationId, caseId])).rows[0]
+      FROM cases c ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2
+      ${caseAccess ? `AND NOT c.is_archived AND ($3::uuid IS NULL OR ${caseCreator})` : ''} FOR UPDATE OF c`,
+    caseAccess ? [actor.organizationId, caseId, caseAccess.creatorOnly ? actor.actorUserId : null] : [actor.organizationId, caseId])).rows[0]
     if (!row) return 'not_found'
+    if (caseAccess && input.action !== 'correct_plate' && (input.action !== 'dispute' || !row.correction_pending)) return 'invalid_state'
     if (row.version !== input.expectedVersion) return 'changed'
     if (row.correction_pending && input.action !== 'dispute') return 'active'
     if ((await db.query(`SELECT 1 FROM cases c WHERE c.organization_id=$1 AND c.id=$2 AND ${activeFolderOperations}`, [actor.organizationId, caseId])).rowCount) return 'active'
@@ -112,19 +138,28 @@ export async function decideFolderManagement(pool: pg.Pool, actor: { organizatio
     if ((location?.version ?? null) !== input.expectedLocationVersion) return 'changed'
     let correction: { previousPlate: string; previousPlateNormalized: string; correctedPlateNormalized: string; sourceFolderId: string; scheduledCaseVersion: number; expectedLocationVersion: number } | undefined
     if (input.action === 'correct_plate') {
-      if (!location || row.disposition === 'removed') return 'invalid_state'
+      if (row.disposition === 'removed') return 'invalid_state'
       const correctedPlate = parsePlateNumber(input.correctedPlate)
       if (!correctedPlate.ok) return 'invalid_state'
       const normalized = plateSearchKey(correctedPlate.value)
       if (normalized === row.plate_normalized) return 'invalid_state'
+      await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('plate-correction:' || $1 || ':' || $2,0))`, [actor.organizationId, normalized])
+      if ((await db.query('SELECT 1 FROM cases WHERE organization_id=$1 AND id<>$2 AND plate_normalized=$3 LIMIT 1',
+        [actor.organizationId, caseId, normalized])).rowCount || await hasPendingPlateCorrection(db, actor.organizationId, normalized)) return 'plate_owner'
+      if (!location) {
+        if (!caseAccess || !(await db.query(`SELECT 1 FROM cases c LEFT JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
+          WHERE c.organization_id=$1 AND c.id=$2 AND ${noFolder}`, [actor.organizationId, caseId])).rowCount) return 'invalid_state'
+        await db.query(`UPDATE cases SET plate=$3,plate_normalized=$4,version=version+1,updated_at=now()
+          WHERE organization_id=$1 AND id=$2`, [actor.organizationId, caseId, correctedPlate.value, normalized])
+        await createAuditService().record(db, { ...actor, action: 'case.plate_corrected', entityType: 'case', entityId: caseId,
+          details: { previousPlate: row.plate, plate: correctedPlate.value, explanation: input.explanation, fromVersion: row.version, toVersion: row.version + 1 } })
+        return 'ok'
+      }
       const registration = (await db.query(`SELECT r.source_folder_id FROM case_folder_registrations r
         JOIN storage_roots s ON s.organization_id=r.organization_id AND s.root_key=r.storage_root_key AND s.is_active
         WHERE r.organization_id=$1 AND r.case_id=$2 AND r.storage_root_key=$3
           AND r.source_relative_path=$4`, [actor.organizationId, caseId, location.storage_root_key, location.relative_path])).rows[0]
       if (!registration) return 'invalid_state'
-      await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('plate-correction:' || $1 || ':' || $2,0))`, [actor.organizationId, normalized])
-      if ((await db.query('SELECT 1 FROM cases WHERE organization_id=$1 AND id<>$2 AND plate_normalized=$3 LIMIT 1',
-        [actor.organizationId, caseId, normalized])).rowCount || await hasPendingPlateCorrection(db, actor.organizationId, normalized)) return 'plate_owner'
       correction = { previousPlate: row.plate, previousPlateNormalized: row.plate_normalized, correctedPlateNormalized: normalized,
         sourceFolderId: registration.source_folder_id, scheduledCaseVersion: row.version + 1,
         expectedLocationVersion: location.version + Number(input.renameFolder === true) }

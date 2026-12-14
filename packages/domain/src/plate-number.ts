@@ -31,6 +31,8 @@ export function parsePlateNumber(value: unknown): ParseResult<PlateNumber> {
       : trimmed.normalize('NFKC').toUpperCase().replace(NON_ALPHANUMERIC, ' ').trim()
     : `${segments[1]} ${segments[2]} ${segments[3]}`
 
+  if (canonical.length > MAX_PLATE_LENGTH || searchKey.length > MAX_PLATE_LENGTH) return parseFailure('out_of_range', 'plateNumber')
+
   return parseSuccess(brandValue<string, 'PlateNumber'>(canonical))
 }
 

@@ -32,6 +32,7 @@ import { useSession } from '../../app/sessionContext'
 import { LoadingState } from '../../components/StateViews'
 import type { CaseRecord } from '../../types/case'
 import { CaseEditModal } from './CaseEditModal'
+import { CasePlateCorrection } from './CasePlateCorrection'
 import { CaseFaultModule } from './CaseFaultModule'
 import { WorkspaceProvisioningPanel } from './WorkspaceProvisioningPanel'
 import { WorkspaceMonthMovePanel } from './WorkspaceMonthMovePanel'
@@ -289,6 +290,7 @@ function CaseDetail() {
         <div className="case-detail-head__stage"><span>{item.stage}</span><strong className={`status-pill status-pill--${item.status === 'Açık' ? 'open' : item.status === 'Gecikmiş' ? 'late' : item.status === 'Kontrol Bekliyor' ? 'review' : 'waiting'}`}>{item.status}</strong></div>
         <div className="case-detail-head__actions">
           <NoticeSheetButton caseId={item.caseId} plate={item.plate} source={source} />
+          {source === 'api' && canEditCase && <CasePlateCorrection key={item.caseId} caseId={item.caseId} plate={item.plate} onUpdated={reloadCase} />}
           {activeTab !== 'Evrak' && <OpenCaseFolderButton caseId={item.caseId} />}
           <button className="button button--secondary" type="button" onClick={() => {
             if (source === 'api') {

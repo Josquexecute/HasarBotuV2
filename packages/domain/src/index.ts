@@ -712,7 +712,7 @@ export * from './tracked-document.js'
 export { normalizeSearchText, getSearchTokens, matchesSearchQuery } from './search.js'
 export { toOfficeDate } from './office-date.js'
 
-export { parseSourcePlateFolderName, matchSourceFolderInsurer } from './source-plate-folder.js'
+export { casePlateFolderName, parseSourcePlateFolderName, matchSourceFolderInsurer } from './source-plate-folder.js'
 export * from './notice-sheet.js'
 export * from './value-loss-calculator-catalog.js'
 export * from './value-loss-manufacturer-catalog.js'

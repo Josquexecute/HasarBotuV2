@@ -1,5 +1,6 @@
 import { parseLocalDate } from './temporal.js'
-import { parsePlateNumber, plateSearchKey } from './plate-number.js'
+import { parsePlateNumber } from './plate-number.js'
+import { casePlateFolderName } from './source-plate-folder.js'
 import { parseRelativePath, type RelativePath } from './storage-path.js'
 
 /** Paket 19 vaka çalışma klasörünün değişmez alt klasörleri. */
@@ -46,8 +47,7 @@ export function buildCaseWorkspaceBasePath(notificationDate: string, plate: stri
   if (!parsedPlate.ok) return { ok: false, error: 'invalid_plate' }
 
   const year = Number(notificationDate.slice(0, 4))
-  const compactPlate = plateSearchKey(parsedPlate.value)
-  const parsedPath = parseRelativePath(`${year} OFİS/_EKSİK DOSYALAR/${compactPlate}`)
+  const parsedPath = parseRelativePath(`${year} OFİS/_EKSİK DOSYALAR/${casePlateFolderName(parsedPlate.value)}`)
   return parsedPath.ok
     ? { ok: true, relativePath: parsedPath.value }
     : { ok: false, error: 'invalid_plate' }
@@ -59,7 +59,7 @@ export function buildCompletedCaseWorkspacePath(notificationDate: string | null,
   const [yearFolder, pendingFolder, name, ...rest] = pendingPath.split('/')
   const year = notificationDate.slice(0, 4)
   if (!parseRelativePath(pendingPath).ok || yearFolder !== `${year} OFİS` || pendingFolder !== '_EKSİK DOSYALAR'
-    || !name || rest.length || !parsePlateNumber(name.replace(/ - (?:[2-9]|[1-9]\d+)$/, '')).ok) return { ok: false, error: 'invalid_plate' }
+    || !name || rest.length || !parsePlateNumber(name.replace(/^PLAKA - /u, '').replace(/ - (?:[2-9]|[1-9]\d+)$/, '')).ok) return { ok: false, error: 'invalid_plate' }
   const month = TURKISH_MONTH_NAMES[Number(notificationDate.slice(5, 7)) - 1]!
   const path = parseRelativePath(`${yearFolder}/${month} ${year}/${name}`)
   return path.ok ? { ok: true, relativePath: path.value } : { ok: false, error: 'invalid_plate' }

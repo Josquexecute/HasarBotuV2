@@ -55,7 +55,7 @@ const verbs: Record<string, string> = {
   dead_letter: 'yeniden deneme sınırına ulaşıldı', retry_scheduled: 'yeniden denemesi planlandı',
   verification_failed: 'doğrulaması başarısız oldu', verification_stale: 'doğrulaması güncelliğini yitirdi', verification_missing: 'doğrulama hedefi bulunamadı',
   recovery_source_verified: 'kurtarma kaynağı doğrulandı', archived: 'arşivlendi',
-  plate_folder_corrected: 'plaka / klasör eşleştirmesi düzeltildi', source_identity_registered: 'kaynak kimliği kaydedildi',
+  plate_corrected: 'plakası düzeltildi', plate_folder_corrected: 'plaka / klasör eşleştirmesi düzeltildi', source_identity_registered: 'kaynak kimliği kaydedildi',
   workflow_stage_updated: 'iş akışı aşaması güncellendi', workspace_verifying: 'çalışma klasörü doğrulanıyor',
   requeued: 'yeniden sıraya alındı', document_missing: 'belge mevcut konumunda bulunamadı',
   document_observed: 'belge gözlemi kaydedildi', document_reviewed: 'belge kontrolü kaydedildi',

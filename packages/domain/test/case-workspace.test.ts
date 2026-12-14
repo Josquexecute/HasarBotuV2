@@ -3,6 +3,8 @@ import {
   CASE_WORKSPACE_SUBDIRECTORIES,
   buildCaseWorkspaceBasePath,
   buildCompletedCaseWorkspacePath,
+  parseSourcePlateFolderName,
+  plateSearchKey,
   selectAvailableCaseWorkspacePath,
 } from '../src/index.js'
 
@@ -30,6 +32,17 @@ describe('case workspace path planning', () => {
   ])('ofis envanteri kapsamını korur: %s', (date, plate, relativePath) => {
     expect(buildCaseWorkspaceBasePath(date, plate)).toEqual({ ok: true, relativePath })
   })
+
+  it.each([['B-AB 1234', 'BAB1234'], ['京A·12345', '京A12345'], ['123456', '123456'], ['CON', 'CON']])(
+    'standart dışı plakayı oluşturma, arama ve ay klasörü taşımasında tanır: %s', (plate, normalized) => {
+      const result = buildCaseWorkspaceBasePath('2026-10-19', plate)
+      const name = `PLAKA - ${normalized}`
+      const path = `2026 OFİS/_EKSİK DOSYALAR/${name}`
+      expect(result).toEqual({ ok: true, relativePath: path })
+      expect(plateSearchKey(parseSourcePlateFolderName(`${name} - 2`)!.plate)).toBe(normalized)
+      expect(buildCompletedCaseWorkspacePath('2026-10-19', `${path} - 2`))
+        .toEqual({ ok: true, relativePath: `2026 OFİS/Ekim 2026/${name} - 2` })
+    })
 
   it('geçersiz tarih ve plaka için yol üretmez', () => {
     expect(buildCaseWorkspaceBasePath('2026-02-30', '34 ABC 123')).toEqual({

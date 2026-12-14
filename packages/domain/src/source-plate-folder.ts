@@ -1,5 +1,6 @@
 import { parseV1PlateFolderName, type V1PlateFolderName } from './v1-import.js'
-import { parsePlateNumber } from './plate-number.js'
+import { parsePlateNumber, plateSearchKey, type PlateNumber } from './plate-number.js'
+import { parseRelativePath } from './storage-path.js'
 
 // Only anchored physical plate shapes qualify for automatic inventory discovery.
 const FOREIGN_FOLDER = /^((?:\d{3}\p{L}{1,10}\d{1,8}|\p{L}{1,4}[- ]?\d{1,6}[- ]?\p{L}{1,4}))(?: - ([2-9]|[1-9]\d+))?$/u
@@ -18,6 +19,11 @@ function parseInsurerPrefixedPlate(value: string): V1PlateFolderName | null {
 
 /** Physical folder annotations need not follow the historical V1 " - N" convention. */
 export function parseSourcePlateFolderName(value: string): V1PlateFolderName | null {
+  const explicit = /^PLAKA - ([\p{L}\p{N}]+)(?: - (.+))?$/iu.exec(value.trim())
+  if (explicit) {
+    const plate = parsePlateNumber(explicit[1])
+    return plate.ok ? { plate: plate.value, suffix: explicit[2] ?? null } : null
+  }
   const historical = parseV1PlateFolderName(value)
   if (historical !== null) return historical.suffix !== null && /\d{2}\s*[A-Z]{1,3}\s*\d{2,4}/u.test(historical.suffix.toLocaleUpperCase('tr')) ? null : historical
   const foreign = FOREIGN_FOLDER.exec(value.trim())
@@ -31,6 +37,12 @@ export function parseSourcePlateFolderName(value: string): V1PlateFolderName | n
   if (/\d{2}\s*[A-Z]{1,3}\s*\d{2,4}/u.test(match[2]!)) return null
   const plate = parseV1PlateFolderName(match[1]!)
   return plate === null ? null : { plate: plate.plate, suffix: match[2]!.trim() }
+}
+
+export function casePlateFolderName(plate: PlateNumber): string {
+  const compact = plateSearchKey(plate)
+  const parsed = parseSourcePlateFolderName(compact)
+  return parsed && plateSearchKey(parsed.plate) === compact && parseRelativePath(compact).ok ? compact : `PLAKA - ${compact}`
 }
 
 /** The insurer label describes this source folder; it is never a case identity. */

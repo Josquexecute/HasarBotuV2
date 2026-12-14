@@ -1,14 +1,42 @@
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
-import { folderRecoveryQuerySchema, folderManagementQuerySchema, folderManagementDecisionSchema, idSchema } from '@hasarbotu/contracts'
+import { casePlateCorrectionCommandSchema, folderRecoveryQuerySchema, folderManagementQuerySchema, folderManagementDecisionSchema, idSchema } from '@hasarbotu/contracts'
 import { createAuthStore } from '../auth/store.js'
-import { requireAnyRole } from '../auth/guard.js'
+import { requireAnyRole, sendForbidden } from '../auth/guard.js'
+import { hasPermission } from '../auth/permissions.js'
 import { failureBody } from '../errors/failure.js'
 import { listFolderRecovery, requestFolderCheck } from './folder-recovery-store.js'
-import { decideFolderManagement, listFolderManagement } from './folder-management-store.js'
+import { decideFolderManagement, getCasePlateCorrection, listFolderManagement } from './folder-management-store.js'
+import { CASE_WRITE_ROLES } from './write-routes.js'
 
 export function registerFolderRecoveryRoutes(app: FastifyInstance, { pool }: { pool: pg.Pool }) {
   const auth = createAuthStore(pool)
+  app.get<{ Params: { caseId: string } }>('/api/v1/cases/:caseId/plate-correction', async (request, reply) => {
+    const session = await requireAnyRole(auth, request, reply, CASE_WRITE_ROLES)
+    if (!session) return
+    if (!hasPermission(session.user, 'case_write')) return sendForbidden(reply, String(request.id))
+    const caseId = idSchema.safeParse(request.params.caseId)
+    if (!caseId.success) return reply.code(400).send(failureBody('validation_error', 'Geçerli bir dosya gerekli.', String(request.id)))
+    const creatorId = session.user.roles.includes('admin') ? null : session.user.id
+    return reply.send(await getCasePlateCorrection(pool, session.user.organizationId, caseId.data, creatorId))
+  })
+  app.post<{ Params: { caseId: string } }>('/api/v1/cases/:caseId/plate-correction', async (request, reply) => {
+    const session = await requireAnyRole(auth, request, reply, CASE_WRITE_ROLES)
+    if (!session) return
+    const input = casePlateCorrectionCommandSchema.safeParse(request.body)
+    const caseId = idSchema.safeParse(request.params.caseId)
+    if (!input.success || !caseId.success) return reply.code(400).send(failureBody('validation_error', 'Geçerli plaka, güncel kayıt ve açıklama gerekli.', String(request.id)))
+    const { expectedVersion, expectedLocationVersion, explanation } = input.data
+    const fields = { expectedVersion, expectedLocationVersion, explanation, reason: 'wrong_link' as const }
+    const result = await decideFolderManagement(pool, { organizationId: session.user.organizationId, actorUserId: session.user.id, requestId: String(request.id) },
+      caseId.data, input.data.action === 'correct_plate'
+        ? { ...fields, action: 'correct_plate', correctedPlate: input.data.correctedPlate, renameFolder: true }
+        : { ...fields, action: 'dispute' }, { creatorOnly: !session.user.roles.includes('admin') })
+    if (result === 'not_found') return reply.code(404).send(failureBody('not_found', 'Plaka düzeltme için kayıt bulunamadı.', String(request.id)))
+    if (result !== 'ok') return reply.code(409).send(failureBody('conflict', result === 'plate_owner' ? 'Bu plaka başka bir ofis kaydında veya bekleyen düzeltmede var.'
+      : result === 'active' ? 'Devam eden plaka, klasör veya fotoğraf işlemi var.' : 'Dosya değişmiş olabilir. Güncel kayıt ve klasör durumunu kontrol edin.', String(request.id)))
+    return reply.code(204).send()
+  })
   app.get('/api/v1/administration/folder-management', async (request, reply) => {
     const session = await requireAnyRole(auth, request, reply, ['admin'])
     if (!session) return

@@ -32,7 +32,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   const { createAuditService } = await load('services/api/dist/audit/service.js')
   const audit = createAuditService()
   const { readV1Sidecar } = await load('services/api/dist/v1-import/store.js')
-  const { buildV1SourceIdentityMaterial, parseSourcePlateFolderName, plateSearchKey } = await load('services/api/node_modules/@hasarbotu/domain/dist/index.js')
+  const { buildV1SourceIdentityMaterial, casePlateFolderName, parseRelativePath, parseSourcePlateFolderName, plateSearchKey } = await load('services/api/node_modules/@hasarbotu/domain/dist/index.js')
   const { withConsistentPcloudDatabase } = await load('tools/pcloud-maintenance-window-gate.mjs')
   const { resolveTopLevelFolderId, readAttestationRecord } = await load('tools/pcloud-source-attestation.mjs')
   const { resolveFolderIdByRelativeDirParts } = await load('tools/pcloud-post-sync-diff-forensics.mjs')
@@ -85,15 +85,18 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   async function renamePlateFolder(row, folder, sourceFolderId) {
     const plate = row.plate_normalized.toUpperCase()
     if (!/^[\p{L}\p{N}]+$/u.test(plate)) throw new Error('folder_relocation_plate_target_missing')
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${[...plate].join('[\\s-]*')}(?![\\p{L}\\p{N}])`, 'giu')
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${[...plate].join('[\\s.\\-]*')}(?![\\p{L}\\p{N}])`, 'giu')
     const occurrences = [...folder.folderName.matchAll(pattern)]
     if (occurrences.length !== 1) throw new Error('folder_relocation_plate_target_missing')
     const [oldPlate] = occurrences, newPlate = /\s/u.test(oldPlate[0]) ? row.corrected_plate : plateSearchKey(row.corrected_plate)
-    const name = folder.folderName.slice(0, oldPlate.index) + newPlate + folder.folderName.slice(oldPlate.index + oldPlate[0].length)
+    let name = folder.folderName.slice(0, oldPlate.index) + newPlate + folder.folderName.slice(oldPlate.index + oldPlate[0].length)
     if (plateSearchKey(parseSourcePlateFolderName(name)?.plate ?? '') !== plateSearchKey(row.corrected_plate)) {
-      throw new Error('folder_relocation_plate_target_missing')
+      const compact = casePlateFolderName(row.corrected_plate)
+      const suffix = folder.parsedName?.suffix
+      name = suffix ? `PLAKA - ${plateSearchKey(row.corrected_plate)} - ${suffix}` : compact
     }
     const targetPath = row.relative_path.slice(0, row.relative_path.lastIndexOf('/') + 1) + name
+    if (!parseRelativePath(targetPath).ok) throw new Error('folder_relocation_plate_target_missing')
     await renameRequestedPlateFolder(pool, policy.organizationId, policy.storageRootKey, row.plate_correction_request_id,
       sourceFolderId, row.relative_path, targetPath, async () => {
         const source = await safeDirectory(row.relative_path)
