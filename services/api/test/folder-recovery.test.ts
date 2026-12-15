@@ -158,7 +158,8 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     const { input, caseId, fileId, plate } = await fixture()
     const binding = input.bindings[0]!
     await pool.query("UPDATE cases SET plate='998 - WKS123',plate_normalized='998WKS123',is_archived=true WHERE id=$1", [caseId])
-    const target = { ...binding, sourceFolderId: binding.identity.kind === 'workspace' ? binding.identity.previousSourceFolderId : '',
+    if (binding.identity.kind !== 'workspace' || !binding.identity.previousSourceFolderId) throw new Error('Expected a registered workspace')
+    const target = { ...binding, sourceFolderId: binding.identity.previousSourceFolderId,
       identity: { kind: 'registered' as const }, expectedCaseVersion: 2 }
     const payload = { ...removal(), action: 'correct_plate', reason: 'wrong_link', correctedPlate: plate }
     expect((await decision(caseId, payload, readerCookie)).statusCode).toBe(403)
