@@ -186,6 +186,8 @@ describe('standalone Touch case workspace', () => {
     expect(api.cases.listCasePage).not.toHaveBeenCalled()
   })
   it('opens the currently selected case folder from Touch', async () => {
+    const choose = vi.fn()
+    vi.stubGlobal('hasarbotuAssistantMenu', { choose })
     const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
     window.hasarbotuFolders = { open: vi.fn() }
     try {
@@ -194,13 +196,16 @@ describe('standalone Touch case workspace', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Bu dosyanın kayıtlı klasör konumu yok.')
       expect(fetchLocation).toHaveBeenNthCalledWith(1, '/api/v1/cases/case-a/location?folderIdentity=true', expect.anything())
+      await userEvent.click(screen.getByRole('button', { name: 'Evrak sekmesine git' }))
+      expect(choose).toHaveBeenCalledWith('documents', first.caseId)
+      expect(screen.queryByRole('alert')).toBeNull()
       await userEvent.click(screen.getByRole('tab', { name: 'Dosyalar' }))
       await userEvent.click(screen.getByRole('button', { name: /34 TEST 02/ }))
       await userEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Bu dosyanın kayıtlı klasör konumu yok.')
       expect(fetchLocation).toHaveBeenNthCalledWith(2, '/api/v1/cases/case-b/location?folderIdentity=true', expect.anything())
       expect(fetchLocation).toHaveBeenCalledTimes(2)
-    } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
+    } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders; vi.unstubAllGlobals() }
   })
   it('uses bounded server search covering open and closed cases, then writes only the selected case', async () => {
     const api = setup()

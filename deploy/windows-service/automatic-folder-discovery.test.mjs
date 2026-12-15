@@ -236,6 +236,26 @@ test('real background scans discover folders, follow stable identity moves and r
     assert.notEqual(changedRecoveredAt, undefined, 'The same background discovery loop must resume after a source change')
     assert.ok(changedRecoveredAt - changedBlockedAt >= 14_000, 'Recovery must retain the configured polling interval')
     assert.deepEqual((await pool.query('SELECT to_jsonb(c) snapshot FROM cases c ORDER BY id')).rows, beforeUnstableSnapshot)
+    // The workspace moved before pCloud assigned its first known folder ID or the tracker saw a file.
+    const earlyId = uuidv7(), earlyWorkspace = uuidv7()
+    const initialPath = '2026 OFİS/_EKSİK DOSYALAR/34EAR123', movedEarly = '2026 OFİS/EKİM 2026/34EAR123'
+    await pool.query(`INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,plate,plate_normalized,workflow_stage)
+      VALUES($1,$2,2026,8999,'2026/8999','34 EAR 123','34EAR123','new_notification')`, [earlyId, org])
+    await pool.query(`INSERT INTO case_workspace_provisionings(id,organization_id,case_id,storage_root_key,relative_path,status)
+      VALUES($1,$2,$3,'test-root',$4,'ready')`, [earlyWorkspace, org, earlyId, initialPath])
+    await pool.query(`INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status,source)
+      VALUES($1,$2,$3,'test-root',$4,'missing','system')`, [uuidv7(), org, earlyId, initialPath])
+    await mkdir(join(source, movedEarly))
+    await writeFile(join(source, movedEarly, '.hasarbotu-workspace.json'), JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId: earlyWorkspace }))
+    sqlite.exec("INSERT INTO folder VALUES(180,111,'34EAR123'),(181,116,'34EAR123')")
+    const stillPresent = await officeCycle('ATTENTION')
+    assert.ok(stillPresent.relocationIssues.some(i => i.sourceFolderId === '180' && i.code === 'source_previous_path_exists'))
+    assert.equal((await pool.query('SELECT 1 FROM case_folder_registrations WHERE case_id=$1', [earlyId])).rowCount, 0)
+    sqlite.exec('DELETE FROM folder WHERE id=181')
+    assert.equal((await officeCycle()).relocated, 1)
+    assert.deepEqual((await pool.query(`SELECT l.relative_path,l.verification_status,r.source_folder_id FROM case_locations l
+      JOIN case_folder_registrations r ON r.case_id=l.case_id WHERE l.case_id=$1`, [earlyId])).rows,
+    [{ relative_path: movedEarly, verification_status: 'pending', source_folder_id: '180' }])
     // A manually provisioned folder becomes visible in pCloud after creation.
     // The actual scanner must read its marker and bind the original case, without forking a second case.
     const manualCaseId = uuidv7(), workspaceId = uuidv7(), manualPath = '2026 OFİS/_EKSİK DOSYALAR/34OWN123'

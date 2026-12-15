@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router'
 import { FolderOpen, X } from 'lucide-react'
 import type { CaseFolderIdentity } from '@hasarbotu/contracts'
 import type { FolderOpenNotice } from './openCaseFolder'
@@ -10,7 +11,7 @@ declare global {
   }
 }
 
-export function OpenCaseFolderButton({ caseId, compact = false }: { caseId: string; compact?: boolean }) {
+export function OpenCaseFolderButton({ caseId, compact = false, onDocuments }: { caseId: string; compact?: boolean; onDocuments?: (caseId: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<(FolderOpenNotice & { caseId: string }) | null>(null)
 
@@ -33,7 +34,9 @@ export function OpenCaseFolderButton({ caseId, compact = false }: { caseId: stri
       <span role="alert">{notice.message}</span>
       <button className="icon-button" type="button" aria-label="Bildirimi kapat" onClick={() => setNotice(null)}><X size={15} /></button>
       <div className="case-folder-notice__actions">
-        <a className="button button--secondary" href={`/dosyalar/${encodeURIComponent(caseId)}?tab=documents`}>Evrak sekmesine git</a>
+        {onDocuments
+          ? <button type="button" className="button button--secondary" onClick={() => { setNotice(null); onDocuments(caseId) }}>Evrak sekmesine git</button>
+          : <Link className="button button--secondary" to={`/dosyalar/${encodeURIComponent(caseId)}?tab=documents`} onClick={() => setNotice(null)}>Evrak sekmesine git</Link>}
         {notice.canChooseRoot && <button className="button button--secondary" type="button" onClick={() => void openFolder(true)}>Ana klasörü değiştir</button>}
       </div>
     </div>, document.body)}

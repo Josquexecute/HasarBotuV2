@@ -208,9 +208,10 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           CASE WHEN ${pendingPlateCorrection} THEN m.id END plate_correction_request_id
           FROM case_workspace_provisionings w JOIN cases c ON c.organization_id=w.organization_id AND c.id=w.case_id
           JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id AND l.storage_root_key=w.storage_root_key
-          JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id AND r.storage_root_key=w.storage_root_key
+          LEFT JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id AND r.storage_root_key=w.storage_root_key
           ${folderManagementJoin}
-          WHERE w.organization_id=$1 AND w.id=$2 AND w.storage_root_key=$3 AND w.status='ready'`,
+          WHERE w.organization_id=$1 AND w.id=$2 AND w.storage_root_key=$3 AND w.status='ready'
+            AND (r.case_id IS NOT NULL OR (NOT c.is_archived AND w.relative_path=l.relative_path))`,
         [policy.organizationId, workspaceId, policy.storageRootKey])).rows[0]
         if (row) workspaceIdentity = { kind: 'workspace', workspaceId, previousSourceFolderId: row.source_folder_id }
       }
@@ -233,13 +234,13 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           && candidates[0].management_disposition !== 'removed'
           && (!candidates[0].is_archived || candidates[0].managed_archive === 'true' || candidates[0].management_disposition === 'recovery_requested')) row = candidates[0]
       }
-      if (!row || pathKey(row.relative_path) === pathKey(folder.relativePath) && !workspaceIdentity) continue
+      if (!row || pathKey(row.relative_path) === pathKey(folder.relativePath) && !workspaceIdentity?.previousSourceFolderId) continue
       try {
         if (row.operation_active) throw new Error('folder_relocation_operation_active')
         if (pathKey(row.relative_path) !== pathKey(folder.relativePath) && !await oldPathAbsent(row.relative_path)) throw new Error('source_previous_path_exists')
         const sourceFolderId = String(id)
         if (workspaceIdentity) {
-          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path)
+          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path, workspaceIdentity.previousSourceFolderId === null)
         } else if (!registered.has(sourceFolderId)) {
           contentIdentity = await readTrackedFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path)
           contentIdentity.continuity = await trackedContinuity(folder, contentIdentity, row.relative_path)
@@ -265,7 +266,9 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           if (workspaceIdentity) {
             if (await readWorkspaceMarker(folder) !== workspaceId) throw new Error('source_changed')
             await withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
-              if (cloud.prepare('SELECT count(*) n FROM folder WHERE id=?').get(BigInt(workspaceIdentity.previousSourceFolderId)).n !== 0) throw new Error('source_previous_path_exists')
+              const oldId = workspaceIdentity.previousSourceFolderId
+              if (oldId !== null && cloud.prepare('SELECT 1 FROM folder WHERE id=?').get(BigInt(oldId))) throw new Error('source_previous_path_exists')
+              if (oldId === null && resolveFolderIdByRelativeDirParts(cloud, resolveTopLevelFolderId(cloud, config.topLevelFolderName), row.relative_path.split('/')) != null) throw new Error('source_previous_path_exists')
             })
             const current = await discoverPlateFolders(config.sourceRoot, discoveryOptions)
             let owners = 0

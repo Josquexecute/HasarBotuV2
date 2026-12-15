@@ -221,7 +221,7 @@ export function AssistantCaseSearch({ cases: suppliedCases, operations, referenc
         target?.click()
       }}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
     </nav>
-    {selected && <OpenCaseFolderButton caseId={selected.caseId} />}
+    {selected && <OpenCaseFolderButton caseId={selected.caseId} onDocuments={id => choose('documents', id)} />}
     </div>
     <div role="tabpanel" id={`${tabId}-files-panel`} aria-labelledby={`${tabId}-files`} hidden={activeTab !== 'files'}>
     <form className="assistant-search" onSubmit={submit}>

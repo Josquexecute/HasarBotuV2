@@ -18,7 +18,9 @@ export async function openCaseFolder(caseId: string, chooseRoot: boolean): Promi
   const location = await readLocation(caseId)
   if (!location) return { message: 'Bu dosyanın kayıtlı klasör konumu yok.' }
   if (location.folderIdentity === undefined) return { message: 'Sunucu klasör kimliği göndermedi. Sunucu sürümünü yöneticinize bildirin.' }
-  if (location.verificationStatus !== 'verified' || location.folderIdentity === null) {
+  if (location.verificationStatus === 'pending') return { message: 'Klasör doğrulaması bekleniyor. Biraz sonra tekrar deneyin.' }
+  if (location.verificationStatus === 'missing') return { message: 'Klasör kayıtlı konumda doğrulanamadı. pCloud eşitlemesini ve klasörün taşınıp taşınmadığını kontrol edin.' }
+  if (location.verificationStatus !== 'verified' || !location.folderIdentity) {
     return { message: 'Bu dosyanın doğrulanmış klasör kimliği yok.' }
   }
 

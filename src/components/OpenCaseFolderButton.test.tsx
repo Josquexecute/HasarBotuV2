@@ -1,6 +1,7 @@
 ﻿import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { OpenCaseFolderButton } from './OpenCaseFolderButton'
+import { MemoryRouter, useLocation } from 'react-router'
 
 const caseId = '01900000-0000-7000-8000-000000000001'
 const date = '2026-10-01T00:00:00Z'
@@ -44,7 +45,7 @@ it.each([
   window.hasarbotuFolders = { open }
   const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ location: { ...location, folderIdentity: identity } }))
   try {
-    render(<div data-testid="case-row" onClick={openRow}><OpenCaseFolderButton caseId={caseId} compact /></div>)
+    render(<MemoryRouter><div data-testid="case-row" onClick={openRow}><OpenCaseFolderButton caseId={caseId} compact /></div></MemoryRouter>)
     fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
     expect(screen.getByTestId('case-row')).not.toContainElement(screen.getByRole('alert'))
@@ -52,6 +53,29 @@ it.each([
     fireEvent.click(screen.getByRole('button', { name: 'Bildirimi kapat' }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(open).not.toHaveBeenCalled()
+    expect(openRow).not.toHaveBeenCalled()
+  } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
+})
+
+it.each([
+  ['missing', 'Klasör kayıtlı konumda doğrulanamadı.'],
+  ['pending', 'Klasör doğrulaması bekleniyor.'],
+])('opens documents in the app for a %s folder without activating the row', async (verificationStatus, message) => {
+  const openRow = vi.fn()
+  const fetchLocation = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ location: { ...location, verificationStatus } }))
+  window.hasarbotuFolders = { open: vi.fn() }
+  function CurrentRoute() {
+    const route = useLocation()
+    return <output>{route.pathname}{route.search}</output>
+  }
+  try {
+    render(<MemoryRouter initialEntries={['/dosyalar']}><CurrentRoute /><div onClick={openRow}><OpenCaseFolderButton caseId={caseId} /></div></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'Klasörü Aç' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(window.hasarbotuFolders.open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: 'Evrak sekmesine git' }))
+    expect(await screen.findByText(`/dosyalar/${caseId}?tab=documents`)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(openRow).not.toHaveBeenCalled()
   } finally { fetchLocation.mockRestore(); delete window.hasarbotuFolders }
 })
