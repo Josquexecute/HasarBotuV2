@@ -692,7 +692,7 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
 
   it.each(['manual', 'stale', 'exhausted-result', 'exhausted-lease', 'content-conflict'] as const)(
     'terminal Agent failure propagates to lifecycle: %s', async (failure) => {
-      const seeded = await seedCase(`34 AUD ${100 + ['manual', 'stale', 'exhausted-result', 'exhausted-lease', 'content-conflict'].indexOf(failure)}`, true)
+      const seeded = await seedCase(`34 FLR ${100 + ['manual', 'stale', 'exhausted-result', 'exhausted-lease', 'content-conflict'].indexOf(failure)}`, true)
       const planned = caseLifecycleOperationResponseSchema.parse((await planClose(seeded.caseId, {
         expectedCaseVersion: 1, expectedLocationVersion: 1, closeMode: 'normal',
       })).json()).operation
