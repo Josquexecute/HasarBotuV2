@@ -109,15 +109,13 @@ export async function runOnce(client: AgentApiClient, config: AgentConfig): Prom
         } else if (!sourceProof || !destinationProof) {
           result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
         } else {
-          const readSourceFreshness = () => pcloudId
-            ? checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath, { expectedSourceFolderId: pcloudId })
-            : checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath)
-          const [initialSourceFreshness, destinationFreshness] = await Promise.all([
-            sourceMissing ? undefined : readSourceFreshness(),
-            checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, destination.relativePath,
-              pcloudId && !destinationMissing ? { expectedSourceFolderId: pcloudId } : { operation: 'file_destination' }),
-          ])
-          let sourceFreshness = initialSourceFreshness
+          // Snapshotting the same locked pCloud database twice in parallel can starve both checks.
+          const timeoutMs = 120_000
+          const readSourceFreshness = () => checkCaseFreshness(config.freshnessGate, sourceRootAbsolute, source.relativePath,
+            pcloudId ? { timeoutMs, expectedSourceFolderId: pcloudId } : { timeoutMs })
+          let sourceFreshness = sourceMissing ? undefined : await readSourceFreshness()
+          const destinationFreshness = await checkCaseFreshness(config.freshnessGate, destinationRootAbsolute, destination.relativePath,
+            pcloudId && !destinationMissing ? { timeoutMs, expectedSourceFolderId: pcloudId } : { timeoutMs, operation: 'file_destination' })
           const mismatched = (freshness: typeof sourceFreshness) => freshness && pcloudId !== undefined &&
             (freshness.ready ? freshness.sourceFolderId !== pcloudId : freshness.reason === 'pcloud_folder_identity_mismatch')
           if (destinationFreshness.ready && (destinationMissing || !mismatched(destinationFreshness)) && payload.releaseBlockingDocuments &&
@@ -131,7 +129,9 @@ export async function runOnce(client: AgentApiClient, config: AgentConfig): Prom
           if (mismatched(sourceFreshness) || !destinationMissing && mismatched(destinationFreshness)) {
             result = { outcome: 'failed' as const, errorCode: 'folder_identity_unverified' }
           } else if (sourceFreshness?.ready === false || !destinationFreshness.ready) {
-            result = { outcome: 'failed' as const, errorCode: 'case_not_fresh' }
+            const conflict = payload.kind === 'file_operation' &&
+              (sourceFreshness?.caseStatus === 'conflict' || destinationFreshness.caseStatus === 'conflict')
+            result = { outcome: 'failed' as const, errorCode: conflict ? 'case_content_conflict' : 'case_not_fresh' }
           } else {
             await lease.heartbeat(payload.kind === 'file_operation' ? 'applying' : 'cleanup')
             result = await executeFileOperation(config.roots, payload, undefined, lease)

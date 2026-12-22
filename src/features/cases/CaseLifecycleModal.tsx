@@ -53,6 +53,7 @@ function failureMessage(operation: LifecycleOperationRecord): string {
     ambiguous_filesystem_state: 'Birden fazla klasör veya hazırlama alanı bulundu; güvenli hedef belirlenemedi. Manuel kurtarma gerekiyor.',
     case_changed_after_move: 'Fiziksel taşıma sonrasında dosya kaydı değişti. Kapanış kesinleştirilmedi; klasör ve kayıtlar yönetici tarafından eşleştirilmeli.',
     case_not_fresh: 'Klasörün güncel kopyası henüz doğrulanamadı. pCloud eşitlemesini ve doğrulamayı bekleyin.',
+    case_content_conflict: 'pCloud ile sunucudaki dosyalar çakışıyor. Ofis Kontrol’de Plaka ve klasör bölümünden dosyayı bulup İçerikleri karşılaştır seçeneğini kullanın. Farklar giderildikten sonra yeni plan oluşturun.',
     folder_identity_unverified: 'Klasör kimliği doğrulanamadı.',
     kasko_exception_approval_required: 'Gerekçeli yönetici istisnası gerekiyor.',
     snapshot_changed: 'Önceki işlemden sonra dosya veya klasör kaydı değişti. Güncel dosya bilgilerini yükleyin.',

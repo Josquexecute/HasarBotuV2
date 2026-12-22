@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import pg from 'pg'
 import { assertTestDatabaseUrl, runMigrations, uuidv7 } from '@hasarbotu/database'
 import { startAutomaticFolderDiscovery } from './automatic-folder-discovery.mjs'
+import { fileKey } from './local-storage.mjs'
 
 test('a pCloud source outage invalidates inventory evidence; recovery requires two fresh scans before archiving', { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 }, async () => {
   const database = assertTestDatabaseUrl(process.env.TEST_DATABASE_URL)
@@ -76,6 +77,22 @@ test('a pCloud source outage invalidates inventory evidence; recovery requires t
     assert.deepEqual((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [staleCase])).rows, [{ is_archived: true }])
     assert.equal((await pool.query("SELECT count(*)::int n FROM case_folder_registrations WHERE source_folder_id='103'")).rows[0].n, 1)
     assert.equal(sqlite.prepare('SELECT count(*) n FROM folder').get().n, 4)
+    const localIdentityFile = join(directory, 'local.json')
+    const previousFolder = join(source,'2026 OFİS/EKİM 2026/34TST123')
+    await writeFile(localIdentityFile, JSON.stringify({ root:source, key:await fileKey(source), ids:{ [await fileKey(previousFolder)]:'103' } }))
+    const settings = JSON.parse(readFileSync(configFile,'utf8'))
+    await writeFile(configFile, JSON.stringify({ ...settings, localIdentityFile, pcloudDatabasePath:join(directory,'no-cloud.db') }))
+    await mkdir(join(source,'2026 OFİS/EKİM 2026/06TST444'))
+    const localStop = new AbortController()
+    await startAutomaticFolderDiscovery(configFile, { signal:AbortSignal.any([localStop.signal, AbortSignal.timeout(26000)]),
+      onStatus:text => {
+        const status = JSON.parse(text)
+        if (status.created === 1 || status.status !== 'PASS') localStop.abort()
+      } })
+    const registrations = await pool.query('SELECT source_folder_id FROM case_folder_registrations ORDER BY length(source_folder_id)')
+    assert.equal(registrations.rows.length, 2, readFileSync(statusFile, 'utf8'))
+    assert.equal(registrations.rows[0].source_folder_id,'103')
+    assert.match(registrations.rows[1].source_folder_id,/^\d{24}$/)
   } finally {
     clearTimeout(deadline); stop.abort(); sqlite.close(); await pool.end()
     if (originalUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = originalUrl

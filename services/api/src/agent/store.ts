@@ -542,13 +542,14 @@ export function createAgentStore(pool: pg.Pool) {
             const manual = result.fileOperation?.phase === 'manual_recovery_required'
             const stale = errorCode === 'source_changed_since_plan' || errorCode === 'location_changed'
             const isCleanup = job.type === 'cleanup_moved_workspace'
+            const contentConflict = !isCleanup && errorCode === 'case_content_conflict'
             const operationStatus = manual
               ? 'manual_recovery_required'
               : stale
                 ? 'stale'
                 : isCleanup
                   ? 'cleanup_pending'
-                  : job.attempt_count < job.max_attempts ? 'queued' : 'failed'
+                  : !contentConflict && job.attempt_count < job.max_attempts ? 'queued' : 'failed'
             const changed = await client.query(
               `UPDATE case_file_operations SET status=$3,
                cleanup_state=CASE WHEN $4 THEN 'blocked' WHEN $5 THEN 'pending' ELSE cleanup_state END,
@@ -587,13 +588,14 @@ export function createAgentStore(pool: pg.Pool) {
                 },
               })
             }
-            if (manual || stale) {
+            if (manual || stale || contentConflict) {
               await markLinkedLifecycleFailure(ctx, { id: job.target_id },
                 manual ? 'manual_recovery_required' : 'failed', errorCode, job.id)
               await client.query(
                 "UPDATE jobs SET status='dead_letter',last_error_code=$2,leased_by_agent_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1",
                 [job.id, errorCode],
               )
+              if (contentConflict) await recordJobAudit(ctx, job, 'job.dead_letter', { errorCode })
               return { kind: 'ok', status: 'dead_letter', lastErrorCode: errorCode }
             }
             if (!isCleanup && job.attempt_count < job.max_attempts) {
@@ -1308,6 +1310,13 @@ async function applyFileOperationResult(
       [location.id, operation.destination_storage_root_key, operation.destination_relative_path],
     )
     switchedVersion = (switched.rows[0] as { version: number }).version
+    if (fileResult.strategy === 'atomic_rename' && operation.source_storage_root_key === operation.destination_storage_root_key) {
+      await ctx.client.query(
+        `UPDATE case_folder_registrations SET source_relative_path=$5
+         WHERE organization_id=$1 AND case_id=$2 AND storage_root_key=$3 AND source_relative_path=$4`,
+        [ctx.organizationId, operation.case_id, operation.source_storage_root_key, operation.source_relative_path, operation.destination_relative_path],
+      )
+    }
     await ctx.client.query(
       `INSERT INTO case_location_history
      (id,organization_id,case_id,storage_root_key,relative_path,previous_storage_root_key,previous_relative_path,

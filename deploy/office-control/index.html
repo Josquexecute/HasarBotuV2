@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>HasarBotu • Ofis Kontrol</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+ <div class="brand"><b>H</b><div>HasarBotu<small>Ofis Kontrol</small></div></div>
+ <nav aria-label="Yönetim">
+  <button data-view="home"><svg viewBox="0 0 24 24"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg>Genel bakış</button>
+  <button data-view="cases"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Plaka ve klasör</button>
+  <button data-view="services"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h3M6 17.5h3"/></svg>Servisler</button>
+  <button data-view="storage"><svg viewBox="0 0 24 24"><path d="M2 14 6 4h12l4 10v6H2zM2 14h20M6 17h2m2 0h2"/></svg>Depolama</button>
+  <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h10m6 0h2"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>Çalışma ayarları</button>
+  <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M4 9a9 9 0 1 1 1 9m7-11v6l4 2"/></svg>Yedek ve geçmiş</button>
+ </nav>
+ <footer><i></i><strong>Ofis sunucusu</strong><small id="connection">Bağlanıyor</small></footer>
+</aside>
+<main>
+ <header><h1>Genel bakış</h1><span id="time"></span><button id="refresh">↻ &nbsp; Yenile</button></header>
+ <div role="status" id="notice" hidden></div>
+ <div id="content"></div>
+</main>
+<script src="ui.js"></script>
+</body>
+</html>

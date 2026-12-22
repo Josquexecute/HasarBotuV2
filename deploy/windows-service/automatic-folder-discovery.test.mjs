@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, mkdir, cp, symlink, readFile, rename, rmdir, unlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, cp, symlink, readFile, readdir, rename, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -169,8 +169,8 @@ test('real background scans discover folders, follow stable identity moves and r
         } })
       } finally { clearTimeout(timer); stop.abort() }
       const status = JSON.parse(await readFile(statusFile, 'utf8'))
-      assert.equal(status.status, expectedStatus)
-      assert.ok(complete(status), 'The expected live inventory cycle must complete')
+      assert.ok(complete(status), 'The expected live inventory cycle must complete ' + JSON.stringify(status))
+      assert.equal(status.status, expectedStatus, JSON.stringify(status))
       return status
     }
     const officeStatus = await officeCycle()
@@ -333,6 +333,42 @@ test('real background scans discover folders, follow stable identity moves and r
     { plate_normalized: 'BAB1234', is_archived: false, relative_path: autoPath, verification_status: 'pending' })
     await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [manualCaseId])
     assert.equal((await officeCycle()).relocated, 0)
+    // Recreated ID with a valid marker, one active file and a previously missing archive.
+    for (const [name, present] of [['notice.txt',true],['old.zip',false]]) {
+      const hash = createHash('sha256').update('Synthetic notice').digest('hex'), fileId = uuidv7()
+      await pool.query(`INSERT INTO tracked_files(id,organization_id,case_id,storage_root_key,relative_path,current_hash,revision,available)
+        VALUES($1,$2,$3,'test-root',$4,$5,1,$6)`, [fileId,org,manualCaseId,autoPath+'/'+name,hash,present])
+      await pool.query(`INSERT INTO document_observations(id,file_id,revision,content_hash,byte_size,file_name)
+        VALUES($1,$2,1,$3,16,$4)`,[uuidv7(),fileId,hash,name])
+    }
+    const {createAuditService} = await import('../../services/api/dist/audit/service.js')
+    const actor = {organizationId:org,actorUserId:admin,requestId:'recreated-plate'}
+    await createAuditService().record(pool,{...actor,action:'tracking.document_missing',entityType:'case',entityId:manualCaseId,details:{fileName:'old.zip'}})
+    const versions = (await pool.query(`SELECT c.version AS "expectedVersion",l.version AS "expectedLocationVersion"
+      FROM cases c JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1`,[manualCaseId])).rows[0]
+    sqlite.exec('UPDATE folder SET id=880 WHERE id=200')
+    assert.equal(await decideFolderManagement(pool,actor,manualCaseId,{...versions,action:'correct_plate',
+      correctedPlate:'34 TST 809',renameFolder:true,reason:'wrong_link',explanation:'Verified notice'}),'ok')
+    await writeFile(join(source,autoPath,'notice.txt'),'wrong content')
+    const refused = await officeCycle('ATTENTION',s=>s.relocationDeferred===1)
+    assert.ok(refused.relocationIssues.some(i=>i.sourceFolderId==='880' && i.code==='folder_relocation_content_changed'))
+    assert.equal(refused.plateFoldersRenamed,0)
+    assert.equal(await readFile(join(source,autoPath,'notice.txt'),'utf8'),'wrong content')
+    await writeFile(join(source,autoPath,'notice.txt'),'Synthetic notice')
+    const repaired = await officeCycle('ATTENTION',s=>s.plateFoldersRenamed===1)
+    assert.equal(repaired.inventoryDeferred,1) // pCloud has not observed the new name yet.
+    const backups = (await readdir(directory)).filter(f=>/^plate-[0-9a-f]{64}$/.test(f))
+    assert.equal(backups.length,1)
+    assert.equal(await readFile(join(directory,backups[0],'source','notice.txt'),'utf8'),'Synthetic notice')
+    const recoveredName = (await readdir(join(source,'2026 OFİS/_EKSİK DOSYALAR'))).find(f=>f.includes('34TST809'))
+    assert.ok(recoveredName)
+    sqlite.prepare('UPDATE folder SET name=? WHERE id=880').run(recoveredName)
+    await officeCycle('ATTENTION',s=>s.relocated===1)
+    assert.deepEqual((await pool.query(`SELECT c.plate_normalized,r.source_folder_id FROM cases c
+      JOIN case_folder_registrations r ON r.case_id=c.id WHERE c.id=$1`,[manualCaseId])).rows,
+      [{plate_normalized:'34TST809',source_folder_id:'880'}])
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1",[manualCaseId])
+    assert.equal((await pool.query('SELECT count(*)::int n FROM cases')).rows[0].n,caseCount)
     // Legacy workspaces had no UUID marker or cloud registration before being moved.
     // Restore the original case only after every recorded file agrees at the new location.
     async function legacyWorkspace(sequence, plate, cloudId, mismatch = false, attested = false) {

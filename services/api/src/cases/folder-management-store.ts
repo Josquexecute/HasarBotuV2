@@ -20,6 +20,10 @@ export const plateCorrectionIssue = `(SELECT a.details->>'reason' FROM audit_eve
 const plateCorrectionIssueMessage = `CASE ${plateCorrectionIssue}
   WHEN 'folder_relocation_plate_target_missing' THEN 'Klasör adı doğru plakayla eşleşmiyor.'
   WHEN 'folder_relocation_cloud_identity_missing' THEN 'Kayıtlı klasör kimliği pCloud’da bulunamadı. Klasörün yerini ve eşitlemesini kontrol edin.'
+  WHEN 'folder_relocation_content_changed' THEN 'Klasör belgeleri kayıtla uyuşmuyor. Ofis Kontrol’de İçerikleri karşılaştır seçeneğini kullanın.'
+  WHEN 'folder_relocation_content_identity_required' THEN 'Klasörü doğrulayacak belge veya kimlik bulunamadı. Klasör Bağlantıları bölümünde kontrol edin.'
+  WHEN 'folder_workspace_identity_ambiguous' THEN 'Aynı klasör kimliği birden fazla konumda bulundu. Ofis Kontrol’de Diskte plaka ara seçeneğini kullanın.'
+  WHEN 'folder_relocation_backup_failed' THEN 'Yedek doğrulanamadı. Sunucu diskini kontrol edip yeniden tarayın.'
   WHEN 'folder_relocation_plate_mismatch' THEN 'Bulunan klasörün adı doğru plakayla eşleşmiyor.'
   WHEN 'folder_relocation_plate_in_use' THEN 'Doğru plaka başka bir ofis kaydında bulunuyor.'
   WHEN 'folder_relocation_location_in_use' THEN 'Hedef klasör başka bir kayda bağlı veya ayrılmış.'

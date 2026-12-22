@@ -59,10 +59,18 @@ export async function readTrackedFolderIdentity(db: Queryable, organizationId: s
 }
 
 /** UUID-marked workspaces also prove ownership; verify every recorded file, including after earlier moves. */
-export async function readWorkspaceFolderIdentity(db: pg.Pool | pg.PoolClient, organizationId: string, caseId: string, storageRootKey: string, previousPath: string, firstBinding = false) {
+export async function readWorkspaceFolderIdentity(db: pg.Pool | pg.PoolClient, organizationId: string, caseId: string, storageRootKey: string, previousPath: string, firstBinding = false, correctionId?: string) {
   const recorded = (await db.query<{ case_id: string; storage_root_key: string; relative_path: string; current_hash: string; created_at: Date }>(`SELECT f.case_id,f.storage_root_key,f.relative_path,f.current_hash,o.observed_at AS created_at
     FROM tracked_files f LEFT JOIN document_observations o ON o.file_id=f.id AND o.revision=f.revision
-    WHERE f.organization_id=$1 AND f.case_id=$2 ORDER BY f.relative_path FOR SHARE OF f`, [organizationId, caseId])).rows
+    WHERE f.organization_id=$1 AND f.case_id=$2
+      AND (f.available OR $3::uuid IS NULL OR NOT EXISTS (
+        SELECT 1 FROM audit_events missing JOIN audit_events request
+          ON request.id=$3 AND request.organization_id=missing.organization_id AND request.resource_id=missing.resource_id
+        WHERE missing.organization_id=f.organization_id AND missing.resource_id=f.case_id::text
+          AND missing.action='tracking.document_missing' AND request.action='case.folder_management_changed'
+          AND missing.occurred_at BETWEEN o.observed_at AND request.occurred_at
+          AND missing.details->>'fileName'=regexp_replace(f.relative_path,'^.*/','')
+      )) ORDER BY f.relative_path FOR SHARE OF f`, [organizationId, caseId, correctionId ?? null])).rows
   if (recorded.some(row => !(row.created_at instanceof Date))) fail('folder_relocation_content_identity_required')
   const rows = await resolveFileLocations(db, organizationId, recorded)
   const prefix = previousPath + '/'
@@ -135,7 +143,7 @@ export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, or
       if (!(await db.query(`SELECT 1 FROM case_workspace_provisionings WHERE organization_id=$1 AND case_id=$2
         AND id=$3 AND storage_root_key=$4 AND status='ready' AND ($5::text IS NULL OR relative_path=$5) FOR SHARE`,
       [organizationId, binding.caseId, identity.workspaceId, manifest.storageRootKey, firstBinding ? previous.relativePath : null])).rowCount) fail('folder_relocation_workspace_identity_required')
-      const content = await readWorkspaceFolderIdentity(db, organizationId, binding.caseId, manifest.storageRootKey, previous.relativePath, firstBinding)
+      const content = await readWorkspaceFolderIdentity(db, organizationId, binding.caseId, manifest.storageRootKey, previous.relativePath, firstBinding, binding.plateCorrectionRequestId)
       if (content.manifestHash !== identity.manifestHash) fail('folder_relocation_content_changed')
       if ((await db.query(`SELECT 1 FROM case_file_operations WHERE organization_id=$1 AND case_id=$2 AND status NOT IN ('ready','failed','stale','cancelled')
         UNION ALL SELECT 1 FROM case_lifecycle_operations WHERE organization_id=$1 AND case_id=$2 AND status NOT IN ('blocked','closed','reopened','failed','stale','cancelled')

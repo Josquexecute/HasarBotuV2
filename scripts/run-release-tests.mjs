@@ -10,6 +10,7 @@ await rm(join(output, 'summary.json'), { force: true })
 const commands = [
   // Run discovery before the long workspace suite; both share an isolated database and run serially.
   ['folder-discovery-tests', process.execPath, ['--test', '--test-concurrency=1', 'deploy/windows-service/automatic-folder-discovery.test.mjs', 'deploy/windows-service/automatic-folder-outage.test.mjs']],
+  ['office-control-tests', process.execPath, ['--test', 'deploy/office-control/cases.test.mjs', 'deploy/office-control/local-storage.test.mjs']],
   ['workspace-tests', process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', 'npm test']],
   ['live-api-tests', process.execPath, ['scripts/run-live-api-tests.mjs']],
   ['public-https-tests', process.execPath, ['--test', 'deploy/cloudflare/desktop-api-worker.test.mjs', 'deploy/cloudflare/field-portal-worker.test.mjs', 'scripts/field-portal-server.test.mjs']],

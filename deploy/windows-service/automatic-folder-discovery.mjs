@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, watch } from 'node:fs'
-import { readFile, writeFile, rename, lstat } from 'node:fs/promises'
+import { constants, createReadStream, watch } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, writeFile, rename, lstat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,7 +9,8 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   if (!isAbsolute(configFile)) throw new Error('automatic_folder_absolute_config_required')
   const config = JSON.parse(await readFile(configFile, 'utf8'))
   const fields = ['intervalMs', 'pcloudDatabasePath', 'policy', 'runtimeDirectory', 'sourceRoot', 'statusFile', 'topLevelFolderName']
-  if (Object.keys(config).filter(key => !['trackRegisteredMoves','yearFolder','officeInventoryOnly','attestationStoreDirectory'].includes(key)).sort().join(',') !== fields.sort().join(',')
+  if (Object.keys(config).filter(key => !['trackRegisteredMoves','yearFolder','officeInventoryOnly','attestationStoreDirectory','localIdentityFile'].includes(key)).sort().join(',') !== fields.sort().join(',')
+    || (config.localIdentityFile !== undefined && (typeof config.localIdentityFile !== 'string' || !isAbsolute(config.localIdentityFile)))
     || (config.trackRegisteredMoves !== undefined && typeof config.trackRegisteredMoves !== 'boolean')
     || (config.officeInventoryOnly !== undefined && typeof config.officeInventoryOnly !== 'boolean')
     || (config.officeInventoryOnly && (config.yearFolder !== undefined || !config.trackRegisteredMoves))
@@ -19,6 +20,8 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     || typeof config.topLevelFolderName !== 'string' || !config.topLevelFolderName
     || !Number.isInteger(config.intervalMs) || config.intervalMs < 15_000 || config.intervalMs > 900_000
     || resolve(dirname(configFile)) !== resolve(dirname(config.statusFile))) throw new Error('automatic_folder_invalid_config')
+  const localProfile = config.localIdentityFile && JSON.parse(await readFile(config.localIdentityFile, 'utf8'))
+  if (config.localIdentityFile && !localProfile?.ids) throw new Error('source_unavailable')
   const runtime = config.runtimeDirectory
   const load = file => import(pathToFileURL(join(runtime, file)))
   const { automaticFolderPolicySchema, registerAutomaticFolders } = await load('services/api/dist/cases/automatic-folder-registration.js')
@@ -73,6 +76,10 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     return absolute
   }
   async function resolveIds(folders) {
+    if (localProfile) {
+      const { localFolderIds } = await import('./local-storage.mjs')
+      return localFolderIds(localProfile, config.sourceRoot, folders)
+    }
     return withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
       const rootId = resolveTopLevelFolderId(cloud, config.topLevelFolderName)
       return new Map(folders.map(folder => [folder.relativePath, resolveFolderIdByRelativeDirParts(cloud, rootId, folder.relativePath.split('/'))]))
@@ -82,7 +89,65 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     try { await safeDirectory(relativePath); return false }
     catch (error) { if (error.code === 'ENOENT') return true; throw error }
   }
-  async function renamePlateFolder(row, folder, sourceFolderId) {
+  async function backupRecreatedFolder(row, folder, content, sourceFolderId, targetPath) {
+    const { sha256 } = await import('./local-storage.mjs')
+    const expected = new Map(content.files.map(file => [file.relativePath, file.sha256]))
+    if (!expected.size || expected.size !== content.files.length) throw new Error('folder_relocation_content_identity_required')
+    const marker = '.hasarbotu-workspace.json'
+    const source = await safeDirectory(folder.relativePath)
+    expected.set(marker, await sha256(join(source, marker)))
+    const directories = []
+    const checked = new Set()
+    async function visit(path) {
+      const base = await safeDirectory(path ? folder.relativePath + '/' + path : folder.relativePath)
+      for (const file of await readdir(base, { withFileTypes: true })) {
+        const relative = path ? path + '/' + file.name : file.name
+        if (file.isSymbolicLink() || !parseRelativePath(relative).ok) throw new Error('source_changed')
+        if (file.isDirectory()) {
+          directories.push(relative)
+          await visit(relative)
+        } else {
+          if (!file.isFile() || !expected.has(relative) || await sha256(join(source,relative)) !== expected.get(relative)) {
+            throw new Error('folder_relocation_content_changed')
+          }
+          checked.add(relative)
+        }
+      }
+    }
+    await visit('')
+    if (checked.size !== expected.size) throw new Error('folder_relocation_content_changed')
+    const evidence = (await pool.query(`SELECT to_jsonb(c) AS record,to_jsonb(l) AS location,to_jsonb(r) AS registration,m.details AS request
+      FROM cases c JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
+      JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id
+      ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2 AND m.id=$3 AND ${pendingPlateCorrection}
+      AND NOT EXISTS(SELECT 1 FROM case_folder_registrations x WHERE x.organization_id=c.organization_id AND x.storage_root_key=$4 AND x.source_folder_id=$5)`,
+    [policy.organizationId,row.case_id,row.plate_correction_request_id,policy.storageRootKey,sourceFolderId])).rows[0]
+    if (!evidence || evidence.registration.source_folder_id !== row.source_folder_id || evidence.location.version !== row.location_version) {
+      throw new Error('folder_relocation_plate_correction_stale')
+    }
+    const manifest = JSON.stringify({ ...evidence, sourceFolderId, targetPath, files:[...expected], directories })
+    const digest = createHash('sha256').update(manifest).digest('hex')
+    // Store outside the watched drive in the scanner's restricted configuration directory.
+    const backup = join(dirname(configFile), 'plate-' + digest)
+    try {
+      const exists = await lstat(backup).catch(e => { if (e.code !== 'ENOENT') throw e })
+      if (!exists) {
+        const stage = await mkdtemp(backup + '.stage-')
+        await mkdir(join(stage,'source'))
+        for (const path of directories) await mkdir(join(stage,'source',path))
+        for (const [path,hash] of expected) {
+          const target = join(stage,'source',path)
+          await copyFile(join(source,path), target, constants.COPYFILE_EXCL)
+          if (await sha256(target) !== hash) throw new Error('backup_changed')
+        }
+        await writeFile(join(stage,'manifest.json'), manifest, { flag:'wx', flush:true })
+        await rename(stage,backup)
+      } else if (!exists.isDirectory() || exists.isSymbolicLink()) throw new Error('backup_changed')
+      if (await readFile(join(backup,'manifest.json'),'utf8') !== manifest) throw new Error('backup_changed')
+      for (const [path,hash] of expected) if (await sha256(join(backup,'source',path)) !== hash) throw new Error('backup_changed')
+    } catch { throw new Error('folder_relocation_backup_failed') }
+  }
+  async function renamePlateFolder(row, folder, sourceFolderId, recreated) {
     const plate = row.plate_normalized.toUpperCase()
     if (!/^[\p{L}\p{N}]+$/u.test(plate)) throw new Error('folder_relocation_plate_target_missing')
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${[...plate].join('[\\s.\\-]*')}(?![\\p{L}\\p{N}])`, 'giu')
@@ -97,9 +162,29 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     }
     const targetPath = row.relative_path.slice(0, row.relative_path.lastIndexOf('/') + 1) + name
     if (!parseRelativePath(targetPath).ok) throw new Error('folder_relocation_plate_target_missing')
+    if (recreated) {
+      if (localProfile || !await oldPathAbsent(targetPath)) throw new Error('folder_relocation_rename_conflict')
+      const current = await discoverPlateFolders(config.sourceRoot, discoveryOptions)
+      let owners = 0
+      for (const candidate of current) if (await readWorkspaceMarker(candidate) === recreated.workspaceId) owners++
+      if (owners !== 1) throw new Error('folder_workspace_identity_ambiguous')
+      await backupRecreatedFolder(row, folder, recreated.content, sourceFolderId, targetPath)
+    }
     await renameRequestedPlateFolder(pool, policy.organizationId, policy.storageRootKey, row.plate_correction_request_id,
-      sourceFolderId, row.relative_path, targetPath, async () => {
+      row.source_folder_id, row.relative_path, targetPath, async () => {
         const source = await safeDirectory(row.relative_path)
+        if (recreated) {
+          await withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
+            if (cloud.prepare('SELECT 1 FROM folder WHERE id=?').get(BigInt(row.source_folder_id))) throw new Error('source_previous_path_exists')
+          })
+          if (await readWorkspaceMarker(folder) !== recreated.workspaceId) throw new Error('source_changed')
+          for (const other of await discoverPlateFolders(config.sourceRoot, discoveryOptions)) {
+            if (pathKey(other.relativePath) !== pathKey(folder.relativePath) && await readWorkspaceMarker(other) === recreated.workspaceId) {
+              throw new Error('folder_workspace_identity_ambiguous')
+            }
+          }
+          await verifyTrackedContents(folder, recreated.content, row.relative_path)
+        }
         const ids = await resolveIds([folder, { relativePath: targetPath }])
         if (String(ids.get(row.relative_path)) !== sourceFolderId) throw new Error('source_changed')
         const target = join(dirname(source), name)
@@ -114,7 +199,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       })
   }
   async function trackedContinuity(folder, identity, previousPath) {
-    if (!config.attestationStoreDirectory) return undefined
+    if (localProfile || !config.attestationStoreDirectory) return undefined
     const candidates = await withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
       const root = resolveTopLevelFolderId(cloud, config.topLevelFolderName)
       return identity.files.flatMap(file => {
@@ -181,7 +266,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       return marker.workspaceId.toLowerCase()
     } catch (error) { if (error.code !== 'ENOENT') throw error }
   }
-  async function reconcileMoves(discovered, ids, registered, markers, duplicateMarkers) {
+  async function reconcileMoves(discovered, ids, registered, markers, duplicateMarkers, recoveredRequests) {
     const result = { relocated: 0, relocationDeferred: 0, relocationSettling: 0, relocationIssues: [] }
     if (!config.trackRegisteredMoves) return result
     const seen = new Set()
@@ -190,7 +275,9 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       'folder_relocation_location_in_use', 'folder_relocation_registered_identity_required', 'folder_relocation_plate_mismatch',
       'folder_relocation_plate_correction_stale', 'folder_relocation_plate_in_use',
       'folder_relocation_content_identity_required', 'folder_relocation_content_changed', 'folder_relocation_already_registered',
-      'folder_admin_required', 'folder_active_root_required', 'folder_relocation_workspace_identity_required'])
+      'folder_admin_required', 'folder_active_root_required', 'folder_relocation_workspace_identity_required',
+      'folder_relocation_backup_failed','folder_relocation_rename_conflict','folder_relocation_rename_failed',
+      'folder_workspace_identity_ambiguous','folder_relocation_plate_target_missing'])
     for (const folder of discovered) {
       if (signal?.aborted) break
       const id = ids.get(folder.relativePath)
@@ -240,7 +327,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         if (pathKey(row.relative_path) !== pathKey(folder.relativePath) && !await oldPathAbsent(row.relative_path)) throw new Error('source_previous_path_exists')
         const sourceFolderId = String(id)
         if (workspaceIdentity) {
-          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path, workspaceIdentity.previousSourceFolderId === null)
+          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path, workspaceIdentity.previousSourceFolderId === null, row.plate_correction_request_id)
         } else if (!registered.has(sourceFolderId)) {
           contentIdentity = await readTrackedFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path)
           contentIdentity.continuity = await trackedContinuity(folder, contentIdentity, row.relative_path)
@@ -248,6 +335,17 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         seen.add(sourceFolderId)
         const observation = createHash('sha256').update(JSON.stringify([sourceFolderId, folder.relativePath, row.relative_path, row.location_version, contentIdentity?.manifestHash, contentIdentity?.continuity, workspaceIdentity])).digest('hex')
         if (previousMoves.get(sourceFolderId) !== observation) { previousMoves.set(sourceFolderId, observation); result.relocationSettling++; continue }
+        const request = registered.get(row.source_folder_id)
+        if (workspaceIdentity && row.plate_correction_request_id && request?.rename_folder && row.relative_path === folder.relativePath) {
+          if (request.case_id !== row.case_id || request.plate_correction_request_id !== row.plate_correction_request_id || request.operation_active) throw new Error('source_changed')
+          // Rename after the inventory snapshot has been validated against the original paths.
+          recoveredRequests.set(row.plate_correction_request_id, { folder, sourceFolderId, workspaceId, content: contentIdentity })
+          continue
+        }
+        if (workspaceIdentity?.previousSourceFolderId && row.plate_correction_request_id) {
+          if (!request || localProfile) throw new Error('folder_relocation_workspace_identity_required')
+          await backupRecreatedFolder(request, folder, contentIdentity, sourceFolderId, folder.relativePath)
+        }
         const plan = await planSourceFolderRelocation(pool, policy.organizationId, {
           storageRootKey: policy.storageRootKey, decision: `${policy.decision} Track verified source continuity and preserve all business records.`,
           bindings: [{ caseId: row.case_id, sourceFolderId, relativePath: folder.relativePath,
@@ -265,7 +363,8 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           if (String(currentIds.get(folder.relativePath)) !== sourceFolderId) throw new Error('source_changed')
           if (workspaceIdentity) {
             if (await readWorkspaceMarker(folder) !== workspaceId) throw new Error('source_changed')
-            await withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
+            if (localProfile && workspaceIdentity.previousSourceFolderId !== null) throw new Error('folder_relocation_workspace_identity_required')
+            if (!localProfile) await withConsistentPcloudDatabase(config.pcloudDatabasePath, cloud => {
               const oldId = workspaceIdentity.previousSourceFolderId
               if (oldId !== null && cloud.prepare('SELECT 1 FROM folder WHERE id=?').get(BigInt(oldId))) throw new Error('source_previous_path_exists')
               if (oldId === null && resolveFolderIdByRelativeDirParts(cloud, resolveTopLevelFolderId(cloud, config.topLevelFolderName), row.relative_path.split('/')) != null) throw new Error('source_previous_path_exists')
@@ -280,6 +379,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           if (active.rowCount) throw new Error('folder_relocation_operation_active')
         })
         result.relocated += applied.relocated
+        if (row.plate_correction_request_id) recoveredRequests.set(row.plate_correction_request_id, 'completed')
         previousMoves.delete(sourceFolderId)
       } catch (error) {
         const code = error?.code === '23505' && error.constraint === 'folder_path_owner_unique' ? 'folder_relocation_location_in_use'
@@ -367,7 +467,9 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           if (marker) { markers.set(folder.relativePath, marker); markerCounts.set(marker, (markerCounts.get(marker) ?? 0) + 1) }
         }
         const duplicateMarkers = new Set([...markerCounts].filter(([, count]) => count > 1).map(([marker]) => marker))
-        const moves = await reconcileMoves(moveInventory, ids, registered, markers, duplicateMarkers)
+        const recoveredRequests = new Map()
+        const moves = await reconcileMoves(moveInventory, ids, registered, markers, duplicateMarkers, recoveredRequests)
+        const renaming = new Set([...recoveredRequests.values()].map(request => request.sourceFolderId))
         const observations = [], seen = new Set()
         let waitingForCloudIdentity = 0, settling = 0
         for (const folder of discovered) {
@@ -376,7 +478,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           if (id === null || id === undefined) { waitingForCloudIdentity++; continue }
           const sourceFolderId = String(id)
           if (duplicateMarkers.has(markers.get(folder.relativePath))) continue
-          if (baseline.has(sourceFolderId) || registered.has(sourceFolderId)) continue
+          if (baseline.has(sourceFolderId) || registered.has(sourceFolderId) || renaming.has(sourceFolderId)) continue
           const observed = await observe(folder, sourceFolderId)
           seen.add(sourceFolderId)
           // Two consistent observations allow pCloud/Windows to finish creating or naming a folder.
@@ -414,17 +516,26 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           const issues = new Map(moves.relocationIssues.map(issue => [issue.sourceFolderId, issue.code]))
           for (const [sourceId, row] of registered) {
             if (signal?.aborted || !row.plate_correction_request_id) continue
-            const folder = foldersById.get(sourceId)
+            const recovered = recoveredRequests.get(row.plate_correction_request_id)
+            if (recovered === 'completed') continue
+            const folder = recovered?.folder ?? foldersById.get(sourceId)
             const unchanged = folder && pathKey(folder.relativePath) === pathKey(row.relative_path)
-            let reason = issues.get(sourceId) ?? (!folder ? 'folder_relocation_cloud_identity_missing'
+            let reason = issues.get(sourceId) ?? issues.get(String(ids.get(row.relative_path))) ?? (!folder ? 'folder_relocation_cloud_identity_missing'
               : unchanged ? 'folder_relocation_plate_target_missing' : undefined)
             if (unchanged && row.rename_folder) {
-              try { await renamePlateFolder(row, folder, sourceId); plateFoldersRenamed++; continue }
+              try { await renamePlateFolder(row, folder, recovered?.sourceFolderId ?? sourceId, recovered); plateFoldersRenamed++; continue }
               catch (error) {
-                if (!['source_changed','source_unavailable','folder_relocation_plate_target_missing', 'folder_relocation_rename_conflict',
+                if (error.code === 'ENOENT') error = new Error('source_changed')
+                if (!['source_changed','source_unavailable','source_previous_path_exists','folder_workspace_identity_ambiguous',
+                  'folder_relocation_content_changed','folder_relocation_content_identity_required','folder_relocation_backup_failed',
+                  'folder_relocation_plate_target_missing', 'folder_relocation_rename_conflict',
                   'folder_relocation_rename_failed','folder_relocation_plate_correction_stale','folder_relocation_operation_active',
                   'folder_relocation_plate_in_use','folder_relocation_location_in_use'].includes(error.message)) throw error
                 reason = error.message
+                if (recovered) {
+                  moves.relocationDeferred++
+                  moves.relocationIssues.push({sourceFolderId:recovered.sourceFolderId,code:reason})
+                }
               }
             }
             if (!reason) continue

@@ -144,10 +144,13 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
 
   it.each([
     { destinationMismatch: false, freshnessCalls: 2, errorCode: 'case_not_fresh' },
+    { destinationMismatch: false, freshnessCalls: 2, errorCode: 'case_content_conflict' },
     { destinationMismatch: true, freshnessCalls: 0, errorCode: 'folder_identity_unverified' },
   ])('file_operation hedefi $errorCode ile engellenir', async ({ destinationMismatch, freshnessCalls, errorCode }) => {
     vi.mocked(checkCaseFreshness).mockImplementation(async (_config, _rootAbsolute, relativePath) => {
-      // Kaynak ready, hedef DEGIL -- ikisi de kontrol edildigini kanitlar.
+      if (errorCode === 'case_content_conflict') return relativePath === 'kaynak-vaka'
+        ? { ready: false, caseStatus: 'conflict', reason: 'case_status_conflict' }
+        : { ready: true, caseStatus: 'ready' }
       if (relativePath === 'kaynak-vaka') return { ready: true, caseStatus: 'ready' }
       return { ready: false, caseStatus: 'unknown', reason: 'case_status_unknown' }
     })
@@ -229,7 +232,7 @@ describe('agent.ts kritik islem freshness gate dispatch', () => {
         reportResult,
       } as unknown as AgentApiClient
       await runOnce(client, baseConfig())
-      expect(checkCaseFreshness).toHaveBeenCalledWith(expect.anything(), root, 'source', { expectedSourceFolderId: '42' })
+      expect(checkCaseFreshness).toHaveBeenCalledWith(expect.anything(), root, 'source', { timeoutMs: 120_000, expectedSourceFolderId: '42' })
       if (scenario === 'lock') {
         expect(release).toHaveBeenCalledOnce()
         expect(reportResult).toHaveBeenCalledWith('pcloud-move', expect.objectContaining({ outcome: 'verified' }))

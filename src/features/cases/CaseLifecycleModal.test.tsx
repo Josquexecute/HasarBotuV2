@@ -314,7 +314,10 @@ describe('CaseLifecycleModal', () => {
     expect(port.approve).not.toHaveBeenCalled()
   })
 
-  it('keeps tracking after one minute and displays the eventual worker failure', async () => {
+  it.each([
+    ['case_not_fresh', 'Klasörün güncel kopyası henüz doğrulanamadı'],
+    ['case_content_conflict', 'İçerikleri karşılaştır'],
+  ])('keeps tracking after one minute and displays the eventual worker failure %s', async (failureReasonCode, message) => {
     vi.useFakeTimers()
     const readOperation = vi.fn().mockResolvedValue({ ...planned, status: 'moving', canApprove: false })
     const port: CaseLifecycleCommandPort = {
@@ -330,10 +333,10 @@ describe('CaseLifecycleModal', () => {
       const calls = readOperation.mock.calls.length
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       expect(readOperation.mock.calls.length).toBeGreaterThan(calls)
-      readOperation.mockResolvedValue({ ...planned, status: 'failed', canApprove: false, failureReasonCode: 'case_not_fresh' })
+      readOperation.mockResolvedValue({ ...planned, status: 'failed', canApprove: false, failureReasonCode })
       await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
       expect(screen.getByText('İşlem başarısız')).toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('Klasörün güncel kopyası henüz doğrulanamadı')
+      expect(screen.getByRole('alert')).toHaveTextContent(message)
       const completedCalls = readOperation.mock.calls.length
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       expect(readOperation).toHaveBeenCalledTimes(completedCalls)

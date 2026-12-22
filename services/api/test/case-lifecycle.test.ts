@@ -690,9 +690,9 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     expect(leak.rows[0]).toEqual({ n: 0 })
   })
 
-  it.each(['manual', 'stale', 'exhausted-result', 'exhausted-lease'] as const)(
+  it.each(['manual', 'stale', 'exhausted-result', 'exhausted-lease', 'content-conflict'] as const)(
     'terminal Agent failure propagates to lifecycle: %s', async (failure) => {
-      const seeded = await seedCase(`34 AUD ${100 + ['manual', 'stale', 'exhausted-result', 'exhausted-lease'].indexOf(failure)}`, true)
+      const seeded = await seedCase(`34 AUD ${100 + ['manual', 'stale', 'exhausted-result', 'exhausted-lease', 'content-conflict'].indexOf(failure)}`, true)
       const planned = caseLifecycleOperationResponseSchema.parse((await planClose(seeded.caseId, {
         expectedCaseVersion: 1, expectedLocationVersion: 1, closeMode: 'normal',
       })).json()).operation
@@ -702,7 +702,8 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
       if (job === null || job.payload.kind !== 'file_operation') throw new Error('expected lifecycle job')
       const errorCode = failure === 'manual' ? 'manual_drift_detected'
         : failure === 'stale' ? 'source_changed_since_plan'
-          : failure === 'exhausted-result' ? 'access_denied' : 'attempts_exhausted'
+          : failure === 'content-conflict' ? 'case_content_conflict'
+            : failure === 'exhausted-result' ? 'access_denied' : 'attempts_exhausted'
       if (failure === 'exhausted-lease') {
         // Crash after the real move, before the result reaches the API.
         expect(await executeFileOperation(agentConfig.roots, job.payload)).toMatchObject({ outcome: 'verified' })
@@ -716,8 +717,8 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
         } else if (failure === 'stale') {
           const changedAt = new Date(Date.parse(job.payload.plannedAt) + 5_000)
           await utimes(join(root, ...seeded.openPath.split('/'), 'EVRAK', 'sentetik.txt'), changedAt, changedAt)
-        } else await pool.query('UPDATE jobs SET attempt_count=max_attempts WHERE id=$1', [job.id])
-        const result = failure === 'exhausted-result' ? { outcome: 'failed' as const, errorCode }
+        } else if (failure === 'exhausted-result') await pool.query('UPDATE jobs SET attempt_count=max_attempts WHERE id=$1', [job.id])
+        const result = failure === 'exhausted-result' || failure === 'content-conflict' ? { outcome: 'failed' as const, errorCode }
           : await executeFileOperation(agentConfig.roots, job.payload)
         expect(result).toMatchObject({ outcome: 'failed', errorCode })
         expect(await agentClient.reportResult(job.id, result)).toMatchObject({ status: 'dead_letter' })
@@ -772,6 +773,8 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
 
   it('retries an exhausted close with the same file operation and immutable recovery evidence', async () => {
     const seeded = await seedCase('34 RTY 105', false)
+    await pool.query(`INSERT INTO case_folder_registrations(id,organization_id,case_id,storage_root_key,source_folder_id,source_relative_path,evidence,plan_hash,created_by_user_id)
+      VALUES($1,$2,$3,$4,'9105',$5,'{}',$6,$7)`, [uuidv7(), organizationId, seeded.caseId, ROOT_KEY, seeded.openPath, 'a'.repeat(64), adminUserId])
     const planned = caseLifecycleOperationResponseSchema.parse((await planClose(seeded.caseId, {
       expectedCaseVersion: 1, expectedLocationVersion: 1, closeMode: 'with_missing_requirements', reason: 'Eksikler takip edilecek',
     })).json()).operation
@@ -789,6 +792,8 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     expect(next.id).not.toBe(job.id)
     expect(next.payload).toEqual(job.payload)
     expect(await agentClient.reportResult(next.id, await executeFileOperation(agentConfig.roots, next.payload))).toMatchObject({ status: 'succeeded' })
+    expect((await pool.query('SELECT source_relative_path FROM case_folder_registrations WHERE case_id=$1', [seeded.caseId])).rows[0])
+      .toEqual({ source_relative_path: planned.destination.relativePath })
     expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1', [seeded.caseId])).rows[0]).toEqual({ lifecycle_status: 'closed' })
     expect((await pool.query('SELECT status FROM jobs WHERE id=$1', [job.id])).rows[0]).toEqual({ status: 'dead_letter' })
     await expect(access(join(root, ...seeded.openPath.split('/')))).rejects.toMatchObject({ code: 'ENOENT' })
