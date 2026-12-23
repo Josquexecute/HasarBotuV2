@@ -1,7 +1,6 @@
 import { createContext, useEffect, useState } from 'react'
-import { folderAlertsResponseSchema, type FolderAlertsResponse } from '@hasarbotu/contracts'
+import type { FolderAlertsResponse } from '@hasarbotu/contracts'
 import { useSession } from '../app/sessionContext'
-import { trackingRequest, TrackingHttpError } from '../features/tracking/trackingApi'
 
 type Alerts = { data?: FolderAlertsResponse; failed: boolean; reload: () => void }
 export const FolderAlertsContext = createContext<Alerts | null>(null)
@@ -19,13 +18,22 @@ export function useFolderAlerts(): Alerts | null {
       if (!key || pending) return
       pending = true
       try {
-        const data = folderAlertsResponseSchema.parse(await trackingRequest('administration/folder-alerts', undefined, controller.signal))
-        if (!controller.signal.aborted) setState({ key, data, failed: false })
-      } catch (error) {
+        const response = await fetch('/api/v1/administration/folder-alerts', {
+          credentials: 'include', cache: 'no-store', signal: controller.signal,
+        })
         if (controller.signal.aborted) return
-        if (error instanceof TrackingHttpError && error.status === 401) reportUnauthorized()
-        const denied = error instanceof TrackingHttpError && [401, 403].includes(error.status)
-        setState(previous => ({ key, failed: true, data: !denied && previous?.key === key ? previous.data : undefined }))
+        if (response.status === 401 || response.status === 403) {
+          setState({ key, failed: true })
+          if (response.status === 401) reportUnauthorized()
+          return
+        }
+        if (!response.ok) throw new Error('Folder alerts unavailable')
+        const { folderAlertsResponseSchema } = await import('@hasarbotu/contracts')
+        const data = folderAlertsResponseSchema.parse(await response.json())
+        if (!controller.signal.aborted) setState({ key, data, failed: false })
+      } catch {
+        if (controller.signal.aborted) return
+        setState(previous => ({ key, failed: true, data: previous?.key === key ? previous.data : undefined }))
       } finally { pending = false }
     }
     void load()
