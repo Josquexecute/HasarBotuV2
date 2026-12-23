@@ -30,6 +30,7 @@ export const folderAlertsResponseSchema = z.strictObject({
     office: z.string().nullable(),
     plate: z.string(),
     archived: z.boolean(),
+    lifecycleStatus: z.enum(['open', 'closed']).optional(),
     reasons: z.array(z.strictObject({
       code: z.string(), title: z.string(), step: z.string(),
       level: z.enum(['blocked', 'warning', 'waiting']),

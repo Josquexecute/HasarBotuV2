@@ -13,6 +13,29 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(ty
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('operator folder recovery', () => {
+  it('filters the combined reasons by open case, plate and office number without losing the full list', () => {
+    const missing = {code:'missing_target',level:'warning' as const,title:'Sunucuda belge eksik',step:'Kopyaları inceleyin.'}
+    const conflict = {...missing,code:'case_content_conflict',title:'Belge sürümleri çakışıyor'}
+    const items = [
+      {caseId:id,plate:'34 ABC 123',office:'2026/765',archived:false,lifecycleStatus:'closed' as const,reasons:[conflict]},
+      {caseId:id.slice(0,-1)+'3',plate:'06 DEF 45',office:'2026/124',archived:false,lifecycleStatus:'open' as const,reasons:[missing,conflict]},
+    ]
+    render(<MemoryRouter><FolderAlertsContext.Provider value={{ reload:vi.fn(),failed:false,data:{
+      scannedAt:null,sourceCheckedAt:null,notices:[],items,
+    } }}><FolderRecovery /></FolderAlertsContext.Provider></MemoryRouter>)
+    const panel = within(screen.getByRole('region',{name:'Klasör uyarıları'}))
+    expect(panel.getByRole('option',{name:'Belge sürümleri çakışıyor (2)'})).toBeInTheDocument()
+    fireEvent.change(panel.getByLabelText('Dosya durumu'),{target:{value:'open'}})
+    expect(panel.queryByText('34 ABC 123')).toBeNull()
+    fireEvent.change(panel.getByLabelText('Uyarı türü'),{target:{value:missing.title}})
+    const query=panel.getByLabelText('Uyarılarda ara')
+    fireEvent.change(query,{target:{value:'06def45'}})
+    expect(panel.getByText('06 DEF 45')).toBeInTheDocument()
+    fireEvent.change(query,{target:{value:'2026/765'}})
+    expect(panel.getByText(/eşleşen uyarı yok/)).toBeInTheDocument()
+    fireEvent.click(panel.getByRole('button',{name:'Filtreleri temizle'}))
+    expect(panel.getAllByRole('listitem')).toHaveLength(2)
+  })
   it('opens the exact office record, links its case and keeps stale results marked', async () => {
     const fetcher = vi.fn().mockResolvedValue(response({ items: [row], latestCheck: null }))
     vi.stubGlobal('fetch', fetcher)

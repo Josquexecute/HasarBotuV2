@@ -133,10 +133,47 @@ export async function enumerateFilesRecursive(root, relativePrefix = '') {
     } else if (entry.isFile()) {
       const fullPath = path.join(root, entryRelative)
       const stats = await stat(fullPath)
-      results.push({ relativePath: entryRelative, fullPath, sizeBytes: stats.size })
+      results.push({ relativePath: entryRelative, fullPath, sizeBytes: stats.size, changedAt: Math.max(stats.ctimeMs, stats.mtimeMs) })
     }
   }
   return results
+}
+
+/**
+ * Recursive, DB-only enumeration of every FILE pCloud's local database
+ * currently lists under a folder (accumulating relative paths via the
+ * recursive CTE itself, mirroring getRemoteInventory's tree-walk style in
+ * pcloud-maintenance-window-gate.mjs but scoped to one case folder and
+ * returning file rows directly). Needed so a file pCloud's DB still lists
+ * but that is MISSING from the target tree is never silently skipped --
+ * without this, iterating target files alone would simply never produce
+ * an entry for it at all (found as a real gap while building this
+ * module, fixed before any test was written against it).
+ */
+export function enumerateDbFilesUnderFolder(database, folderId) {
+  const statement = database.prepare(`
+    WITH RECURSIVE tree(id, relpath) AS (
+      SELECT ?, ''
+      UNION ALL
+      SELECT folder.id, CASE WHEN tree.relpath = '' THEN folder.name ELSE tree.relpath || '\\' || folder.name END
+      FROM folder
+      JOIN tree ON folder.parentfolderid = tree.id
+    )
+    SELECT
+      tree.relpath AS folder_relpath,
+      CAST(file.id AS TEXT) AS id_text,
+      file.name AS file_name,
+      CAST(file.hash AS TEXT) AS hash_text,
+      file.size AS size
+    FROM file
+    JOIN tree ON file.parentfolderid = tree.id
+  `)
+  return statement.all(BigInt(folderId)).map((row) => ({
+    relativePath: row.folder_relpath === '' ? row.file_name : `${row.folder_relpath}\\${row.file_name}`,
+    fileId: row.id_text,
+    pCloudHash: row.hash_text,
+    dbSizeBytes: row.size,
+  })).filter((entry) => !entry.relativePath.split(/[\\/]+/).some(isTemporarySourceEntry))
 }
 
 function resolveFileDbInfo(database, caseFolderId, relativePath) {
@@ -393,6 +430,14 @@ export async function buildAttestationRecordsBatch({ cases, databasePath, topLev
   return records
 }
 
+// A difference in the mirror is a warning, never a source for attestations.
+// Use the agent's matching observation only until the local file changes.
+async function mirrorDiffers(file, record, observation) {
+  if (file.sizeBytes !== record.SizeBytes) return true
+  if (observation?.[0] === record.Sha256 && observation[1] >= file.changedAt) return false
+  return await fileSha256(file.fullPath) !== record.Sha256
+}
+
 /** Select changed revisions without re-hashing unchanged source bytes. */
 export async function findCasesNeedingAttestation({ cases, databasePath, topLevelFolderName, attestationStoreDirectory, directSourceRoot }) {
   const groups = []
@@ -426,6 +471,7 @@ export async function findCasesNeedingAttestation({ cases, databasePath, topLeve
       try {
         const folderId = resolveFolderIdByRelativeDirParts(database, topId, group.caseRelativePath.split(/[\\/]+/).filter(Boolean))
         assert(folderId !== null, 'PCLOUD_CASE_FOLDER_NOT_FOUND')
+        if (group.mirrorTracking && !directSourceRoot) return enumerateDbFilesUnderFolder(database, folderId)
         return group.files.map((file) => resolveFileDbInfo(database, folderId, file.relativePath))
       } catch (error) {
         if (!error?.safeCode) throw error
@@ -439,8 +485,26 @@ export async function findCasesNeedingAttestation({ cases, databasePath, topLeve
   let checkedFiles = 0
   for (const [index, group] of groups.entries()) {
     if (resolved[index] === null) continue
-    for (const [fileIndex, file] of group.files.entries()) {
-      const info = resolved[index][fileIndex]
+    const mirror = group.mirrorTracking && !directSourceRoot
+      ? new Map(group.files.map(file => [file.relativePath, file])) : null
+    let warning, refresh = false
+    const warn = (code, relativePath) => {
+      warning ??= { caseRelativePath: group.caseRelativePath, code, counts: {},
+        sourceRelativePath: path.win32.join(group.caseRelativePath, relativePath) }
+      warning.counts[code] = (warning.counts[code] ?? 0) + 1
+    }
+    for (const [fileIndex, info] of resolved[index].entries()) {
+      let file = mirror ? mirror.get(info.relativePath) : group.files[fileIndex]
+      if (mirror) {
+        if (!file) {
+          const key = info.relativePath.normalize('NFC').toUpperCase()
+          const aliases = [...mirror.values()].filter(f => f.relativePath.normalize('NFC').toUpperCase() === key)
+          if (aliases.length === 1) file = aliases[0]
+          warn(file ? 'filename_case' : 'missing_target', info.relativePath)
+        }
+        if (file) mirror.delete(file.relativePath)
+        if (refresh) continue
+      }
       let record
       try {
         record = await readAttestationRecord(attestationStoreDirectory, info.fileId, info.pCloudHash)
@@ -450,7 +514,7 @@ export async function findCasesNeedingAttestation({ cases, databasePath, topLeve
         record = null
       }
       checkedFiles += 1
-      const expectedRelativePath = path.win32.join(group.caseRelativePath, file.relativePath)
+      const expectedRelativePath = path.win32.join(group.caseRelativePath, info.relativePath ?? file.relativePath)
       // Windows filename casing can differ between P: and the local mirror.
       // FileId/revision, record integrity and size must still match exactly.
       const sameRelativePath = record?.RelativePath === expectedRelativePath
@@ -459,11 +523,26 @@ export async function findCasesNeedingAttestation({ cases, databasePath, topLeve
       if (!record || !SHA256_HEX_PATTERN.test(record.Sha256)
         || record.SizeBytes !== Number(info.dbSizeBytes)
         || !sameRelativePath) {
-        casesToRefresh.push(group.original)
-        // Select each case once; its complete source is fenced during refresh.
+        refresh = true
+        // The office runner checks this case again after refreshing its proofs.
+        if (mirror) continue
         break
       }
+      if (mirror && file) {
+        try {
+          const observed = group.mirrorTracking[expectedRelativePath.replaceAll('\\', '/')]
+          if (await mirrorDiffers(file, record, observed)) {
+            warn(file.sizeBytes === 0 ? 'empty_target' : 'case_content_conflict', file.relativePath)
+          }
+        } catch (error) {
+          if (!['ENOENT', 'EACCES', 'EPERM', 'EIO', 'EBUSY'].includes(error.code)) throw error
+          warn(error.code, file.relativePath)
+        }
+      }
     }
+    if (refresh) casesToRefresh.push(group.original)
+    if (mirror) for (const path of mirror.keys()) warn('PCLOUD_FILE_ROW_NOT_FOUND', path)
+    if (warning) heldCases.push(warning)
   }
   return { casesToRefresh, heldCases, checkedFiles }
 }

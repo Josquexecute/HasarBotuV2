@@ -24,6 +24,7 @@ test('the refresh runner uses the configured runtime, database and parameterized
     assert.equal(child.status, 0, child.stderr)
     const query = JSON.parse(await readFile(join(directory, 'query.json'), 'utf8'))
     assert.match(query.sql, /organization_id=\$3/)
+    assert.match(query.sql, /f\.organization_id=c\.organization_id AND f\.case_id=c\.id AND f\.storage_root_key=l\.storage_root_key AND f\.available/)
     assert.deepEqual(query.parameters, [false, 'synthetic-root', '00000000-0000-4000-8000-000000000001'])
     const status = JSON.parse(await readFile(join(directory, 'latest.json'), 'utf8'))
     assert.equal(status.status, 'PASS')
@@ -49,6 +50,23 @@ test('the refresh runner uses the configured runtime, database and parameterized
       assert.equal(report.heldAsOf, status.checkedAt)
       assert.deepEqual(report.held, held)
     }
+    await writeFile(join(directory, 'tools/pcloud-source-attestation.mjs'), `
+      import assert from 'node:assert/strict'
+      let saved = false
+      export function findCasesNeedingAttestation({cases}) {
+        assert.deepEqual(cases[0].mirrorTracking, {})
+        return { casesToRefresh: saved ? [] : cases, checkedFiles: 1,
+          heldCases: [{caseRelativePath:'test', code:saved?'case_content_conflict':'source_held'}] }
+      }
+      export function buildAttestationRecordsBatch(){return [{}]}
+      export function writeAttestationRecord(){saved=true}
+    `)
+    assert.equal(run().status, 0)
+    const partial = JSON.parse(await readFile(latest, 'utf8'))
+    assert.equal(partial.status, 'PARTIAL')
+    assert.equal(partial.refreshedCases, 1)
+    assert.equal(partial.heldCases, 1)
+    assert.deepEqual(partial.held, [{ caseRelativePath: 'test', code: 'case_content_conflict' }])
     await writeFile(mock, original)
     assert.equal(run().status, 0)
     assert.deepEqual(JSON.parse(await readFile(latest, 'utf8')).held, [])

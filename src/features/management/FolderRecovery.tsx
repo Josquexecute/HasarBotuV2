@@ -12,6 +12,7 @@ const statusLabels = {
   needs_check: 'Kontrol gerekiyor',
   manually_archived: 'Elle arşivlenmiş',
 }
+const alertSearchKey = (value: string) => value.toLocaleUpperCase('tr-TR').replace(/[\s./-]+/g, '')
 
 function scanResult(data: FolderManagementResponse, latest = false, archiveAudit = false) {
   const check = data.latestCheck
@@ -32,6 +33,19 @@ const pause = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
 export function FolderRecovery() {
   const alerts = useContext(FolderAlertsContext)
   const report = alerts?.data
+  const [alertText, setAlertText] = useState('')
+  const [alertState, setAlertState] = useState('')
+  const [alertReason, setAlertReason] = useState('')
+  const allAlerts = report?.items ?? []
+  const states = allAlerts.filter(item => item.lifecycleStatus)
+  const open = states.filter(item => item.lifecycleStatus === 'open').length
+  const reasons = new Map<string, number>()
+  for (const item of allAlerts) for (const { title } of item.reasons) reasons.set(title, (reasons.get(title) ?? 0) + 1)
+  const query = alertSearchKey(alertText)
+  const visible = allAlerts.filter(item =>
+    (!query || alertSearchKey(item.plate).includes(query) || alertSearchKey(item.office ?? '').includes(query)) &&
+    (!alertState || item.lifecycleStatus === alertState) &&
+    (!alertReason || item.reasons.some(reason => reason.title === alertReason)))
   const filters = useRef<HTMLFormElement>(null)
   const [search, setSearch] = useState('')
   const [data, setData] = useState<FolderManagementResponse | null>(null)
@@ -177,8 +191,26 @@ export function FolderRecovery() {
         : !report && <p role="status">Klasör uyarıları yükleniyor…</p>}
       {report?.notices.map(text => <p key={text} role="alert">{text}</p>)}
       {report && !report.items.length && !alerts.failed && !report.notices.length && <p>Bekleyen klasör uyarısı yok.</p>}
-      {!!report?.items.length && <ul>{report.items.map((item, index) => <li key={item.caseId ?? index}>
-        <div><strong>{item.plate}</strong><span>{item.office ?? 'Kayıt eşleşmedi'}{item.archived && ' · Arşiv'}</span></div>
+      {!!allAlerts.length && <div className="folder-alerts__filters">
+        <label>Uyarılarda ara<input type="search" maxLength={40} placeholder="Plaka veya dosya no" value={alertText} onChange={event => setAlertText(event.target.value)} /></label>
+        {!!states.length && <label>Dosya durumu<select value={alertState} onChange={event => setAlertState(event.target.value)}>
+          <option value="">Tümü ({allAlerts.length})</option><option value="open">Açık ({open})</option>
+          <option value="closed">Kapalı ({states.length - open})</option>
+        </select></label>}
+        <label>Uyarı türü<select value={alertReason} onChange={event => setAlertReason(event.target.value)}>
+          <option value="">Tüm uyarılar</option>
+          {alertReason && !reasons.has(alertReason) && <option value={alertReason}>{alertReason} (0)</option>}
+          {[...reasons].map(([title, count]) => <option key={title} value={title}>{title} ({count})</option>)}
+        </select></label>
+        <span role="status">{visible.length} kayıt</span>
+        {(alertText || alertState || alertReason) && <button type="button" className="button button--secondary" onClick={() => {
+          setAlertText(''); setAlertState(''); setAlertReason('')
+        }}>Filtreleri temizle</button>}
+      </div>}
+      {!!allAlerts.length && !visible.length && <p>Bu filtrelerle eşleşen uyarı yok.</p>}
+      {!!visible.length && <ul>{visible.map((item, index) => <li key={item.caseId ?? index}>
+        <div><strong>{item.plate}</strong><span>{item.office ?? 'Kayıt eşleşmedi'}{item.archived ? ' · Arşiv'
+          : item.lifecycleStatus === 'closed' ? ' · Kapalı' : item.lifecycleStatus === 'open' ? ' · Açık' : ''}</span></div>
         <div>{item.reasons.map(reason => <p key={reason.code} data-level={reason.level}>
           <strong>{reason.title}</strong> {reason.step}
         </p>)}</div>

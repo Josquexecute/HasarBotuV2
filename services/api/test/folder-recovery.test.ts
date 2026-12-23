@@ -138,6 +138,7 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     const url = '/api/v1/administration/folder-recovery?search=' + plate
     expect((await app.inject({ url })).statusCode).toBe(401)
     expect((await app.inject({ url, headers: { cookie: readerCookie } })).statusCode).toBe(403)
+    expect((await app.inject({ url: url+'?includeState=1', headers: { cookie: readerCookie } })).statusCode).toBe(403)
     expect((await app.inject({ url, headers: { cookie: foreignCookie } })).json().items).toEqual([])
     expect((await app.inject({ url, headers: { cookie: adminCookie } })).json().items[0]).toMatchObject({ caseId, status: 'manually_archived' })
     const request = () => app.inject({ method: 'POST', url: '/api/v1/administration/folder-recovery/check', headers: { cookie: adminCookie }, payload: {} })
@@ -178,6 +179,18 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
     expect(alerts.notices).toEqual([])
     const item = alerts.items.find(i => i.caseId === caseId)!
     expect(item.office).toBe(row.office_number)
+    expect(item.lifecycleStatus).toBe('open')
+    const detailed = await listFolderAlerts(pool, org, { config, scan, refresh: {
+      ...refresh, held: [{ caseRelativePath: row.relative_path, counts: { empty_target: 3, case_content_conflict: 2 } }],
+    } })
+    const details = detailed.items.find(i => i.caseId === caseId)!
+    expect(details.reasons.filter(reason => reason.level === 'blocked').map(reason => reason.code)).toEqual(['empty_target','case_content_conflict'])
+    expect(details.reasons[0]?.step).toContain('3 belge')
+    expect(details.reasons[1]?.step).toContain('2 belge')
+    await pool.query("UPDATE case_locations SET verification_status='missing' WHERE case_id=$1", [caseId])
+    expect((await app.inject({url,headers:{cookie:adminCookie}})).json().items.find((i: {caseId:string}) => i.caseId===caseId)).not.toHaveProperty('lifecycleStatus')
+    expect((await app.inject({url:url+'?includeState=1',headers:{cookie:adminCookie}})).json().items.find((i: {caseId:string}) => i.caseId===caseId)).toMatchObject({lifecycleStatus:'open'})
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [caseId])
     expect(item.reasons.map(r => r.code)).toEqual(['PCLOUD_FILE_ROW_NOT_FOUND', 'folder_identity_mismatch', 'source_changed'])
     expect(alerts.items.filter(i => i.plate === item.plate || i.plate === plate)).toHaveLength(2)
     expect(JSON.stringify(alerts)).not.toContain(row.relative_path)

@@ -10,7 +10,7 @@ import {
   getTaskReferenceCount,
   resolveFolderIdByRelativeDirParts,
 } from './pcloud-post-sync-diff-forensics.mjs'
-import { enumerateFilesRecursive, isTemporarySourceEntry, readAttestationRecord, resolveTopLevelFolderId, resolveValueLossFolder,
+import { enumerateDbFilesUnderFolder, enumerateFilesRecursive, readAttestationRecord, resolveTopLevelFolderId, resolveValueLossFolder,
   resolveValueLossSourceScope, validValueLossProviderPath } from './pcloud-source-attestation.mjs'
 
 // Session-0-safe per-case freshness gate (HB-2026-167, Karar 1 -- approved
@@ -73,43 +73,6 @@ function assert(condition, safeCode) {
 }
 
 const STATUS_PRECEDENCE = { ready: 0, unknown: 1, syncing: 2, conflict: 3 }
-
-/**
- * Recursive, DB-only enumeration of every FILE pCloud's local database
- * currently lists under a folder (accumulating relative paths via the
- * recursive CTE itself, mirroring getRemoteInventory's tree-walk style in
- * pcloud-maintenance-window-gate.mjs but scoped to one case folder and
- * returning file rows directly). Needed so a file pCloud's DB still lists
- * but that is MISSING from the target tree is never silently skipped --
- * without this, iterating target files alone would simply never produce
- * an entry for it at all (found as a real gap while building this
- * module, fixed before any test was written against it).
- */
-function enumerateDbFilesUnderFolder(database, folderId) {
-  const statement = database.prepare(`
-    WITH RECURSIVE tree(id, relpath) AS (
-      SELECT ?, ''
-      UNION ALL
-      SELECT folder.id, CASE WHEN tree.relpath = '' THEN folder.name ELSE tree.relpath || '\\' || folder.name END
-      FROM folder
-      JOIN tree ON folder.parentfolderid = tree.id
-    )
-    SELECT
-      tree.relpath AS folder_relpath,
-      CAST(file.id AS TEXT) AS id_text,
-      file.name AS file_name,
-      CAST(file.hash AS TEXT) AS hash_text,
-      file.size AS size
-    FROM file
-    JOIN tree ON file.parentfolderid = tree.id
-  `)
-  return statement.all(BigInt(folderId)).map((row) => ({
-    relativePath: row.folder_relpath === '' ? row.file_name : `${row.folder_relpath}\\${row.file_name}`,
-    fileId: row.id_text,
-    pCloudHash: row.hash_text,
-    dbSizeBytes: row.size,
-  })).filter((entry) => !entry.relativePath.split(/[\\/]+/).some(isTemporarySourceEntry))
-}
 
 function resolveScopedTop(database, topLevelFolderName, scope) {
   if (!scope) return resolveTopLevelFolderId(database, topLevelFolderName)

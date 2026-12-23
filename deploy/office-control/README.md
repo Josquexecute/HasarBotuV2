@@ -2,6 +2,8 @@
 
 Masaüstündeki **HasarBotu Ofis Kontrol** kısayolunu açın. Bu araç yönetici bilgisayarındaki mevcut NetBird ve OpenSSH bağlantısını kullanır. Ofis uygulaması kapalıyken de çalışır. Durumu yenilemek için **Yenile** düğmesini kullanın. Bilgisayarı kilitlemeden başka birine bırakmayın.
 
+Bağlantı kesilirse uyarı sayısı çizgiyle gösterilir. İki bilgisayarda NetBird bağlantısını ve ofis bilgisayarında **OpenSSH SSH Server** hizmetini kontrol edin. Bağlantı geri geldiğinde **Yenile** düğmesine basın. Yarım kalmış görünen bir işlemi tekrarlamadan önce **Yedek ve geçmiş** ile dosyanın güncel durumunu inceleyin.
+
 ## Plaka listede yoksa
 
 1. **Plaka ve klasör** bölümünde plaka veya ofis numarası ile arayın. Arşivdeki kayıtlar da görünür. Arşivdeyse kaydı kontrol edip gerekçe ile geri alma talebi verin.
@@ -25,9 +27,14 @@ HasarBotu’nda yönetici hesabıyla sol menüde **Klasör uyarıları** bölüm
 
 Ofis Kontrol’de **Genel bakış → Klasör uyarılarını aç** veya sol menüden **Klasör uyarıları** yolunu izleyin. Sayı, kontrol bekleyen kayıtları gösterir. Aynı dosyanın birden çok nedeni tek satırdadır. Dosya eşleşmediyse **Diskte ara** seçeneğiyle konumları inceleyin. Aynı plaka tek başına klasör sahipliğini kanıtlamaz.
 
-1. Bir satırda **İncele → İçerikleri karşılaştır** ile belge farklarını açın. **Yedekle ve eksik kopyaları tamamla** yalnızca listelenen tek taraflı belgeler için kullanılabilir. Önce kopya yönlerini kontrol edin. Bilerek kaldırılan dosyalar varsa bu işlemi uygulamayın. İçeriği aynı belgelerde yalnızca harf büyüklüğü farklıysa sunucudaki ad düzeltilir.
-2. Eşitleme tamamlanınca karşılaştırın. Gerekirse **Eksik kanıtları tamamla** düğmesine basın. **İşlemi doğrula ve kilidi kaldır** yalnızca iki kopya ve kayıtlı konum doğrulanmış, diğer konum boş ve işlem sonlanmışsa eski planı yedekleyip kullanımdan kaldırır. Kapanış veya yeniden açma için HasarBotu’ndan yeni işlem başlatın.
-3. **Klasör uyarıları → Kaynak kontrolünü yenile** pCloud belgelerini denetler. **Yeniden tara** klasör kimliklerini ve konumlarını denetler. İşlem bittikten sonra **Yenile** ile kontrol saatlerini izleyin. Sonuç güncel değilse veya tarama yapılamadıysa uyarı listesinin eksik olabileceği belirtilir.
+İki uygulamada da **Uyarılarda ara** alanına plaka veya ofis numarası yazabilirsiniz. **Dosya durumu** ve **Uyarı türü** birlikte kullanılabilir. Önce açık dosyalara bakmak için **Açık** seçin. Türlerin yanındaki sayılar o nedenle uyarı alan dosyaları gösterir. Bir dosya birden fazla türe girebilir. Tüm listeye dönmek için **Filtreleri temizle** düğmesine basın.
+
+1. Bir satırda **İncele → İçerikleri karşılaştır** ile belge farklarını açın. **Aynı içerik başka adla bulundu** başlığının altındaki eski ve yeni yolları kontrol edin. **Yedekle ve sunucu adlarını eşleştir** pCloud’a yazmadan sunucu kopyasını doğru yere alır. Eski kopya yedekte kalır. Ardından tekrar karşılaştırın. **Yedekle ve eksik kopyaları tamamla** yalnızca listelenen tek taraflı belgeler için kullanılabilir. Önce kopya yönlerini kontrol edin. Bilerek kaldırılan dosyalar varsa bu işlemi uygulamayın. İçeriği aynı belgelerde yalnızca harf büyüklüğü farklıysa sunucudaki ad düzeltilir.
+2. **Sunucu kopyası boş** uyarısında önce **İçerikleri karşılaştır** seçeneğini açın. Eksik kopyalar da varsa önce onları inceleyin. **Yedekle ve boş fotoğrafları tamamla** yalnızca doğrulanmış bir JPEG veya PNG ile eski boş sürümü eşleştiğinde ve fotoğraf başka bir kayda bağlı olmadığında çıkar. İşlem sunucudaki boş kopyayı yedekler. pCloud’a yazmaz. Dolu kopyaları **İki sürümü de koru** ile ayrıca inceleyin.
+3. Eşitleme tamamlanınca karşılaştırın. Gerekirse **Eksik kanıtları tamamla** düğmesine basın. **İşlemi doğrula ve kilidi kaldır** yalnızca iki kopya ve kayıtlı konum doğrulanmış, diğer konum boş ve işlem sonlanmışsa eski planı yedekleyip kullanımdan kaldırır. Kapanış veya yeniden açma için HasarBotu’ndan yeni işlem başlatın.
+4. **Klasör uyarıları → Kaynak kontrolünü yenile** pCloud belgelerini denetler. **Yeniden tara** klasör kimliklerini ve konumlarını denetler. İşlem bittikten sonra **Yenile** ile kontrol saatlerini izleyin. Sonuç güncel değilse veya tarama yapılamadıysa uyarı listesinin eksik olabileceği belirtilir.
+
+Kaynak denetimi sürerken son tamamlanan kontroldeki uyarılar listede kalır. Aynı adlı belgelerin içerikleri farklıysa **Belge sürümleri çakışıyor** uyarısını inceleyin. Eksik bir kopya, klasördeki diğer belgelerin kaynak kanıtlarının yenilenmesine engel olmaz. pCloud eşitlemesi sürerken karşılaştırma yapılamazsa eşitleme bitince **İçerikleri karşılaştır** düğmesine tekrar basın.
 
 ## Kapanışta belgeler çakışıyorsa
 

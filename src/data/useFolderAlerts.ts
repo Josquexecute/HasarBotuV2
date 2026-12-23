@@ -18,7 +18,7 @@ export function useFolderAlerts(): Alerts | null {
       if (!key || pending) return
       pending = true
       try {
-        const response = await fetch('/api/v1/administration/folder-alerts', {
+        const response = await fetch('/api/v1/administration/folder-alerts?includeState=1', {
           credentials: 'include', cache: 'no-store', signal: controller.signal,
         })
         if (controller.signal.aborted) return

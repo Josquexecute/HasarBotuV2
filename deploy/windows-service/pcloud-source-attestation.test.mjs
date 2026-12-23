@@ -213,6 +213,48 @@ test('refresh selection reuses independently hashed proofs across Windows filena
   assert.deepEqual((await findCasesNeedingAttestation(args)).casesToRefresh, cases)
 })
 
+test('office mirror warnings surface different bytes and missing files without using a target as source evidence', async context => {
+  const fixture = await buildFixture(context)
+  const targetCaseRoot = path.join(fixture.temporaryRoot, 'mirror')
+  await cp(fixture.sourceCaseRoot, targetCaseRoot, { recursive: true })
+  const store = path.join(fixture.temporaryRoot, 'proofs')
+  const tracked = {}
+  const cases = [{ ...fixture, targetCaseRoot, mirrorTracking: tracked }]
+  const check = () => findCasesNeedingAttestation({ cases, databasePath: fixture.databasePath,
+    topLevelFolderName: fixture.topLevelFolderName, attestationStoreDirectory: store })
+  const target = path.join(targetCaseRoot, 'ruhsat.pdf')
+  const extra = path.join(targetCaseRoot, 'old.jpg')
+  await writeFile(extra, 'server only')
+  const partial = await check()
+  assert.deepEqual(partial.casesToRefresh, cases)
+  assert.equal(partial.heldCases[0].code, 'PCLOUD_FILE_ROW_NOT_FOUND')
+  const records = await buildAttestationRecordsBatch({ cases, databasePath: fixture.databasePath,
+    topLevelFolderName: fixture.topLevelFolderName, attestedBy: 'independent-source' })
+  for (const record of records) await writeAttestationRecord(store, record)
+  assert.equal(records.length, 2)
+  assert.equal((await check()).casesToRefresh.length, 0)
+  await rm(extra)
+  assert.deepEqual((await check()).heldCases, [])
+  const record = records.find(r => r.FileId === '5001')
+  tracked[record.RelativePath.replaceAll('\\', '/')] = [record.Sha256, 0]
+  await writeFile(target, 'x'.repeat(fixture.fileABytes.length))
+  const conflict = await check()
+  assert.equal(conflict.heldCases[0].code, 'case_content_conflict')
+  assert.equal(conflict.casesToRefresh.length, 0)
+  assert.deepEqual(await readAttestationRecord(store, record.FileId, record.PCloudHash), record)
+  await writeFile(target, '')
+  await writeFile(extra, 'server only')
+  assert.deepEqual((await check()).heldCases[0].counts, {empty_target:1,PCLOUD_FILE_ROW_NOT_FOUND:1})
+  await rm(extra)
+  await rm(target)
+  assert.equal((await check()).heldCases[0].code, 'missing_target')
+  await writeFile(target, fixture.fileABytes)
+  assert.deepEqual((await check()).heldCases, [])
+  await rename(target, path.join(targetCaseRoot, 'stage.tmp'))
+  await rename(path.join(targetCaseRoot, 'stage.tmp'), path.join(targetCaseRoot, 'RUHSAT.PDF'))
+  assert.deepEqual((await check()).heldCases[0].counts, {filename_case:1})
+})
+
 test('refresh selection keeps held and refreshable case identities separate', async (context) => {
   const fixture = await buildFixture(context)
   const targetCaseRoot = path.join(fixture.temporaryRoot, 'target')

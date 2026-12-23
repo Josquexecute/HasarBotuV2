@@ -38,11 +38,14 @@ export function registerFolderRecoveryRoutes(app: FastifyInstance, { pool }: { p
       : result === 'active' ? 'Devam eden plaka, klasör veya fotoğraf işlemi var.' : 'Dosya değişmiş olabilir. Güncel kayıt ve klasör durumunu kontrol edin.', String(request.id)))
     return reply.code(204).send()
   })
-  app.get('/api/v1/administration/folder-alerts', async (request, reply) => {
+  app.get<{ Querystring: { includeState?: string } }>('/api/v1/administration/folder-alerts', async (request, reply) => {
     const session = await requireAnyRole(auth, request, reply, ['admin'])
     if (!session) return
     reply.header('Cache-Control', 'no-store')
-    return readFolderAlerts(pool, session.user.organizationId)
+    const alerts = await readFolderAlerts(pool, session.user.organizationId)
+    // Older desktop versions strictly validate each item and reject unknown fields.
+    if (request.query.includeState !== '1') for (const item of alerts.items) delete item.lifecycleStatus
+    return alerts
   })
   app.get('/api/v1/administration/folder-management', async (request, reply) => {
     const session = await requireAnyRole(auth, request, reply, ['admin'])

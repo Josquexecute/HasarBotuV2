@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, link, writeFile, cp, rename, rm, realpath, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, link, writeFile, cp, rename, rm, realpath, readFile, readdir, symlink, stat } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { renameSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -8,7 +9,19 @@ import { tmpdir } from 'node:os'
 import { fileKey, localFolderIds } from '../windows-service/local-storage.mjs'
 import { checkCaseFreshness } from '../../services/file-agent/dist/freshness-gate-client.js'
 import { compareTrees, configure, validateRoots } from '../windows-service/configure-office.mjs'
-import { compareMissing, completeMissing, compareVersions, describeProof, inspectWorkspace, listDifferences, preserveVersions, refreshProof, requeueLocation } from '../windows-service/office-recheck.mjs'
+import { compareMissing, completeMissing, compareVersions, describeProof, inspectWorkspace, listDifferences, officeFailure, preserveVersions, refreshProof, requeueLocation } from '../windows-service/office-recheck.mjs'
+import { writeAttestationRecord } from '../windows-service/pcloud-source-attestation.mjs'
+
+test('office failures give safe steps for unstable snapshots, locks and proof errors', () => {
+  assert.match(officeFailure({safeCode:'PCLOUD_DATABASE_SNAPSHOT_UNSTABLE'}).error,/Eşitleme bitince/)
+  assert.match(officeFailure({safeCode:'ATTESTATION_RECORD_HASH_MISMATCH'}).error,/kaynak kontrolünü yenileyin/)
+  assert.match(officeFailure({code:'EEXIST'},true).error,/bakım işlemi/)
+  assert.match(officeFailure({code:'EEXIST'},false).error,/aynı adlı/)
+  assert.equal(officeFailure({userMessage:'Güncel kaydı seçin.',code:'EACCES'}).error,'Güncel kaydı seçin.')
+  const unknown = officeFailure({message:'private document',safeCode:'private path'})
+  assert.equal(unknown.code,undefined)
+  assert.doesNotMatch(unknown.error,/private/)
+})
 
 test('copies only previewed one-sided documents, preserving both roots and refusing stale or unsafe entries',async t=>{
   const root=await mkdtemp(join(tmpdir(),'office-missing-'))
@@ -44,6 +57,137 @@ test('copies only previewed one-sided documents, preserving both roots and refus
   assert.equal(await compare(),undefined)
 })
 
+test('only a proven source can create a missing subfolder in the server copy',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'office-folder-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const [cloud,server,vault]=['source','server','backup'].map(p=>join(root,p))
+  await Promise.all([mkdir(server),mkdir(vault)])
+  await mkdir(join(cloud,'new'),{recursive:true})
+  await writeFile(join(cloud,'new','doc.pdf'),'cloud')
+  const entry={RelativePath:'new/doc.pdf',Reason:'FILE_MISSING_FROM_TARGET',FileId:'1',PCloudHash:'3'}
+  const report={CaseRelativePath:'case',CaseFolderId:'10',Entries:[entry]}
+  const proof={RelativePath:join('case','new','doc.pdf'),Sha256:createHash('sha256').update('cloud').digest('hex')}
+  const check=()=>compareMissing(report,cloud,server,assert.ok,()=>proof)
+  assert.equal(await compareMissing(report,cloud,server,assert.ok),undefined)
+  assert.equal(await compareMissing(report,cloud,server,assert.ok,()=>({...proof,RelativePath:'elsewhere'})),undefined)
+  const plan=await check()
+  assert.equal(plan.files[0].createFolder,true)
+  assert.deepEqual(await readdir(server),[])
+  await completeMissing(plan,cloud,server,{vault,token:plan.token,demand:assert.ok},{id:'case',version:1,location:1})
+  assert.equal(await readFile(join(server,'new','doc.pdf'),'utf8'),'cloud')
+  entry.Reason='PCLOUD_DB_ROW_NOT_FOUND'
+  await rename(join(cloud,'new'),join(cloud,'moved'))
+  assert.equal(await check(),undefined)
+})
+
+test('empty server photos require proof, old zero revision, no pending task or tracked path and verified backups',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'office-empty-'))
+  const [cloud,server,vault,store]=['source','server','backup','proof'].map(p=>join(root,p))
+  const folder='case', name='photo.jpg', bytes=Buffer.from('ffd80102ffd9','hex')
+  const a=join(cloud,folder,name),b=join(server,folder,name)
+  for (const dir of [join(cloud,folder),join(server,folder),vault,store]) await mkdir(dir,{recursive:true})
+  await symlink(join(import.meta.dirname,'../windows-service'),join(root,'tools'),'junction')
+  await writeFile(a,bytes)
+  await writeFile(b,'')
+  const record={SchemaVersion:'hasarbotu-pcloud-source-attestation-record/1.0.0',FileId:'6001',PCloudHash:'111',
+    RelativePath:join(folder,name),SizeBytes:bytes.length,Sha256:createHash('sha256').update(bytes).digest('hex'),
+    AttestedAtUtc:new Date().toISOString(),AttestedBy:'test'}
+  await writeAttestationRecord(store,record)
+  const config={runtimeDirectory:root,sourceRoot:cloud,pcloudDatabasePath:join(root,'data.db'),topLevelFolderName:'root',attestationStoreDirectory:store}
+  const db=new DatabaseSync(config.pcloudDatabasePath)
+  t.after(async()=>{db.close();await rm(root,{recursive:true,force:true})})
+  db.exec(`CREATE TABLE folder(id INTEGER PRIMARY KEY,parentfolderid INTEGER,name TEXT);
+    CREATE TABLE file(id INTEGER PRIMARY KEY,parentfolderid INTEGER,name TEXT,size INTEGER,hash INTEGER,flags INTEGER,ctime INTEGER,mtime INTEGER);
+    CREATE TABLE task(itemid INTEGER,localitemid INTEGER,newitemid INTEGER);
+    CREATE TABLE fstask(fileid INTEGER);
+    CREATE TABLE filerevision(fileid INTEGER,hash INTEGER,ctime INTEGER,size INTEGER);
+    CREATE TABLE setting(id TEXT,value TEXT);
+    INSERT INTO setting VALUES ('runstatus','1');
+    INSERT INTO folder VALUES (100,0,'root'),(200,100,'case');
+    INSERT INTO file VALUES(6001,200,'photo.jpg',6,111,0,1,${Math.floor((await stat(a)).mtimeMs/1000)});`)
+  const row={id:'case',version:1,location:2,folder,identity:{sourceFolderId:'200'},source_id:'200'}
+  const preview=(paths=[])=>refreshProof(config,server,row,false,assert.ok,{protectedPaths:async()=>paths})
+  assert.equal((await preview([record.RelativePath])).emptyToken,undefined)
+  const blocked=await preview()
+  assert.ok(blocked.emptyBlocked)
+  assert.equal(blocked.emptyToken,undefined)
+  assert.equal(blocked.issues[0].reason,'EMPTY_SERVER_COPY')
+  db.exec('INSERT INTO filerevision VALUES(6001,110,1,0)')
+  const plan=await preview()
+  assert.equal(plan.issues[0].reason,'EMPTY_SERVER_COPY')
+  assert.equal(plan.emptyCopies,1)
+  assert.equal(plan.token,undefined)
+  let previous
+  const apply=(token,recheck=async()=>[])=>refreshProof(config,server,row,true,assert.ok,{empty:true,token,vault,demand:assert.ok,
+    protectedPaths:recheck,windows:(op,{copies})=>{
+      assert.equal(op,'restoreEmpty')
+      assert.equal(copies.length,1)
+      const [c]=copies
+      assert.equal(c.extra,undefined)
+      previous=c.previous
+      renameSync(c.server,previous)
+      renameSync(c.staged,c.server)
+    }})
+  await assert.rejects(apply('stale'),/değişti/)
+  await assert.rejects(apply(plan.emptyToken,async()=>[record.RelativePath]),/değişti/)
+  db.exec('INSERT INTO fstask VALUES(6001)')
+  await assert.rejects(apply(plan.emptyToken),/önceki boş sürüm/)
+  db.exec('DELETE FROM fstask')
+  await writeFile(b,'not empty')
+  await assert.rejects(apply(plan.emptyToken),/değişti/)
+  assert.equal(await readFile(b,'utf8'),'not empty')
+  await writeFile(b,'')
+  assert.deepEqual(await apply(plan.emptyToken),{restored:1})
+  assert.equal((await stat(previous)).size,0)
+  assert.deepEqual(await readFile(a),bytes)
+  assert.deepEqual(await readFile(b),bytes)
+  assert.deepEqual(await readdir(join(cloud,folder)),[name])
+  assert.equal((await preview()).ready,true)
+})
+
+test('aligning exact copies keeps older names in the vault and never uploads a removed or unrelated file', async t=>{
+  const root=await mkdtemp(join(tmpdir(),'office-align-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const [cloud,server,vault]=['cloud','server','vault'].map(p=>join(root,p))
+  await mkdir(vault)
+  for (const dir of [cloud,server]) {
+    await mkdir(join(dir,'new'),{recursive:true})
+    await writeFile(join(dir,'photo.jpg'),'photo')
+  }
+  await writeFile(join(cloud,'new','video.mp4'),'video')
+  await writeFile(join(server,'previous.mp4'),'video')
+  await writeFile(join(server,'old.jpg'),'photo')
+  await writeFile(join(server,'unique.jpg'),'other')
+  const report={CaseFolderId:'100',Entries:[
+    {RelativePath:'photo.jpg',FileStatus:'ready'},
+    {RelativePath:'new/video.mp4',Reason:'FILE_MISSING_FROM_TARGET'},
+    ...['previous.mp4','old.jpg','unique.jpg'].map(RelativePath=>({RelativePath,Reason:'PCLOUD_DB_ROW_NOT_FOUND'})),
+  ]}
+  const preview=()=>compareMissing(report,cloud,server,assert.ok)
+  const plan=await preview()
+  const apply=(align,token=plan.token,protectedPaths=[])=>completeMissing(plan,cloud,server,{vault,align,token,protectedPaths,demand:assert.ok},{id:'case',version:1,location:1})
+  assert.equal(plan.align,true)
+  assert.deepEqual(plan.files.map(f=>f.match.name),['video.mp4','photo.jpg'])
+  await assert.rejects(apply(false),assert.AssertionError)
+  await assert.rejects(apply(true,'stale'),assert.AssertionError)
+  await assert.rejects(apply(true,plan.token,['previous/OLD.JPG']),assert.AssertionError)
+  assert.deepEqual(await readdir(vault),[])
+  await writeFile(join(cloud,'new','video.mp4'),'changed')
+  await assert.rejects(apply(true),assert.AssertionError)
+  assert.equal(await readFile(join(server,'previous.mp4'),'utf8'),'video')
+  await writeFile(join(cloud,'new','video.mp4'),'video')
+  assert.equal((await apply(true)).copied,2)
+  assert.deepEqual((await readdir(cloud)).sort(),['new','photo.jpg'])
+  assert.deepEqual((await readdir(server)).sort(),['new','photo.jpg','unique.jpg'])
+  assert.equal(await readFile(join(server,'new','video.mp4'),'utf8'),'video')
+  assert.equal(await readFile(join(server,'unique.jpg'),'utf8'),'other')
+  const originals=[]
+  for (const dir of await readdir(vault)) for (const file of await readdir(join(vault,dir))) {
+    if (file.endsWith('.original')) originals.push(await readFile(join(vault,dir,file),'utf8'))
+  }
+  assert.deepEqual(originals.sort(),['photo','video'])
+})
+
 test('an NTFS spelling correction requires identical bytes and the same local file', {skip:process.platform!=='win32'},async t=>{
   const root=await mkdtemp(join(tmpdir(),'office-casing-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
@@ -75,6 +219,12 @@ test('only preserve attested conflicts, keep both versions through a sync delay 
   const tracked=[{relativePath:file,sha256:digest('cloud')}]
   assert.equal((await inspectWorkspace(source,tracked)).issues[0].reason,'TRACKED_FILE_MISSING')
   const compare=()=>compareVersions(report,source,target,()=>({Sha256:digest('cloud')}),assert.ok)
+  await writeFile(server,'server')
+  await writeFile(cloud,'')
+  assert.equal(await compareVersions(report,source,target,()=>({Sha256:digest('')}),assert.ok),undefined)
+  await writeFile(cloud,'cloud')
+  await writeFile(server,'')
+  assert.equal(await compare(),undefined)
   await writeFile(server,'server')
   await writeFile(cloud,'stale')
   assert.equal((await inspectWorkspace(source,tracked)).issues[0].reason,'TRACKED_CONTENT_CHANGED')

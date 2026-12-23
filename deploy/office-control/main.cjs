@@ -38,8 +38,10 @@ else {
             marker:'Eksik kimlik dosyasını oluştur',
             verify:'Kaynağı kontrol et ve dosya servisine yeniden doğrulama gönder',
             preserve:'İki sürümü yedekle ve koru. Sunucu kopyası ayrı adla kaydedilecek, pCloud kopyası eski adıyla kalacak.',
+            restoreEmpty:'Boş sunucu fotoğraflarını yedekle ve doğrulanmış pCloud kopyalarıyla tamamla. Dolu dosyalar ve pCloud değişmez.',
             refreshContent:'Eşleşen dosyaların eksik içerik kanıtlarını tamamla',
             completeMissing:'Listelenen tek kopyaları yedekleyip eksik oldukları tarafa kopyala. İçeriği aynı olan büyük/küçük harf farklarını sunucuda düzelt. Çakışan dosyalar değiştirilmez.',
+            alignCopies:'Aynı içeriklerin sunucudaki adlarını ve konumlarını pCloud ile eşleştir. Eski kopyaları yedekte sakla. pCloud’a yazılmaz.',
             dispute:'Plaka düzeltme talebini iptal et ve mevcut klasörü yeniden doğrulamaya gönder',
             correct:'Plakayı ve klasör adını değiştir • ' + input.plate,
             recover:'Arşivdeki kayıt için geri alma talebi oluştur'
@@ -54,7 +56,7 @@ else {
         }
         return await request(input)
       } catch {
-        return { error:'Sunucudan yanıt alınamadı. NetBird ve SSH bağlantısını kontrol edin. İşlem yaptıysanız tekrar denemeden önce durumu yenileyin.' }
+        return { disconnected:true,error:'Sunucudan yanıt alınamadı. NetBird ve SSH bağlantısını kontrol edin. İşlem yaptıysanız tekrar denemeden önce durumu yenileyin.' }
       } finally { busy = false }
     })
     win.loadURL(url)

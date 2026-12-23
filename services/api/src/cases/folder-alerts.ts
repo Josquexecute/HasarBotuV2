@@ -22,7 +22,9 @@ const scanReport = z.object({
 })
 const sourceReport = z.object({
   status: z.enum(['PASS', 'PARTIAL', 'RUNNING', 'FAIL']), checkedAt: z.string().datetime(),
-  held: z.array(z.object({ caseRelativePath: z.string(), code: code.optional() })).optional(),
+  held: z.array(z.object({ caseRelativePath: z.string(), code: code.optional(),
+    counts: z.record(code, z.number().int().positive()).optional() })).optional(),
+  heldAsOf: z.string().datetime().optional(),
   heldCases: z.number().int().nonnegative().optional(),
 })
 const profile = z.object({
@@ -64,6 +66,12 @@ function explain(code: string): Reason {
       return reason('İçerik doğrulanamadı, taşıma durdu', 'Ofis Kontrol’de İçerikleri karşılaştır ile eksik kanıtları tamamlayın. Doğrulamadan sonra işlemi yeniden planlayın.', 'blocked')
     case 'case_content_conflict':
       return reason('Belge sürümleri çakışıyor', 'Ofis Kontrol’de İçerikleri karşılaştır seçeneğini açın. Uygunsa İki sürümü de koru ile devam edin.', 'blocked')
+    case 'empty_target':
+      return reason('Sunucu kopyası boş', 'Ofis Kontrol’de İçerikleri karşılaştır seçeneğini açın. Kaynak sürümü doğrulanırsa boş sunucu kopyasını tamamlayın.', 'blocked')
+    case 'missing_target':
+      return reason('Sunucuda belge eksik', 'Ofis Kontrol’de İçerikleri karşılaştır ile pCloud’daki belgeyi ve kopyalama yönünü kontrol edin.')
+    case 'filename_case':
+      return reason('Dosya adında harf farkı var', 'Ofis Kontrol’de İçerikleri karşılaştır ile adları inceleyin. Aynı içerikteki ad farkı sunucuda düzeltilebilir.')
     case 'operation_failed':
       return reason('Klasör işlemi başarısız', 'Dosyanın işlem durumunu ve kaynak ile hedef klasörleri inceleyin.', 'blocked')
     case 'PCLOUD_FILE_ROW_NOT_FOUND': case 'PCLOUD_DB_ROW_NOT_FOUND':
@@ -123,16 +131,16 @@ export async function listFolderAlerts(pool: pg.Pool, organizationId: string, re
     else if (old(source.checkedAt, 36 * 3600_000)) notices.push('Kaynak kontrolü güncel değil. Ofis Kontrol’de kaynak kontrolünü yenileyin.')
   }
   const scanned = [...(full?.items ?? []), ...(partial?.items ?? [])]
-  const held = new Map((source?.held ?? []).map(h => [h.caseRelativePath.replaceAll('\\', '/'), h.code ?? 'source_held']))
+  const held = new Map((source?.held ?? []).map(h => [h.caseRelativePath.replaceAll('\\', '/'), h]))
   if (source?.status === 'PARTIAL' && (!held.size || (source.heldCases ?? 0) > held.size)) notices.push('Bazı kaynak uyarıları dosyaya bağlanamadı.')
   const records = (await pool.query<{
     id: string; office: string; plate: string; archived: boolean; path: string | null; verification: string | null
-    failure: string | null; correction: string | null
+    failure: string | null; correction: string | null; lifecycle: 'open' | 'closed'
   }>(`WITH latest AS (
     SELECT DISTINCT ON (case_id) case_id,status,failure_reason_code,expected_case_version,source_relative_path
     FROM case_lifecycle_operations WHERE organization_id=$1 ORDER BY case_id,created_at DESC,id DESC
   ), checks AS (
-    SELECT c.id,c.office_number AS office,c.plate,c.is_archived AS archived,l.relative_path AS path,l.verification_status AS verification,
+    SELECT c.id,c.office_number AS office,c.plate,c.is_archived AS archived,c.lifecycle_status AS lifecycle,l.relative_path AS path,l.verification_status AS verification,
       CASE WHEN o.status='manual_recovery_required' OR f.manual THEN
         CASE WHEN o.failure_reason_code='source_evidence_missing' THEN 'source_evidence_missing' ELSE 'manual_recovery_required' END
         WHEN f.blocked AND o.status='failed' AND o.expected_case_version=c.version AND o.source_relative_path=l.relative_path THEN
@@ -156,18 +164,22 @@ export async function listFolderAlerts(pool: pg.Pool, organizationId: string, re
   [organizationId, config?.policy.storageRootKey ?? null, scanned.flatMap(s => s.caseId ?? []), [...held.keys()]])).rows
   const entries = new Map<string, Item>()
   const rank = { blocked: 0, warning: 1, waiting: 2 }
-  function add(item: Item, code: string) {
+  function add(item: Item, code: string, count?: number) {
     const reason = explain(code)
+    if (count) reason.step = count + ' belge. ' + reason.step
     if (!item.reasons.some(r => r.title === reason.title)) item.reasons.push(reason)
   }
   for (const row of records) {
-    const item: Item = { caseId: row.id, plate: row.plate, office: row.office, archived: row.archived, reasons: [] }
+    const item: Item = { caseId: row.id, plate: row.plate, office: row.office, archived: row.archived, lifecycleStatus: row.lifecycle, reasons: [] }
     entries.set(row.id, item)
     if (row.failure) add(item, row.failure)
     if (row.correction) add(item, row.correction)
     if (!row.archived && row.verification !== 'verified') add(item, 'location_unverified')
     if (row.path && held.has(row.path)) {
-      add(item, held.get(row.path)!)
+      const entry = held.get(row.path)!
+      if (entry.counts && Object.keys(entry.counts).length) {
+        for (const [code, count] of Object.entries(entry.counts)) add(item, code, count)
+      } else add(item, entry.code ?? 'source_held')
       held.delete(row.path)
     }
   }
@@ -183,5 +195,5 @@ export async function listFolderAlerts(pool: pg.Pool, organizationId: string, re
   for (const item of items) item.reasons.sort((a, b) => rank[a.level] - rank[b.level])
   items.sort((a, b) => rank[a.reasons[0]!.level] - rank[b.reasons[0]!.level]
     || (a.office ?? a.plate).localeCompare(b.office ?? b.plate, 'tr', { numeric: true }))
-  return { scannedAt: full?.checkedAt ?? null, sourceCheckedAt: source?.checkedAt ?? null, notices, items }
+  return { scannedAt: full?.checkedAt ?? null, sourceCheckedAt: source?.heldAsOf ?? source?.checkedAt ?? null, notices, items }
 }

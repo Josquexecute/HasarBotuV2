@@ -99,19 +99,29 @@ function Set-ControlXml($path,$values) {
   $document.Save($path)
 }
 switch ($inputData.op) {
-  'resolveVersions' {
+  { $_ -in @('resolveVersions','restoreEmpty') } {
+    $empty = $inputData.op -eq 'restoreEmpty'
     $sid = ([Security.Principal.NTAccount]::new($agent.account.Replace('.\',"$env:COMPUTERNAME\"))).Translate([Security.Principal.SecurityIdentifier])
     foreach ($c in $inputData.copies) {
       $acl = Get-Acl -LiteralPath $c.server
       $access = $acl.GetSecurityDescriptorSddlForm('Access')
-      if (!$access.Contains($sid.Value) -or $access -ne (Get-Acl -LiteralPath $c.mirror).GetSecurityDescriptorSddlForm('Access') -or
-          (Get-FileHash -LiteralPath $c.server).Hash -ne $c.expected -or (Get-FileHash -LiteralPath $c.mirror).Hash -ne $c.expected -or
+      if (!$access.Contains($sid.Value) -or (!$empty -and ($access -ne (Get-Acl -LiteralPath $c.mirror).GetSecurityDescriptorSddlForm('Access') -or
+          (Get-FileHash -LiteralPath $c.mirror).Hash -ne $c.expected)) -or (Get-FileHash -LiteralPath $c.server).Hash -ne $c.expected -or
           (Get-FileHash -LiteralPath $c.staged).Hash -ne $c.desired -or (Get-FileHash -LiteralPath $c.cloud).Hash -ne $c.desired -or
           (Test-Path -LiteralPath $c.previous)) { throw 'version_changed' }
-      [IO.File]::Replace($c.staged,$c.server,$c.previous)
+      $guard = $null
+      try {
+        if ($empty) {
+          $guard = [IO.File]::Open($c.server,'Open','Read',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+          if ($guard.Length -ne 0 -or $c.desired -eq $c.expected -or $c.server -notmatch '\.(jpe?g|png)$' -or
+              ((Get-Item -LiteralPath $c.server -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'empty_copy_changed' }
+        }
+        [IO.File]::Replace($c.staged,$c.server,$c.previous)
+      } finally { if ($guard) { $guard.Dispose() } }
       Set-Acl -LiteralPath $c.server -AclObject $acl
       if ((Get-Acl -LiteralPath $c.server).GetSecurityDescriptorSddlForm('Access') -ne $access -or
-          (Get-FileHash -LiteralPath $c.previous).Hash -ne $c.expected) { throw 'version_changed' }
+          (Get-FileHash -LiteralPath $c.previous).Hash -ne $c.expected -or
+          (Get-FileHash -LiteralPath $c.server).Hash -ne $c.desired) { throw 'version_changed' }
     }
   }
   'status' { Get-ControlStatus | ConvertTo-Json -Compress -Depth 6 }
