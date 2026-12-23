@@ -7,6 +7,7 @@ import { createAuditService } from '../src/audit/service.js'
 import { applyFolderRegistration, planFolderRegistration } from '../src/cases/folder-registration.js'
 import { applySourceFolderRelocation, planSourceFolderRelocation, readWorkspaceFolderIdentity, type SourceFolderRelocation } from '../src/cases/source-folder-relocation.js'
 import { completeFolderChecks } from '../src/cases/folder-recovery-store.js'
+import { listFolderAlerts } from '../src/cases/folder-alerts.js'
 import { reconcileOfficeFolderInventory } from '../src/cases/office-folder-inventory.js'
 
 const testUrl = process.env.TEST_DATABASE_URL
@@ -154,6 +155,43 @@ describe.skipIf(!testUrl)('workspace recovery and operator checks (real PostgreS
   const management = (plate: string, includeRemoved = false, cookie = adminCookie) => app.inject({
     url: '/api/v1/administration/folder-management?' + new URLSearchParams({ search: plate, includeRemoved: String(includeRemoved) }), headers: { cookie } })
   const removal = (expectedVersion = 1) => ({ action: 'remove', expectedVersion, expectedLocationVersion: 1, reason: 'duplicate', explanation: 'Synthetic duplicate without an actual office folder' })
+  it('restricts office warnings, groups by case, keeps last observations on outages and clears resolved warnings', async () => {
+    const { caseId, plate } = await fixture()
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [caseId])
+    const row = (await pool.query('SELECT c.office_number,l.relative_path FROM cases c JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1', [caseId])).rows[0]
+    const url = '/api/v1/administration/folder-alerts'
+    expect((await app.inject({ url, headers: { cookie: readerCookie } })).statusCode).toBe(403)
+    const adminResponse = await app.inject({ url, headers: { cookie: adminCookie } })
+    expect(adminResponse.statusCode).toBe(200)
+    expect(adminResponse.json().notices.length).toBeGreaterThan(0)
+    expect((await management(row.office_number)).json().items.map((item: { caseId: string }) => item.caseId)).toEqual([caseId])
+    const checkedAt = new Date().toISOString()
+    const config = { policy: { organizationId: org, storageRootKey: 'office' }, statusFile: 'status.json', intervalMs: 30_000 }
+    const scan = { checkedAt, status: 'ATTENTION', visibilityIntegrity: { status: 'PASS' }, folderAlerts: {
+      ...config.policy, checkedAt, items: [
+        { caseId, codes: ['folder_identity_mismatch', 'source_changed', 'folder_identity_owner_conflict'] },
+        { caseId, codes: ['source_changed'] }, { plate, sourceFolderId: 'unassigned', codes: ['folder_workspace_identity_ambiguous'] },
+      ],
+    } }
+    const refresh = { checkedAt, status: 'PARTIAL', held: [{ caseRelativePath: row.relative_path, code: 'PCLOUD_FILE_ROW_NOT_FOUND' }] }
+    const alerts = await listFolderAlerts(pool, org, { config, scan, refresh })
+    expect(alerts.notices).toEqual([])
+    const item = alerts.items.find(i => i.caseId === caseId)!
+    expect(item.office).toBe(row.office_number)
+    expect(item.reasons.map(r => r.code)).toEqual(['PCLOUD_FILE_ROW_NOT_FOUND', 'folder_identity_mismatch', 'source_changed'])
+    expect(alerts.items.filter(i => i.plate === item.plate || i.plate === plate)).toHaveLength(2)
+    expect(JSON.stringify(alerts)).not.toContain(row.relative_path)
+    const offline = await listFolderAlerts(pool, org, { config, scan: { ...scan, status: 'BLOCKED' }, refresh: null })
+    expect(offline.items.find(i => i.caseId === caseId)).toBeDefined()
+    expect(offline.notices.join(' ')).toContain('başarısız')
+    const stale = await listFolderAlerts(pool, org, { config, scan: { ...scan, folderAlerts: { ...scan.folderAlerts, checkedAt: '2000-01-01T00:00:00.000Z' } }, refresh })
+    expect(stale.notices.join(' ')).toContain('Güncel tam tarama yok')
+    const other = await listFolderAlerts(pool, uuidv7(), { config, scan, refresh })
+    expect(other.items).toEqual([])
+    expect(other.scannedAt).toBeNull()
+    const clean = await listFolderAlerts(pool, org, { config, scan: { ...scan, status: 'PASS', folderAlerts: { ...scan.folderAlerts, items: [] } }, refresh: { checkedAt, status: 'PASS' } })
+    expect(clean.items.some(i => i.caseId === caseId)).toBe(false)
+  })
   it('queues an archived plate correction and applies it only to the verified registered folder', async () => {
     const { input, caseId, fileId, plate } = await fixture()
     const binding = input.bindings[0]!

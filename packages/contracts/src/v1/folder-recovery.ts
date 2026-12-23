@@ -21,6 +21,23 @@ export const folderRecoveryResponseSchema = z.strictObject({
 export type FolderRecoveryResponse = z.infer<typeof folderRecoveryResponseSchema>
 export type FolderCheck = z.infer<typeof folderCheckSchema>
 
+export const folderAlertsResponseSchema = z.strictObject({
+  scannedAt: z.string().datetime().nullable(),
+  sourceCheckedAt: z.string().datetime().nullable(),
+  notices: z.array(z.string()),
+  items: z.array(z.strictObject({
+    caseId: idSchema.nullable(),
+    office: z.string().nullable(),
+    plate: z.string(),
+    archived: z.boolean(),
+    reasons: z.array(z.strictObject({
+      code: z.string(), title: z.string(), step: z.string(),
+      level: z.enum(['blocked', 'warning', 'waiting']),
+    })).min(1),
+  })),
+})
+export type FolderAlertsResponse = z.infer<typeof folderAlertsResponseSchema>
+
 export const folderManagementQuerySchema = folderRecoveryQuerySchema.extend({
   search: folderRecoveryQuerySchema.shape.search.optional(),
   includeRemoved: z.enum(['true', 'false']).default('false'),

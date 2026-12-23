@@ -278,6 +278,25 @@ test('real background scans discover folders, follow stable identity moves and r
     assert.equal((await officeCycle()).relocated, 1)
     assert.equal((await pool.query('SELECT relative_path FROM case_locations WHERE case_id=$1', [manualCaseId])).rows[0].relative_path, renamedManualPath)
     assert.equal((await pool.query('SELECT count(*)::int n FROM cases')).rows[0].n, caseCount)
+    // A missing-source job can outlive the external move and its subsequent location verification.
+    const failedMove = uuidv7(), failedJob = uuidv7()
+    await pool.query(`INSERT INTO jobs(id,organization_id,type,status,target_type,target_id,target_version,payload,last_error_code)
+      VALUES($1,$2,'move_case_workspace','failed','file_operation',$3,2,'{}','source_missing')`, [failedJob, org, failedMove])
+    await pool.query(`INSERT INTO case_file_operations(id,organization_id,case_id,operation_type,source_storage_root_key,source_relative_path,
+      destination_storage_root_key,destination_relative_path,expected_location_id,expected_location_version,status,strategy,idempotency_key_hash,
+      request_hash,failure_reason_code,active_job_id,approved_at,version)
+      SELECT $1,organization_id,case_id,'move_case_workspace',storage_root_key,$2,storage_root_key,relative_path,id,version-1,
+        'failed','atomic_rename',$3,$4,'source_missing',$5,now(),2 FROM case_locations WHERE case_id=$6`,
+    [failedMove, manualPath, 'a'.repeat(64), 'b'.repeat(64), failedJob, manualCaseId])
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [manualCaseId])
+    const marker = join(source, renamedManualPath, '.hasarbotu-workspace.json')
+    const originalMarker = await readFile(marker)
+    await writeFile(marker, JSON.stringify({ schemaVersion: 'hasarbotu-workspace/1', workspaceId: uuidv7() }))
+    assert.equal((await officeCycle()).releasedMoves, 0)
+    await writeFile(marker, originalMarker)
+    assert.equal((await officeCycle()).releasedMoves, 1)
+    assert.deepEqual((await pool.query('SELECT status,failure_reason_code FROM case_file_operations WHERE id=$1', [failedMove])).rows,
+      [{status:'stale',failure_reason_code:'verified_external_relocation'}])
     await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [manualCaseId])
     const correctionVersions = (await pool.query(`SELECT c.version AS "expectedVersion",l.version AS "expectedLocationVersion"
       FROM cases c JOIN case_locations l ON l.case_id=c.id WHERE c.id=$1`, [manualCaseId])).rows[0]
@@ -288,6 +307,10 @@ test('real background scans discover folders, follow stable identity moves and r
     sqlite.prepare('UPDATE folder SET name=? WHERE id=200').run('01WRG123')
     const wrongPlateStatus = await officeCycle('ATTENTION')
     assert.ok(wrongPlateStatus.relocationIssues.some(i => i.sourceFolderId === '200' && i.code === 'folder_relocation_plate_mismatch'))
+    const entry = wrongPlateStatus.folderAlerts.items.filter(i => i.caseId === manualCaseId)
+    assert.equal(entry.length, 1)
+    assert.ok(entry[0].codes.includes('folder_relocation_plate_mismatch'))
+    assert.equal(wrongPlateStatus.folderAlerts.organizationId, org)
     const correctionStatus = await listFolderManagement(pool, org, '01OWN123', false)
     assert.match(correctionStatus.items[0].explanation, /Bulunan klasörün adı doğru plakayla eşleşmiyor/)
     assert.equal((await pool.query('SELECT plate_normalized FROM cases WHERE id=$1', [manualCaseId])).rows[0].plate_normalized, '34OWN123')

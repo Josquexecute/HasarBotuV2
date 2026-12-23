@@ -6,6 +6,7 @@ import { requireAnyRole, sendForbidden } from '../auth/guard.js'
 import { hasPermission } from '../auth/permissions.js'
 import { failureBody } from '../errors/failure.js'
 import { listFolderRecovery, requestFolderCheck } from './folder-recovery-store.js'
+import { readFolderAlerts } from './folder-alerts.js'
 import { decideFolderManagement, getCasePlateCorrection, listFolderManagement } from './folder-management-store.js'
 import { CASE_WRITE_ROLES } from './write-routes.js'
 
@@ -36,6 +37,12 @@ export function registerFolderRecoveryRoutes(app: FastifyInstance, { pool }: { p
     if (result !== 'ok') return reply.code(409).send(failureBody('conflict', result === 'plate_owner' ? 'Bu plaka başka bir ofis kaydında veya bekleyen düzeltmede var.'
       : result === 'active' ? 'Devam eden plaka, klasör veya fotoğraf işlemi var.' : 'Dosya değişmiş olabilir. Güncel kayıt ve klasör durumunu kontrol edin.', String(request.id)))
     return reply.code(204).send()
+  })
+  app.get('/api/v1/administration/folder-alerts', async (request, reply) => {
+    const session = await requireAnyRole(auth, request, reply, ['admin'])
+    if (!session) return
+    reply.header('Cache-Control', 'no-store')
+    return readFolderAlerts(pool, session.user.organizationId)
   })
   app.get('/api/v1/administration/folder-management', async (request, reply) => {
     const session = await requireAnyRole(auth, request, reply, ['admin'])

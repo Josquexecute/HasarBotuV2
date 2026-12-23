@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Server } from 'node:http'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
 import {
@@ -24,8 +24,10 @@ import {
 } from '@hasarbotu/database'
 import { createAgentApiClient, executeFileOperation, nodeFileSystemAdapter, runOnce, type AgentConfig } from '@hasarbotu/file-agent'
 import { buildApp, hashPassword } from '../src/index.js'
-import { reconcileOfficeFolderInventory } from '../src/cases/office-folder-inventory.js'
+import { reconcileOfficeFolderInventory, reconcileOfficeMove, releaseInterruptedPlan } from '../src/cases/office-folder-inventory.js'
+import { listFolderAlerts } from '../src/cases/folder-alerts.js'
 import { runBehindRowLock } from '../test-support/row-lock-race.js'
+import { readWorkspaceFolderIdentity } from '../src/cases/source-folder-relocation.js'
 
 // HB-2026-175: HB-2026-171'in fail-closed freshness-gate dispatch kapısı
 // (workspace/file_operation/labor_workbook_apply) gerçek bir freshnessGate
@@ -381,6 +383,39 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     expect((await pool.query('SELECT relative_path FROM case_locations WHERE case_id=$1',[seeded.caseId])).rows[0].relative_path).toBe(plan.destination.relativePath)
     await expect(access(join(root,...plan.destination.relativePath.split('/'),'EVRAK/sentetik.txt'))).resolves.toBeUndefined()
     await expect(access(join(root,...imported.split('/')))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('rechecks a replacement cloud ID at the verified close destination without demanding pre-close historical files', async () => {
+    const { caseId, openPath } = await seedCase('34 HST 99', false)
+    const fileId = uuidv7()
+    await pool.query(`INSERT INTO tracked_files(id,organization_id,case_id,storage_root_key,relative_path,current_hash,revision,available)
+      VALUES($1,$2,$3,$4,$5,$6,1,false)`, [fileId, organizationId, caseId, ROOT_KEY, openPath+'/history.pdf', 'a'.repeat(64)])
+    await pool.query(`INSERT INTO document_observations(id,file_id,revision,content_hash,byte_size,file_name)
+      VALUES($1,$2,1,$3,10,'history.pdf')`, [uuidv7(), fileId, 'a'.repeat(64)])
+    const missing = uuidv7()
+    await pool.query(`INSERT INTO audit_events(id,organization_id,actor_user_id,request_id,action,resource_type,resource_id,details)
+      VALUES($1,$2,$3,'history-test','tracking.document_missing','case',$4,'{"fileName":"history.pdf"}')`,
+    [missing, organizationId, adminUserId, caseId])
+    const op = caseLifecycleOperationResponseSchema.parse((await planClose(caseId, { expectedCaseVersion: 1,
+      expectedLocationVersion: 1, closeMode: 'with_missing_requirements', reason: 'Sentetik kapanış ve eksik evrak kontrolü' })).json()).operation
+    expect((await approve(caseId, op)).statusCode).toBe(202)
+    expect(await runOnce(agentClient,agentConfig)).toMatchObject({ kind: 'reported',reported: { status: 'succeeded' } })
+    const dest = op.destination.relativePath
+    await pool.query("UPDATE case_locations SET verification_status='verified' WHERE case_id=$1", [caseId])
+    const live = uuidv7()
+    await pool.query(`INSERT INTO tracked_files(id,organization_id,case_id,storage_root_key,relative_path,current_hash,revision)
+      VALUES($1,$2,$3,$4,$5,$6,1)`, [live, organizationId, caseId, ROOT_KEY, dest+'/live.pdf', 'b'.repeat(64)])
+    await pool.query(`INSERT INTO document_observations(id,file_id,revision,content_hash,byte_size,file_name)
+      VALUES($1,$2,1,$3,10,'live.pdf')`, [uuidv7(), live, 'b'.repeat(64)])
+    const recorded = async (target: string) => (await readWorkspaceFolderIdentity(pool,organizationId,caseId,ROOT_KEY,dest,false,undefined,target)).files.map(f=>f.relativePath)
+    expect(await recorded(dest)).toContain('live.pdf')
+    expect(await recorded(dest)).not.toContain('history.pdf')
+    expect(await recorded(openPath)).toContain('history.pdf')
+    await pool.query("UPDATE tracked_files SET available=false WHERE id=$1",[live])
+    await pool.query(`INSERT INTO audit_events(id,organization_id,actor_user_id,request_id,action,resource_type,resource_id,details)
+      VALUES($1,$2,$3,'after-close','tracking.document_missing','case',$4,'{"fileName":"live.pdf"}')`,
+    [uuidv7(), organizationId, adminUserId, caseId])
+    expect(await recorded(dest)).toContain('live.pdf')
   })
 
   it('closes an already physically archived import only after approval, then really moves it back on reopen',async () => {
@@ -846,6 +881,120 @@ describeDb('case close/reopen lifecycle (gercek PostgreSQL + sentetik filesystem
     expect(await readFile(join(root,fresh.destination.relativePath,'EVRAK','sentetik.txt'),'utf8')).toBe('güncel içerik')
     expect(await readFile(evidencePath,'utf8')).toBe(evidence)
   },60_000)
+
+  it.each(['source_evidence_missing','case_not_fresh','source_missing'])('retires only verified interrupted plans and keeps the original job for %s', async code => {
+    const number = code==='source_evidence_missing' ? '112' : code==='source_missing' ? '113' : '114'
+    const { caseId, openPath } = await seedCase('34 RES '+number, false)
+    const policy = { schemaVersion: 'hasarbotu-automatic-folders/1' as const, organizationId, actorUserId: adminUserId,
+      responsibleUserId: adminUserId, expertUserId: adminUserId, storageRootKey: ROOT_KEY, baselineSourceFolderIds: [], decision: 'Verified office relocation' }
+    const planned = caseLifecycleOperationResponseSchema.parse((await planClose(caseId,{ expectedCaseVersion:1,expectedLocationVersion:1,
+      closeMode:'with_missing_requirements',reason:'Taşıma doğrulaması için sentetik işlem' })).json()).operation
+    expect((await approve(caseId,planned)).statusCode).toBe(202)
+    const job = await agentClient.claim()
+    if (!job || job.payload.kind!=='file_operation') throw new Error('expected file operation')
+    const moved = code==='source_missing'
+    if (code==='case_not_fresh') await pool.query('UPDATE jobs SET attempt_count=max_attempts WHERE id=$1',[job.id])
+    await agentClient.reportResult(job.id, moved ? { outcome:'missing', errorCode:code } : code==='case_not_fresh'
+      ? { outcome:'failed', errorCode:code } : { outcome:'failed',errorCode:code,
+        fileOperation:{ phase:'manual_recovery_required',strategy:'atomic_rename',safeOutcomeCode:code } })
+    if (moved) {
+      await pool.query("UPDATE cases SET lifecycle_status='closed',workflow_stage='closed',version=version+1 WHERE id=$1",[caseId])
+      await pool.query('UPDATE case_locations SET relative_path=$2,version=version+1 WHERE case_id=$1',[caseId,planned.destination.relativePath])
+    }
+    const folder = moved ? planned.destination.relativePath : openPath
+    await pool.query(`INSERT INTO case_folder_registrations(id,organization_id,case_id,storage_root_key,source_folder_id,source_relative_path,evidence,plan_hash,created_by_user_id)
+      VALUES($1,$2,$3,$4,$8,$5,'{}',$6,$7)`, [uuidv7(), organizationId, caseId, ROOT_KEY, folder, 'a'.repeat(64), adminUserId, '91'+number])
+    const alert = async () => (await listFolderAlerts(pool,organizationId)).items.find(i=>i.caseId===caseId)
+    expect((await alert())?.reasons[0]?.code).toBe(moved ? 'failed_move' : code)
+    const selected = { caseId,operationId:job.payload.operationId,caseVersion:moved?2:1,locationVersion:moved?2:1 }
+    const run = (verify: Parameters<typeof releaseInterruptedPlan>[4]) => releaseInterruptedPlan(pool,policy,'office-test',selected,verify)
+    const proof = vi.fn(async () => true)
+    expect(await releaseInterruptedPlan(pool,policy,'office-test',{...selected,caseVersion:9},proof)).toBe(false)
+    expect(proof).not.toHaveBeenCalled()
+    expect(await run(async () => false)).toBe(false)
+    expect(await run(proof)).toBe(true)
+    expect(proof).toHaveBeenCalledWith(expect.objectContaining({folder,other:moved?openPath:planned.destination.relativePath,backup:expect.any(Object)}))
+    expect(await run(proof)).toBe(false)
+    expect(await alert()).toBeUndefined()
+    expect((await pool.query('SELECT status FROM jobs WHERE id=$1',[job.id])).rows[0].status).toBe(moved?'failed':'dead_letter')
+    expect((await pool.query('SELECT lifecycle_status,version FROM cases WHERE id=$1',[caseId])).rows[0]).toEqual({lifecycle_status:moved?'closed':'open',version:moved?2:1})
+  })
+
+  it.each(['inventory', 'office-control'])('unblocks closure only after %s proves a standalone missing-source move reached its destination', async mode => {
+    const number = mode === 'inventory' ? '109' : '110'
+    const sourceId = '9' + number
+    const { caseId, openPath } = await seedCase('34 EXT ' + number, false)
+    const source = '2026 OFİS/_EKSİK DOSYALAR/34EXT' + number
+    const destination = '2026 OFİS/Temmuz 2026/34EXT' + number
+    await pool.query('UPDATE case_locations SET relative_path=$2 WHERE case_id=$1', [caseId, source])
+    const headers = () => ({ cookie: adminCookie, [IDEMPOTENCY_KEY_HEADER]: uuidv7() })
+    const url = `/api/v1/cases/${caseId}/file-operations`
+    const plan = await app.inject({ method: 'POST', url: url + '/plan', headers: headers(),
+      payload: { operationType: 'move_case_workspace', expectedLocationVersion: 1,
+        destinationStorageRootKey: ROOT_KEY, destinationRelativePath: destination } })
+    expect(plan.statusCode).toBe(201)
+    const moveId = plan.json().operation.id
+    expect((await app.inject({ method: 'POST', url: `${url}/${moveId}/approve`, headers: headers(),
+      payload: { approved: true } })).statusCode).toBe(202)
+    const job = await agentClient.claim()
+    if (job === null || job.payload.kind !== 'file_operation') throw new Error('expected move job')
+    expect(job.payload.operationId).toBe(moveId)
+    expect(await agentClient.reportResult(job.id, { outcome: 'missing', errorCode: 'source_missing' })).toMatchObject({ status: 'failed' })
+
+    await mkdir(join(root, '2026 OFİS/Temmuz 2026'), { recursive: true })
+    await rename(join(root, openPath), join(root, destination))
+    await pool.query("UPDATE case_locations SET relative_path=$2,version=version+1,source='imported' WHERE case_id=$1", [caseId, destination])
+    await pool.query(`INSERT INTO case_folder_registrations(id,organization_id,case_id,storage_root_key,source_folder_id,source_relative_path,evidence,plan_hash,created_by_user_id)
+      VALUES($1,$2,$3,$4,$8,$5,'{}',$6,$7)`, [uuidv7(), organizationId, caseId, ROOT_KEY, destination, 'b'.repeat(64), adminUserId, sourceId])
+    const policy = { schemaVersion: 'hasarbotu-automatic-folders/1' as const, organizationId, actorUserId: adminUserId,
+      responsibleUserId: adminUserId, expertUserId: adminUserId, storageRootKey: ROOT_KEY, baselineSourceFolderIds: [], decision: 'Verified office relocation' }
+    const verifySource = vi.fn(async () => true)
+    const scan = (sourceFolderId: string, sourcePresent = false) => reconcileOfficeFolderInventory(pool, policy, [
+      { sourceFolderId, relativePath: destination }, ...(sourcePresent ? [{ sourceFolderId: '9911', relativePath: source }] : []),
+    ], new Date().toISOString(), async () => {}, verifySource)
+    const close = () => planClose(caseId, { expectedCaseVersion: 1, expectedLocationVersion: 2,
+      closeMode: 'with_missing_requirements', reason: 'Sigorta şirketi ekranındaki kapanış kontrolleri onaylandı.' })
+    await scan('9999')
+    expect((await pool.query('SELECT status FROM case_file_operations WHERE id=$1', [moveId])).rows[0].status).toBe('failed')
+    await scan(sourceId, true)
+    expect(verifySource).not.toHaveBeenCalled()
+    const blocked = await close()
+    expect(blocked.statusCode).toBe(409)
+    expect(blocked.json().error.code).toBe('file_operation_conflict')
+
+    if (mode === 'office-control') {
+      const selection = { caseId, operationId: moveId, caseVersion: 1, locationVersion: 2 }
+      const verify = vi.fn(async () => true)
+      await expect(reconcileOfficeMove(pool, { ...policy, actorUserId: uuidv7() }, 'control', selection, verify))
+        .rejects.toThrow('folder_admin_required')
+      for (const stale of [{ caseVersion: 2 }, { locationVersion: 1 }, { operationId: uuidv7() }, { caseId: uuidv7() }]) {
+        expect(await reconcileOfficeMove(pool, policy, 'control', { ...selection, ...stale }, verify)).toBe(false)
+      }
+      expect(verify).not.toHaveBeenCalled()
+      expect(await reconcileOfficeMove(pool, policy, 'control', selection, async () => false)).toBe(false)
+      expect(await reconcileOfficeMove(pool, policy, 'control', selection, verify)).toBe(true)
+      expect(verify).toHaveBeenCalledWith(expect.objectContaining({ standalone_source: source, relative_path: destination, source_folder_id: sourceId }))
+      expect(await reconcileOfficeMove(pool, policy, 'control', selection, verify)).toBe(false)
+      expect(verify).toHaveBeenCalledTimes(1)
+    } else {
+      verifySource.mockResolvedValueOnce(false)
+      expect((await scan(sourceId)).releasedMoves).toBe(0)
+      expect((await scan(sourceId)).releasedMoves).toBe(1)
+      expect((await scan(sourceId)).releasedMoves).toBe(0)
+    }
+    expect((await pool.query('SELECT status,failure_reason_code FROM case_file_operations WHERE id=$1', [moveId])).rows[0])
+      .toEqual({ status: 'stale', failure_reason_code: 'verified_external_relocation' })
+    expect((await pool.query(`SELECT details->>'previousErrorCode' AS cause FROM audit_events
+      WHERE resource_id=$1 AND action='file_operation.externally_reconciled'`, [moveId])).rows)
+      .toEqual([{ cause: 'source_missing' }])
+    expect((await pool.query('SELECT status,last_error_code FROM jobs WHERE id=$1', [job.id])).rows[0])
+      .toEqual({ status: 'failed', last_error_code: 'source_missing' })
+    const closure = await close()
+    expect(closure.statusCode).toBe(201)
+    expect((await approve(caseId, closure.json().operation)).statusCode).toBe(202)
+    expect(await runOnce(agentClient, agentConfig)).toMatchObject({ kind: 'reported', reported: { status: 'succeeded' } })
+    expect((await pool.query('SELECT lifecycle_status FROM cases WHERE id=$1', [caseId])).rows[0].lifecycle_status).toBe('closed')
+  }, 60_000)
 
   it('releases a failed reservation after a verified manual move, retaining the failed lifecycle history', async () => {
     const seeded = await seedCase('34 EXT 106', false)

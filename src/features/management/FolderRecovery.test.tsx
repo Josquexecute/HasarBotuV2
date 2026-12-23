@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FolderRecovery } from './FolderRecovery'
+import { MemoryRouter } from 'react-router'
+import { FolderAlertsContext } from '../../data/useFolderAlerts'
 
 const id = '019fe084-1ec1-7797-835a-777eb0cc59c2'
 const check = { id, requestedAt: '2026-11-11T10:00:00.000Z', completedAt: null, repaired: null, remaining: null }
@@ -11,6 +13,25 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(ty
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('operator folder recovery', () => {
+  it('opens the exact office record, links its case and keeps stale results marked', async () => {
+    const fetcher = vi.fn().mockResolvedValue(response({ items: [row], latestCheck: null }))
+    vi.stubGlobal('fetch', fetcher)
+    const reload = vi.fn()
+    const item = { caseId: id, office: row.officeNumber, plate: row.plate, archived: false,
+      reasons: [{ level: 'blocked' as const, title: 'Taşıma durdu', code: 'case_not_fresh', step: 'İçerikleri karşılaştırın.' }] }
+    render(<MemoryRouter><FolderAlertsContext.Provider value={{ reload, failed: true, data: {
+      items: [item], scannedAt: null, sourceCheckedAt: null, notices: ['Tarama başarısız.'],
+    } }}><FolderRecovery /></FolderAlertsContext.Provider></MemoryRouter>)
+    expect(screen.getByText('Taşıma durdu')).toBeInTheDocument()
+    expect(screen.getByText(/Önceki sonuçlar gösteriliyor/)).toBeInTheDocument()
+    expect(screen.getByText('Tarama başarısız.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Dosyayı aç' })).toHaveAttribute('href', '/dosyalar/' + id)
+    fireEvent.click(screen.getByRole('button', { name: 'Listeyi yenile' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '2026/863 kaydını incele' }))
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(fetcher.mock.calls[0]?.[0]).toContain('search=2026%2F863')
+  })
   it.each([false, true])('requests a plate and folder correction (archived: %s)', async archived => {
     const old = { ...row, plate: '998 - WKS123', archived, lifecycleStatus: archived ? 'open' : 'closed', pendingCorrectedPlate: null }
     const fetcher = vi.fn()

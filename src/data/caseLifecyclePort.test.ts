@@ -43,7 +43,7 @@ describe('HttpCaseLifecycleCommandAdapter', () => {
     expect(result).toMatchObject({ caseId: dto.id,version: 3 })
     expect(fetchImpl.mock.calls[0]?.[0]).toContain('includeLegacyReferences=true&includeEksist=true')
   })
-  it.each(['version_conflict','destination_conflict','lifecycle_stale','lifecycle_conflict','idempotency_conflict'])('preserves the specific %s conflict instead of treating every failure as a version change',async code => {
+  it.each(['version_conflict','destination_conflict','lifecycle_stale','lifecycle_conflict','file_operation_conflict','idempotency_conflict'])('preserves the specific %s conflict instead of treating every failure as a version change',async code => {
     const adapter = createHttpCaseLifecycleCommandAdapter({ fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ ok: false,error: { code,message: 'Synthetic internal detail' } }),{ status: 409 })),idempotencyKeyFactory: () => 'key' })
     await expect(adapter.planClose('case-1',{ expectedCaseVersion: 1,expectedLocationVersion: 1,closeMode: 'normal' })).rejects.toMatchObject({ kind: 'conflict',code })
   })

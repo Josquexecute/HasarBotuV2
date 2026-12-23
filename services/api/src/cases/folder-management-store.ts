@@ -82,7 +82,8 @@ export async function getCasePlateCorrection(pool: pg.Pool, organizationId: stri
 export async function listFolderManagement(pool: pg.Pool, organizationId: string, search: string, includeRemoved: boolean, archiveAudit = false, after?: string, plateCorrectionDetails = false) {
   const plate = parsePlateNumber(search)
   const normalized = plate.ok ? plateSearchKey(plate.value) : ''
-  const rows = !normalized && !archiveAudit ? [] : (await pool.query(`SELECT c.id AS "caseId",c.plate,c.office_number AS "officeNumber",
+  const office = /^\d{4}\/\d+$/.test(search) ? search : null
+  const rows = !normalized && !office && !archiveAudit ? [] : (await pool.query(`SELECT c.id AS "caseId",c.plate,c.office_number AS "officeNumber",
     c.version,l.version AS "locationVersion",c.is_archived AS archived,c.lifecycle_status AS "lifecycleStatus",l.relative_path AS "relativePath",
     c.case_type AS "caseType",c.insurer_claim_number AS "insurerClaimNumber",c.loss_date::text AS "lossDate",
     l.storage_root_key AS "storageRootKey",r.source_folder_id AS "sourceFolderId",l.updated_at AS "locationUpdatedAt",
@@ -110,11 +111,11 @@ export async function listFolderManagement(pool: pg.Pool, organizationId: string
         AND i.details->>'reason'='outside_or_missing_office_folder'
         AND c.plate_normalized !~ '^(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}[0-9]{2,4}$'
         AND coalesce(m.details->>'disposition','')<>'removed' AND ($5::uuid IS NULL OR c.id>$5::uuid))
-      OR (NOT $4 AND (strpos(c.plate_normalized,$2)>0
-        OR (${pendingPlateCorrection} AND strpos(m.details->>'correctedPlateNormalized',$2)>0))
+      OR (NOT $4 AND (c.office_number=$6 OR ($6::text IS NULL AND (strpos(c.plate_normalized,$2)>0
+        OR (${pendingPlateCorrection} AND strpos(m.details->>'correctedPlateNormalized',$2)>0))))
         AND ($3 OR coalesce(m.details->>'disposition','')<>'removed')))
     ORDER BY CASE WHEN NOT $4 THEN c.updated_at END DESC,c.id LIMIT 51`,
-  [organizationId, normalized, includeRemoved, archiveAudit, after ?? null])).rows
+  [organizationId, normalized, includeRemoved, archiveAudit, after ?? null, office])).rows
   return folderManagementResponseSchema.parse(JSON.parse(JSON.stringify({
     items: rows.slice(0, 50), truncated: rows.length > 50,
     ...(archiveAudit ? { nextArchiveCursor: rows.length > 50 ? rows[49]!.caseId : null } : {}),

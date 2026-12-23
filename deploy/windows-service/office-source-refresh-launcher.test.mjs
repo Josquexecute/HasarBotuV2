@@ -19,7 +19,8 @@ test('the refresh runner uses the configured runtime, database and parameterized
     await writeFile(join(directory, 'services/api/node_modules/pg/index.js'), `exports.Client=class {async connect(){} async end(){} async query(sql,parameters){require('node:fs').writeFileSync(${JSON.stringify(join(directory, 'query.json'))},JSON.stringify({sql,parameters}));return {rows:[]}}}`)
     await writeFile(join(directory, 'tools/pcloud-source-attestation.mjs'), 'export const findCasesNeedingAttestation=()=>{throw Error("Unexpected scan")};export const buildAttestationRecordsBatch=()=>[];export const writeAttestationRecord=()=>{}')
     await writeFile(join(directory, 'configuration.json'), JSON.stringify({ expectedComputerName: 'SYNTHETIC-OFFICE', runtimeRoot: directory, sourceRoot: join(directory, 'source'), organizationId: '00000000-0000-4000-8000-000000000001', databaseName: 'synthetic_office', storageRootKey: 'synthetic-root' }))
-    const child = spawnSync(process.execPath, [fileURLToPath(new URL('./office-source-refresh.cjs', import.meta.url))], { encoding: 'utf8', windowsHide: true, env: { ...process.env, COMPUTERNAME: 'SYNTHETIC-OFFICE', HASARBOTU_SOURCE_REFRESH_DIRECTORY: directory, HASARBOTU_AGENT_ROOTS: JSON.stringify({ 'synthetic-root': directory }), DATABASE_URL: 'postgres://localhost/synthetic_office' } })
+    const run = () => spawnSync(process.execPath, [fileURLToPath(new URL('./office-source-refresh.cjs', import.meta.url))], { encoding: 'utf8', windowsHide: true, env: { ...process.env, COMPUTERNAME: 'SYNTHETIC-OFFICE', HASARBOTU_SOURCE_REFRESH_DIRECTORY: directory, HASARBOTU_AGENT_ROOTS: JSON.stringify({ 'synthetic-root': directory }), DATABASE_URL: 'postgres://localhost/synthetic_office' } })
+    const child = run()
     assert.equal(child.status, 0, child.stderr)
     const query = JSON.parse(await readFile(join(directory, 'query.json'), 'utf8'))
     assert.match(query.sql, /organization_id=\$3/)
@@ -29,6 +30,28 @@ test('the refresh runner uses the configured runtime, database and parameterized
     assert.equal(status.gateBypassed, false)
     assert.equal(status.sourceReadOnly, true)
     assert.equal(status.targetReadOnly, true)
+    const latest = join(directory, 'latest.json')
+    const held = [{ caseRelativePath: 'test', code: 'PCLOUD_FILE_ROW_NOT_FOUND' }]
+    await writeFile(latest, JSON.stringify({ status: 'PARTIAL', checkedAt: status.checkedAt, held }))
+    const mock = join(directory, 'services/api/node_modules/pg/index.js')
+    const original = await readFile(mock, 'utf8')
+    await writeFile(mock, original.replace('rows:[]', "rows:[{case_id:'one',relative_path:'test'}]"))
+    await writeFile(join(directory, 'tools/pcloud-source-attestation.mjs'), `
+      import { copyFileSync } from 'node:fs'
+      export function findCasesNeedingAttestation(){
+        copyFileSync(${JSON.stringify(latest)}, ${JSON.stringify(join(directory, 'during.json'))})
+        throw Error('source unavailable')
+      }`)
+    assert.equal(run().status, 1)
+    for (const [file, expected] of [['during.json', 'RUNNING'], ['latest.json', 'FAIL']]) {
+      const report = JSON.parse(await readFile(join(directory, file), 'utf8'))
+      assert.equal(report.status, expected)
+      assert.equal(report.heldAsOf, status.checkedAt)
+      assert.deepEqual(report.held, held)
+    }
+    await writeFile(mock, original)
+    assert.equal(run().status, 0)
+    assert.deepEqual(JSON.parse(await readFile(latest, 'utf8')).held, [])
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 

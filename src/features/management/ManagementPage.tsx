@@ -392,7 +392,11 @@ export function ManagementPage({ usersPort, quarantinePort }: {
   const { user } = useSession()
   const isAdmin = user?.roles.includes('admin') ?? false
 
-  const [activeTab, setActiveTab] = useState<ManagementTab>(isAdmin && new URLSearchParams(window.location.search).get('bolum') === 'kayitlar' ? 'İşlem Kayıtları' : 'Kullanıcılar')
+  const [activeTab, setActiveTab] = useState<ManagementTab>(() => {
+    const section = isAdmin && new URLSearchParams(window.location.search).get('bolum')
+    if (section === 'klasorler' && source === 'api') return 'Klasör Bağlantıları'
+    return section === 'kayitlar' ? 'İşlem Kayıtları' : 'Kullanıcılar'
+  })
   const [notice, setNotice] = useState('')
   const showAdminUsers = activeTab === 'Kullanıcılar' && isAdmin
 

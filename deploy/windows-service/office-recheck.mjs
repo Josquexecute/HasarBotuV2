@@ -1,6 +1,6 @@
 import { basename, extname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { copyFile, lstat, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, writeFile, readFile, readdir, rename } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -48,6 +48,74 @@ export async function inspectWorkspace(source, files) {
   await visit('')
   for (const path of expected.keys()) entries.push({RelativePath:path,FileStatus:'conflict',Reason:'TRACKED_FILE_MISSING'})
   return {...listDifferences({Entries:entries}),workspace:true}
+}
+
+// Use only paths from the current, independently inspected case. A client
+// approves the digest of this list, never an arbitrary path or direction.
+export async function compareMissing(report, source, target, demand) {
+  const counts = describeProof(report)
+  if (!(counts.cloudOnly+counts.localOnly) || counts.waiting || report.ConflictNamesFound?.length || listDifferences(report).more) return
+  const entries = report.Entries.filter(e=>['PCLOUD_DB_ROW_NOT_FOUND','FILE_MISSING_FROM_TARGET'].includes(e.Reason))
+  const files = []
+  for (const entry of entries) {
+    const parts = entry.RelativePath.split(/[\\/]/)
+    demand(parts.every(p=>p && !/[\\:<>|"?*\x00-\x1f]|[ .]$/u.test(p)))
+    const name = parts.pop()
+    if (name.startsWith('.') || !/\.(jpe?g|jfif|png|heic|webp|pdf|docx?|xlsx?|odt|txt|mp4|mov|zip)$/iu.test(name)) return
+    const folder = parts.join('/')
+    const toCloud = entry.Reason==='PCLOUD_DB_ROW_NOT_FOUND'
+    const from = await ordinaryPath(toCloud?target:source,folder)
+    const to = await ordinaryPath(toCloud?source:target,folder).catch(e=>{if(e.code!=='ENOENT') throw e})
+    if (!to) return
+    const sha = await sha256(join(from,name))
+    const matches = (await readdir(to)).filter(f=>f.normalize('NFC').toUpperCase()===name.normalize('NFC').toUpperCase())
+    if (!matches.length && await absent(join(to,name))) files.push({folder,name,sha,toCloud})
+    else {
+      if (matches.length!==1 || matches[0]===name || await sha256(join(to,matches[0]))!==sha) return
+      const other = [...parts,matches[0]].join('/')
+      if (!entries.some(e=>e.Reason!==entry.Reason && e.RelativePath.replaceAll('\\','/')===other)) return
+      if (!toCloud) files.push({folder,name,sha,previous:matches[0],toCloud:false})
+    }
+  }
+  if (!files.length) return
+  const token = createHash('sha256').update(JSON.stringify([report.CaseFolderId,files])).digest('hex')
+  return { files, token }
+}
+
+export async function completeMissing(comparison, source, target, {token,vault,demand},row) {
+  demand(comparison && token && token===comparison.token,'Farklar değişti. Yeniden karşılaştırın.')
+  const dir=join(vault,'missing-'+randomUUID())
+  await mkdir(dir)
+  const copies=[]
+  for (const [i,v] of comparison.files.entries()) {
+    const from=await ordinaryPath(v.toCloud?target:source,v.folder)
+    const to=await ordinaryPath(v.toCloud?source:target,v.folder)
+    const saved=join(dir,String(i))
+    await copyFile(join(from,v.name),saved,constants.COPYFILE_EXCL)
+    demand(await sha256(saved)===v.sha && await sha256(join(from,v.name))===v.sha,'Dosya değişti. Yeniden karşılaştırın.')
+    copies.push({from,to,saved,v})
+  }
+  const evidence=JSON.stringify({caseId:row.id,version:row.version,location:row.location,...comparison})
+  await writeFile(join(dir,'missing.json'),evidence,{flag:'wx',flush:true})
+  demand(await readFile(join(dir,'missing.json'),'utf8')===evidence)
+  for (const {from,to,saved,v} of copies) {
+    demand(await sha256(join(from,v.name))===v.sha)
+    const destination=join(to,v.name)
+    if (v.previous) {
+      const previous=join(to,v.previous)
+      demand(await sha256(previous)===v.sha)
+      // A case-only rename on NTFS must refer to the same file, never a second entry.
+      const a=await lstat(previous,{bigint:true}), b=await lstat(destination,{bigint:true})
+      demand(a.ino!==0n && a.ino===b.ino && a.dev===b.dev && a.nlink===1n)
+      await rename(previous,destination)
+      demand((await readdir(to)).includes(v.name))
+    } else {
+      demand(await absent(destination),'Hedefte bir dosya oluştu. Yeniden karşılaştırın.')
+      await copyFile(saved,destination,constants.COPYFILE_EXCL)
+    }
+    demand(await sha256(destination)===v.sha,'Yeni kopya doğrulanamadı. Yedek korundu.')
+  }
+  return {copied:copies.length}
 }
 
 export async function compareVersions(report, source, target, readProof, demand) {
@@ -126,10 +194,17 @@ export async function refreshProof(config, agentRoot, row, repair, demand, resol
     targetCaseRoot, caseRelativePath:folder, expectedSourceFolderId:id })
   let report = await check()
   let counts = describeProof(report)
+  if (report.CaseFolderId===id && id && (!repair || resolution?.missing) && (counts.localOnly || counts.cloudOnly)) {
+    const missing = await compareMissing(report,sourceCaseRoot,targetCaseRoot,demand)
+    if (repair) return completeMissing(missing,sourceCaseRoot,targetCaseRoot,resolution,row)
+    return {...listDifferences(report), missingToken:missing?.token, uploads:missing?.files.filter(f=>f.toCloud).length,
+      downloads:missing?.files.filter(f=>!f.toCloud && !f.previous).length, renames:missing?.files.filter(f=>f.previous).length}
+  }
+  demand(!resolution?.missing,'Farklar değişti. Yeniden karşılaştırın.')
   if (!repair || resolution) {
     const comparison = report.CaseFolderId===id && id && await compareVersions(report,sourceCaseRoot,targetCaseRoot,
       e=>readAttestationRecord(attestationStoreDirectory,e.FileId,e.PCloudHash),demand)
-    if (!repair) return {...listDifferences(report),token:comparison?.token}
+    if (!repair) return {...listDifferences(report),token:comparison?.token,ready:report.CaseStatus==='ready' && !!id && report.CaseFolderId===id}
     demand(comparison && comparison.token===resolution.token,'İçerik değişti. Yeniden karşılaştırın.')
     if (!await preserveVersions(comparison,sourceCaseRoot,targetCaseRoot,resolution,row)) return {syncing:true}
     report = await check()

@@ -11,6 +11,24 @@ Masaüstündeki **HasarBotu Ofis Kontrol** kısayolunu açın. Bu araç yönetic
 
 Yeni plaka için klasör oluşturmayın. Çalışma klasörü yeniden oluşmuşsa tarayıcı benzersiz klasör işaretini ve kayıtlı belgelerin içeriklerini denetler. Eşleşmede klasörü ve kayıt bilgilerini yedekler, adı değiştirir ve pCloud yeni adı doğruladığında kaydı günceller. Eşleşme yoksa nedenini dosya kartında görebilirsiniz. Eşitlemeden sonra **Yeniden tara** seçeneğini kullanın. Yanlış bir istek için **Plaka talebini iptal et** ile eski konumu yeniden doğrulatın.
 
+## Önceki taşıma kapanışı engelliyorsa
+
+Klasör tarayıcısı, kaynağı bulunamadığı için başarısız olmuş bir taşımanın hedefini kontrol eder. Eski konum taramada yoksa, kayıtlı klasör kimliği hedefle eşleşiyorsa ve dosya servisi yeni konumu doğrulamışsa eski kilidi kaldırır. Devam eden işlemlere, içerik çakışmalarına ve elle kurtarma gerektiren kayıtlara dokunmaz.
+
+1. **Klasör uyarıları → İncele** yoluyla kilitli dosyayı açın. **Plaka ve klasör** bölümünde dosya numarasıyla da arayabilirsiniz.
+2. Plakayı ve iki konumu kontrol edin. **Taşımayı doğrula ve kilidi kaldır** düğmesi göründüğünde seçin. Ofis Kontrol eski yolun iki depoda da bulunmadığını ve hedefin kimliğini tekrar kontrol eder. Kayıt değiştiyse dosyayı yeniden arayın. İki klasör de varsa içeriği karşılaştırın ve her iki kopyayı koruyun.
+3. **Eski kilit kaldırıldı** bilgisini gördüğünüzde HasarBotu’nda kapanış penceresini yeniden açın. Kapanış onayı size aittir. Kilit kaldırma işlemi klasör taşımaz, belgeleri değiştirmez ve işlem geçmişini silmez.
+
+## Klasör uyarılarını izleme
+
+HasarBotu’nda yönetici hesabıyla sol menüde **Klasör uyarıları** bölümünü açın. Aynı liste **Yönetim → Klasör Bağlantıları** ekranının başında bulunur. **İncele** kayıtlı ofis numarasıyla arar. **Dosyayı aç** dosya kartına gider. Liste etkin ekranda iki dakikada bir güncellenir.
+
+Ofis Kontrol’de **Genel bakış → Klasör uyarılarını aç** veya sol menüden **Klasör uyarıları** yolunu izleyin. Sayı, kontrol bekleyen kayıtları gösterir. Aynı dosyanın birden çok nedeni tek satırdadır. Dosya eşleşmediyse **Diskte ara** seçeneğiyle konumları inceleyin. Aynı plaka tek başına klasör sahipliğini kanıtlamaz.
+
+1. Bir satırda **İncele → İçerikleri karşılaştır** ile belge farklarını açın. **Yedekle ve eksik kopyaları tamamla** yalnızca listelenen tek taraflı belgeler için kullanılabilir. Önce kopya yönlerini kontrol edin. Bilerek kaldırılan dosyalar varsa bu işlemi uygulamayın. İçeriği aynı belgelerde yalnızca harf büyüklüğü farklıysa sunucudaki ad düzeltilir.
+2. Eşitleme tamamlanınca karşılaştırın. Gerekirse **Eksik kanıtları tamamla** düğmesine basın. **İşlemi doğrula ve kilidi kaldır** yalnızca iki kopya ve kayıtlı konum doğrulanmış, diğer konum boş ve işlem sonlanmışsa eski planı yedekleyip kullanımdan kaldırır. Kapanış veya yeniden açma için HasarBotu’ndan yeni işlem başlatın.
+3. **Klasör uyarıları → Kaynak kontrolünü yenile** pCloud belgelerini denetler. **Yeniden tara** klasör kimliklerini ve konumlarını denetler. İşlem bittikten sonra **Yenile** ile kontrol saatlerini izleyin. Sonuç güncel değilse veya tarama yapılamadıysa uyarı listesinin eksik olabileceği belirtilir.
+
 ## Kapanışta belgeler çakışıyorsa
 
 1. **Plaka ve klasör** bölümünde dosyayı arayın ve **İçerikleri karşılaştır** seçeneğini kullanın.
@@ -20,13 +38,15 @@ Yeni plaka için klasör oluşturmayın. Çalışma klasörü yeniden oluşmuşs
 ## Klasör açılmıyorsa
 
 - **Kaynak klasör** ve **Dosya servisi** satırları, sunucudaki dizinde masaüstü uygulamasının kullandığı kimliğin bulunup bulunmadığını gösterir. Eşleşme, klasördeki her belgenin okunabildiğini kanıtlamaz.
-- **Genel bakış → Kayıtları göster** üzerinden son kaynak kontrolünde bekleyen veya konumu doğrulanamayan dosyalara ulaşın. **İncele → İçerikleri karşılaştır** ile o andaki yerel dosyalar ve pCloud revizyon kanıtları arasındaki farkları görün. İlk 60 sorun dosya adıyla listelenir. Gece kontrolünün özetindeki kayıtlar bir sonraki taramaya kadar kalabilir.
+- **Klasör uyarıları → İncele → İçerikleri karşılaştır** ile o andaki yerel dosyalar ve pCloud revizyon kanıtları arasındaki farkları görün. İlk 60 sorun dosya adıyla listelenir. Kaynak kontrolü kayıtları bir sonraki tam kaynak kontrolüne kadar kalabilir.
 - Konum doğrulanamadıysa ve iki kimlik eşleşiyorsa **Yeniden doğrula** seçeneğini kullanın. Araç eksik içerik kanıtlarını bağımsız kaynaktan tamamlar. Yalnızca iki tarafta da eşleşen içeriklerle yeni doğrulama işi açar. Son kararı dosya servisi verir. Eksik veya çakışan belgeleri silmez, değiştirmez.
 - **Eksik kimliği tamamla** yalnız doğrulanmış, çakışmasız kayıtta kullanılabilir. Yeni işaret dosyasını kaynağa yazar. Mevcut bir kimliği değiştirmez. pCloud kullanırken kopyaya ulaşması için eşitlemeyi bekleyin.
 - İki satır da yeşilse ilgili bilgisayarda HasarBotu içinden ana klasörü yeniden seçin. Yıl klasörlerini içeren dizini seçin. Ağ paylaşımı kullanılıyorsa önce Gezginde aynı hesapla erişimi kontrol edin.
 - Klasör uyuşmazsa içeriği başka bir aracın kaydına bağlamayın. Aynı plakaya ait birden çok kayıt olabilir.
 
 ## Sunucu ve ayarlar
+
+API hizmetindeki `HASARBOTU_FOLDER_DISCOVERY_CONFIG` değişkeni çalışan tarayıcının yönetici erişimli `config.json` dosyasının mutlak yolunu göstermelidir. API ve tarayıcı çalışma dizinlerinde güncel `dist/cases/folder-alerts.js` ve ilgili klasör modüllerini birlikte kurun. API yapılandırma veya rapor bulunamadığında erişebildiği işlem kayıtlarını gösterir ve eksik taramayı belirtir. Kaynak kontrolü mevcut `HasarBotu-Office-Source-Attestations` görevini kullanır.
 
 **Servisler** ekranında sekiz HasarBotu servisini ayrı ayrı yönetebilirsiniz. PostgreSQL ve saha fotoğraf görevinin durumları da gösterilir. API durduğunda tüm kullanıcıların bağlantısı kesilir. Klasör taramasını durdurmak yeni kayıtların keşfini durdurur. Dosya servisini durdurmak belge işlemlerini etkiler.
 

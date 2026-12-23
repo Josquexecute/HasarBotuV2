@@ -8,7 +8,60 @@ import { tmpdir } from 'node:os'
 import { fileKey, localFolderIds } from '../windows-service/local-storage.mjs'
 import { checkCaseFreshness } from '../../services/file-agent/dist/freshness-gate-client.js'
 import { compareTrees, configure, validateRoots } from '../windows-service/configure-office.mjs'
-import { compareVersions, describeProof, inspectWorkspace, listDifferences, preserveVersions, refreshProof, requeueLocation } from '../windows-service/office-recheck.mjs'
+import { compareMissing, completeMissing, compareVersions, describeProof, inspectWorkspace, listDifferences, preserveVersions, refreshProof, requeueLocation } from '../windows-service/office-recheck.mjs'
+
+test('copies only previewed one-sided documents, preserving both roots and refusing stale or unsafe entries',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'office-missing-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const [cloud,server,vault]=['source','server','backup'].map(p=>join(root,p))
+  await Promise.all([cloud,server,vault].map(p=>mkdir(p)))
+  await writeFile(join(cloud,'cloud.pdf'),'cloud')
+  await writeFile(join(server,'server.jpg'),'server')
+  const report={CaseFolderId:'100',Entries:[
+    {RelativePath:'cloud.pdf',FileStatus:'different',Reason:'FILE_MISSING_FROM_TARGET'},
+    {RelativePath:'server.jpg',FileStatus:'different',Reason:'PCLOUD_DB_ROW_NOT_FOUND'},
+  ]}
+  const compare=()=>compareMissing(report,cloud,server,assert.ok)
+  const commit=(plan,token)=>completeMissing(plan,cloud,server,{vault,token,demand:assert.ok},{id:'case',version:1,location:1})
+  const plan=await compare()
+  assert.equal(plan.files.length,2)
+  await assert.rejects(commit(plan,'stale'),assert.AssertionError)
+  await writeFile(join(server,'server.jpg'),'updated')
+  await assert.rejects(commit(plan,plan.token),assert.AssertionError)
+  await assert.rejects(readFile(join(server,'cloud.pdf')),{code:'ENOENT'})
+  const fresh=await compare()
+  await writeFile(join(server,'cloud.pdf'),'concurrent')
+  await assert.rejects(commit(fresh,fresh.token),assert.AssertionError)
+  assert.equal(await readFile(join(server,'cloud.pdf'),'utf8'),'concurrent')
+  assert.equal(await compare(),undefined)
+  await rename(join(server,'cloud.pdf'),join(server,'other.pdf'))
+  assert.equal((await commit(fresh,fresh.token)).copied,2)
+  assert.equal(await readFile(join(server,'cloud.pdf'),'utf8'),'cloud')
+  assert.equal(await readFile(join(cloud,'server.jpg'),'utf8'),'updated')
+  report.Entries[0].RelativePath='../bad.pdf'
+  await assert.rejects(compare(),assert.AssertionError)
+  report.Entries[0].RelativePath='malware.exe'
+  assert.equal(await compare(),undefined)
+})
+
+test('an NTFS spelling correction requires identical bytes and the same local file', {skip:process.platform!=='win32'},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'office-casing-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const [cloud,server,vault]=['source','server','backup'].map(p=>join(root,p))
+  await Promise.all([cloud,server,vault].map(p=>mkdir(p)))
+  await writeFile(join(cloud,'Photo.jpg'),'photo')
+  await writeFile(join(server,'photo.jpg'),'different')
+  const report={CaseFolderId:'101',Entries:[
+    {RelativePath:'Photo.jpg',Reason:'FILE_MISSING_FROM_TARGET'},
+    {RelativePath:'photo.jpg',Reason:'PCLOUD_DB_ROW_NOT_FOUND'},
+  ]}
+  assert.equal(await compareMissing(report,cloud,server,assert.ok),undefined)
+  await writeFile(join(server,'photo.jpg'),'photo')
+  const plan=await compareMissing(report,cloud,server,assert.ok)
+  assert.equal(plan.files.length,1)
+  await completeMissing(plan,cloud,server,{vault,token:plan.token,demand:assert.ok},{id:'case',version:1,location:1})
+  assert.equal(await readFile(join(server,'Photo.jpg'),'utf8'),'photo')
+})
 
 test('only preserve attested conflicts, keep both versions through a sync delay and never overwrite a collision',async t=>{
   const root=await mkdtemp(join(tmpdir(),'office-proof-'))

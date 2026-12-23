@@ -4,6 +4,7 @@ import { ActiveCaseContext, type ActiveCase } from '../app/activeCase'
 import { TouchAssistant } from './TouchAssistant'
 import { StartupPage } from '../app/StartupPage'
 import { Sidebar } from './Sidebar'
+import { FolderAlertsContext, useFolderAlerts } from '../data/useFolderAlerts'
 import { Topbar } from './Topbar'
 import { ModalFrame } from './ModalFrame'
 
@@ -16,6 +17,7 @@ interface AppShellProps {
 }
 
 export function AppShell(props: AppShellProps) {
+  const alerts = useFolderAlerts()
   const [caseListCache] = useState(createCaseListCache)
   const [activeCase, setActiveCase] = useState<ActiveCase | null>(null)
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1024)
@@ -29,6 +31,7 @@ export function AppShell(props: AppShellProps) {
   return (
     <ActiveCaseContext.Provider value={setActiveCase}>
     <CaseListCacheContext.Provider value={caseListCache}>
+    <FolderAlertsContext.Provider value={alerts}>
     <StartupPage />
     <div className={`app-shell${menuOpen ? ' app-shell--menu-open' : ''}`}>
       {narrow ? menuOpen && <ModalFrame className="mobile-navigation" labelledBy="mobile-navigation-title" onClose={() => setMenuOpen(false)}>
@@ -46,6 +49,7 @@ export function AppShell(props: AppShellProps) {
       </div>
       <TouchAssistant target={activeCase} showTrigger={false} />
     </div>
+    </FolderAlertsContext.Provider>
     </CaseListCacheContext.Provider>
     </ActiveCaseContext.Provider>
   )

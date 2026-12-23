@@ -11,7 +11,8 @@ const differences = {ATTESTATION_SHA256_MISMATCH:'Yerel içerik kaynak kanıtın
   FILE_MISSING_FROM_TARGET:'Yerel kopyası yok',NO_ATTESTATION_FOR_CURRENT_REVISION:'Güncel içerik kanıtı eksik',
   PCLOUD_CONFLICT_NAME_PATTERN:'Eşitleme çakışması',LOCAL_FILE_READ_BLOCKED:'Dosya kilitli veya okunamadı'}
 const actions = {verify:'Konum doğrulama',service:'Servis yönetimi',scan:'Klasör tarama',backup:'Yedekleme',settings:'Ayar değişikliği',correct:'Plaka düzeltme',
-  preserve:'İki sürümü koruma',refreshContent:'İçerik doğrulama',dispute:'Plaka talebi iptali',
+  preserve:'İki sürümü koruma',refreshContent:'İçerik doğrulama',dispute:'Plaka talebi iptali',resolveMove:'Taşıma kilidini doğrulama',
+  releasePlan:'Yarım kalan işlemi doğrulama',sourceCheck:'Kaynak kontrolü',completeMissing:'Eksik kopyaları tamamlama',
   marker:'Kimlik dosyası',recover:'Arşivden geri alma',migrate:'Disk geçişi',restore:'Ayarları geri yükleme'}
 const reasons = {folder_relocation_plate_in_use:'Plaka başka bir dosyada kullanılıyor.',folder_relocation_rename_conflict:'Hedef klasör zaten var.',
   folder_relocation_content_changed:'Klasördeki belgeler kayıtla uyuşmuyor. Asıl klasörü kontrol edip tekrar tarayın.',
@@ -39,19 +40,17 @@ function home() {
   const running = data.services.filter(item => item.State === 'Running').length
   const down = data.services.length-running
   const fresh = scan && Date.now()-Date.parse(scan.checkedAt) < Math.max(180000,data.interval*3000)
-  const valid = fresh && scan.status === 'PASS' && scan.integrity === 'PASS'
+  const valid = fresh && scan.integrity === 'PASS'
   const issues = []
   if (!health || !db || down || photo !== 'Running') issues.push(line('Bağlantıları kontrol edin', 'Duran servisleri ve saha görevini inceleyin.',go('services','Servisleri aç')))
   if (!valid) issues.push(line(fresh?'Tarama tamamlanamadı veya inceleme gerekiyor':'Güncel tarama sonucu yok',scan?.code ?? 'Tarayıcı çalışıyorsa yeni sonuç bekleyin.',button('scan','Yeniden tara')))
-  const missing=data.problems?.filter(p=>p.verification!=='verified') ?? []
-  const held=data.problems?.filter(p=>p.held) ?? []
-  if (missing.length) issues.push(line(missing.length+' konum doğrulanamadı','Kaynak ve dosya servisi kopyasını karşılaştırın.',button('review','Kayıtları göster')))
-  if (held.length) issues.push(line(held.length+' klasörde içerik kontrolü bekliyor','Son kaynak kontrolü • '+date(data.refresh?.at),button('review','Kayıtları göster')))
-  if(!data.local && (!data.refresh || !['PARTIAL','PASS','RUNNING'].includes(data.refresh.status) || Date.now()-Date.parse(data.refresh.at)>36*3600000))
-    issues.push(line('Kaynak kontrolü güncel değil',date(data.refresh?.at),go('storage','Yolları incele')))
+  const count=data.alerts?.items.length ?? data.problems?.length
+  if (count || !data.alerts || data.alerts.notices.length) issues.unshift(line(
+    count ? count+' kayıtta klasör uyarısı var' : 'Klasör kontrolü eksik',
+    data.alerts?.notices[0] ?? 'Plaka, dosya numarası ve önerilen işlemleri inceleyin.',button('review','Klasör uyarılarını aç','primary')))
   for (const path of paths) if (!path.available) issues.push(line(names[path.name]+' okunamadı',path.path,go('storage','Yolları incele')))
   if (backup.result || Date.now()-Date.parse(backup.last)>36*3600000) issues.push(line('Yedeklemeyi kontrol edin',date(backup.last),go('history','Yedekler')))
-  return `<section class="hero ${issues.length?'attention':''}"><div class="row"><div><h3>${issues.length?'Kontrol gerektiren '+issues.length+' konu var':'Temel kontroller geçti'}</h3>
+  return `<section class="hero ${issues.length?'attention':''}"><div class="row"><div><h3>${count?count+' kayıtta klasör uyarısı var':issues.length?'Kontrol gerekiyor':'Temel kontroller geçti'}</h3>
     <p>${health?'API yanıt veriyor':'API yanıt vermiyor'} · ${db?'Veritabanı bağlı':'Veritabanına erişilemiyor'} · ${data.local?'Yerel disk':'pCloud'}</p></div>
     ${button('go-cases','Plaka kontrol et','primary')}</div></section>
     <div class="grid">${metric('Aktif dosya',db?.active ?? '—',db?db.total+' kayıt içinde':'Sayı alınamadı')}
@@ -102,18 +101,39 @@ function history() {
     <section><h2>Ayar yedekleri</h2>${data.backups.map(b=>line(date(Number(b.id)),b.migration?'Depolama geçişi • elle incelenmeli':b.description,b.migration?'':button('restore-'+b.id,'Geri yükle'))).join('')||'Henüz ayar değişikliği yapılmadı.'}</section>
     <section><h2>Panel işlem geçmişi</h2>${data.journal.map(j=>line(actions[j.action]??j.action,date(j.time),pill(j.status==='ok',({started:'Başladı',ok:'Tamamlandı',failed:'Başarısız'})[j.status]))).join('')||'Henüz işlem yok.'}</section>`
 }
+function alerts() {
+  const report=data.alerts
+  if (!report) return '<section><h2>Güncel uyarı listesi alınamadı</h2><p>Bağlantıyı ve sunucu sürümünü kontrol edin.</p>'+
+    (data.problems??[]).map((p,i)=>line(p.office,'Önceki sunucu sürümünden alınan kayıt',button('find-'+i,'İncele'))).join('')+'</section>'
+  return `<section><h2>${report.items.length} kayıt</h2>
+    <p>Son tam tarama ${date(report.scannedAt)}${data.local?'':' · Kaynak kontrolü '+date(report.sourceCheckedAt)}</p>
+    ${report.notices.map(text=>'<p role="alert">'+esc(text)+'</p>').join('')}
+    <div class="actions">${button('scan','Yeniden tara')}${data.local?'':button('sourceCheck','Kaynak kontrolünü yenile')}</div></section>`+
+    (report.items.length?'<section>'+report.items.map((item,i)=>
+      `<article class="folder-alert"><div class="row"><h3>${esc(item.plate)} · ${esc(item.office??'Kayıt eşleşmedi')}${item.archived?' · Arşiv':''}</h3>
+        ${button('find-'+i,item.office?'İncele':'Diskte ara','primary')}</div>${reasonsFor(item)}</article>`).join('')+'</section>':
+      report.notices.length?'':'<section>Bekleyen klasör uyarısı yok.</section>')
+}
+function reasonsFor(item) {
+  return item?.reasons.map(r=>`<p class="folder-reason"><strong class="${r.level==='blocked'?'blocked':''}">${esc(r.title)}</strong> ${esc(r.step)}</p>`).join('')??''
+}
 function cases() {
   return `<section><h2>Dosya bul</h2><p>Plakanın en az üç karakterini veya ofis numarasını girin. Arşivdeki kayıtlar da aranır.</p>
     <form class="row" id="lookup"><input class="grow" aria-label="Plaka veya ofis numarası" id="query" maxlength="32" required minlength="3" placeholder="Örnek 34 ABC 123 veya 2026/123" value="${esc(search)}">
     <button class="primary">Dosyayı ara</button></form>
     <div class="actions">${button('folders','Diskte plaka ara')}<small>Kayda bağlanmamış ofis klasörlerini de gösterir.</small></div></section>`+
-    (!result&&data.problems?.length?'<section><h2>Kontrol bekleyen kayıtlar</h2>'+data.problems.map((p,i)=>line(p.office,p.held?'Son kaynak kontrolünde içerik doğrulanamadı.':'Konum doğrulaması tamamlanmadı.',button('find-'+i,'İncele'))).join('')+'</section>':'')+
+    (data.alerts?.items.length?'<div class="actions">'+button('review','Klasör uyarıları ('+data.alerts.items.length+')')+'</div>':'')+
     (result?.folders?`<section><h2>Diskteki ofis klasörleri</h2>
     ${result.folders.map(f=>line(f.folder,f.office||'Bu konuma bağlı kayıt bulunamadı.',pill(f.office&&!f.archived,f.archived?'Arşiv':f.office?'Bağlı':'Bağsız'))).join('')||'Tanınan bir plaka klasörü bulunamadı.'}
     ${result.more?'<p>İlk 20 sonuç gösteriliyor.</p>':''}<div class="actions">${button('scan','Yeniden tara')}</div></section>`:
     (!result?'':result.items.length? result.items.map((item,i)=>`<section>
     <div class="row"><h2>${esc(item.plate)} · ${esc(item.office)}</h2>${pill(!item.archived&&!item.pending,item.pending?'Düzeltme bekliyor':item.archived?'Arşiv':'Aktif')}</div>
     <p><code>${esc(item.folder??'Klasör bağlantısı yok')}</code></p>
+    ${reasonsFor(data.alerts?.items.find(p=>p.caseId===item.id))}
+    ${item.move_id?`<h3>Önceki taşıma kilitli</h3><p>Önceki konum <code>${esc(item.previous_folder)}</code></p>
+      ${item.canResolveMove?button('resolveMove-'+i,'Taşımayı doğrula ve kilidi kaldır','primary'):
+        '<p>Hedef ve klasör kimlikleri doğrulanmadan veya başka bir işlem sürerken kilit kaldırılamaz. Konumları kontrol edip yeniden tarayın.</p>'}`:
+      item.move_resolved?'<p>Önceki taşıma doğrulandı. Eski kilit kaldırıldı.</p>':''}
     ${item.pending&&item.issue?'<p>'+esc(reasons[item.issue]??item.issue)+'</p>':''}
     ${item.retry?'<p>Taşıma öncesi içerik doğrulanamadı. İçerikleri karşılaştırın. Doğrulama tamamlanınca HasarBotu’nda yeniden planlayın.</p>':''}
     ${line('Kaynak klasör',data.local?'Yerel disk':'pCloud',pill(item.source==='ready',statuses[item.source]))}
@@ -122,7 +142,7 @@ function cases() {
     ${item.canInspect?'<div class="actions">'+button('proof-'+i,'İçerikleri karşılaştır')+
       (item.canVerify?button('verify-'+i,'Yeniden doğrula','primary'):'')+'</div>':''}
     ${item.repairable?button('marker-'+i,'Eksik kimliği tamamla'):''}
-    ${item.source==='ready'&&item.agent==='ready'?'<p>Kimlikler eşleşiyor.</p>':'<p>Yeniden taradıktan sonra sonucu kontrol edin. Çakışan bir kimliğin üzerine yazılmaz.</p>'}
+    ${item.source==='ready'&&item.agent==='ready'?'<p>İki klasörde de kayıtlı işaret dosyası bulundu. Belge ve pCloud kimliği ayrıca kontrol edilir.</p>':'<p>Yeniden taradıktan sonra sonucu kontrol edin. Çakışan bir kimliğin üzerine yazılmaz.</p>'}
     <div id="report-${i}"></div>
     ${item.pending?`<div class="actions">${button('scan','Yeniden tara')}</div>
     <details><summary>Plaka talebini iptal et</summary>
@@ -134,11 +154,12 @@ function cases() {
     (result.more?'İlk 20 sonuç gösteriliyor. Aramayı daraltın.':''):'<section>Bu aramayla kayıt bulunamadı. Klasör yeni açıldıysa taramayı çalıştırın.<div class="actions">'+button('scan','Yeniden tara')+'</div></section>'))
 }
 function render() {
+  $('#alert-count').textContent=data?.alerts ? String(data.alerts.items.length)+(data.alerts.notices.length?' !':'') : '—'
   document.querySelectorAll('nav button').forEach(b=>{
-    if (b.dataset.view===view) { b.setAttribute('aria-current','page'); $('h1').textContent=b.textContent }
+    if (b.dataset.view===view) { b.setAttribute('aria-current','page'); $('h1').textContent=view==='alerts'?'Klasör uyarıları':b.textContent }
     else b.removeAttribute('aria-current')
   })
-  content.innerHTML = data ? ({ home,cases,services:servicePage,history,storage,settings })[view]() : ''
+  content.innerHTML = data ? ({ home,alerts,cases,services:servicePage,history,storage,settings })[view]() : ''
 }
 function select(next) {
   view=next
@@ -166,16 +187,20 @@ async function run(req) {
     if(req.action==='proof') {
       const n=res.counts
       const i=result.items.findIndex(item=>item.id===req.id)
-      result.items[i].token=res.token
+      result.items[i].token=res.missingToken??res.token
       const report=$('#report-'+i)
       report.innerHTML=res.issues.map(entry=>line(entry.path,differences[entry.reason]??'Doğrulama bekliyor','')).join('')+
         (res.more?'<p>İlk 60 fark gösteriliyor.</p>':'')+
+        (res.missingToken?`<p>pCloud’a ${res.uploads} dosya, sunucuya ${res.downloads} dosya kopyalanacak. ${res.renames} dosyanın adındaki harf farkı düzeltilecek. Bilerek kaldırılan belge varsa devam etmeyin.</p>`+
+          button('completeMissing-'+i,'Yedekle ve eksik kopyaları tamamla','primary'):'')+
         (res.token?'<p>pCloud sürümü aynı adla kalır. Sunucu sürümü “Sunucu” ekiyle kaydedilir. İkisi de önce yedeklenir.</p>'+
           button('preserve-'+i,'İki sürümü de koru','primary'):'')+
         (res.canRepair && n.missingProof && !(n.localOnly+n.cloudOnly+n.conflicts+n.waiting)?button('refreshContent-'+i,'Eksik kanıtları tamamla'):'')+
-        (res.canRepair && n.ok && !res.issues.length && result.items[i].retry?'<p>Belgeler doğrulandı. HasarBotu’nda yeniden planlayabilirsiniz.</p>':'')
+        (res.ready && n.ok && !res.issues.length && result.items[i].plan_move?
+          button('releasePlan-'+i,'İşlemi doğrula ve kilidi kaldır','primary'):
+          res.canRepair && n.ok && !res.issues.length && result.items[i].retry?'<p>Belgeler doğrulandı. HasarBotu’nda yeniden planlayabilirsiniz.</p>':'')
       if (res.workspace) return notice(req.office+' • '+n.ok+' belge kayıtla eşleşti, '+n.conflicts+' fark var. '+
-        (n.conflicts?'Farkları dosya kartında inceleyin. Yanlış talebi iptal edebilir veya eşitlemeden sonra yeniden tarayabilirsiniz.':'Klasör kimliğini ve hedef adı doğrulamak için yeniden tarayın.'),n.conflicts?'warn':'')
+        (n.conflicts?'Kayıt geçmişiyle farkları aşağıda inceleyin. Güncel kopyaları ve yedeği kontrol edip yeniden tarayın.':'Klasör kimliğini ve hedef adı doğrulamak için yeniden tarayın.'),n.conflicts?'warn':'')
       notice(req.office+' • '+n.ok+' doğrulandı, '+n.missingProof+' içerik kanıtı eksik, '+n.localOnly+' pCloud kaydı yok, '+n.cloudOnly+' yerel kopya eksik, '+n.conflicts+' çakışma, '+n.waiting+' bekliyor.'+
         (n.localOnly+n.cloudOnly+n.conflicts?' İki kopyayı da koruyun.':'')+(!n.ok&&!res.issues.length?' Klasör içeriği doğrulanamadı.':''),res.issues.length||!n.ok?'warn':'')
     } else if(req.action==='search'||req.action==='folders') {
@@ -211,7 +236,15 @@ async function run(req) {
     }
     if(req.action==='search'||req.action==='folders') { result=null; render() }
     notice(err.message,'fail')
-  } finally { setBusy(false); window.scrollTo(0,0) }
+  } finally {
+    setBusy(false)
+    if (req.action==='proof' && !$('#notice').classList.contains('fail')) {
+      const index=result?.items?.findIndex(item=>item.id===req.id)
+      const proof=$('#report-'+index)
+      if (proof?.textContent) { proof.tabIndex=-1;proof.focus();proof.scrollIntoView?.({block:'nearest'}) }
+      else window.scrollTo(0,0)
+    } else window.scrollTo(0,0)
+  }
 }
 document.addEventListener('submit',event=>{
   event.preventDefault()
@@ -229,8 +262,14 @@ document.addEventListener('click',event=>{
   if(b.dataset.view) return select(b.dataset.view)
   if(!b.dataset.id) return
   const [action,i]=b.dataset.id.split('-')
-  if(action==='review') {result=null;search='';return select('cases')}
-  if(action==='find') {search=data.problems[i].office;return run({action:'search',search})}
+  if(action==='review') return select('alerts')
+  if(action==='find') {
+    const item=(data.alerts?.items??data.problems)[i]
+    result=null
+    search=item.office??item.plate
+    select('cases')
+    return run({action:item.office?'search':'folders',search})
+  }
   if(action==='go') return select(i)
   if(action==='folders') {
     search=$('#query').value.trim()
@@ -244,10 +283,10 @@ document.addEventListener('click',event=>{
     const service=data.services[i]
     return run({action:'service',command:action,name:service.Name.replace(/^hasarbotu-/,''),before:service.State})
   }
-  if(['correct','recover','marker','verify','proof','dispute','refreshContent','preserve'].includes(action)) {
+  if(['correct','recover','marker','verify','proof','dispute','refreshContent','preserve','resolveMove','releasePlan','completeMissing'].includes(action)) {
     const item=result.items[i]
     return run({action,search,id:item.id,current:item.plate,office:item.office,location:item.location,version:item.version,
-      reason:$('#reason-'+i)?.value,plate:$('#plate-'+i)?.value,token:item.token})
+      reason:$('#reason-'+i)?.value,plate:$('#plate-'+i)?.value,token:item.token,moveId:action==='releasePlan'?item.plan_move:item.move_id})
   }
   run({action})
 })

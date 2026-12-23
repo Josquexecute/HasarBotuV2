@@ -7,6 +7,24 @@ const reportDirectory=process.env.HASARBOTU_SOURCE_REFRESH_DIRECTORY||__dirname
 const stamp=new Date().toISOString().replaceAll(':','').replaceAll('.','')
 const pendingOnly=process.env.HB_SOURCE_REFRESH_PENDING_ONLY==='1'
 const latestPath=reportDirectory+(pendingOnly?'/pending-latest.json':'/latest.json')
+// A scan can take several minutes. Keep the last complete list visible until its replacement is ready.
+let prior
+function writeLatest(report){
+ if(report.status==='RUNNING'||report.status==='FAIL'){
+  prior??=readPrevious()
+  if(Array.isArray(prior.held)){
+   report.held=prior.held
+   report.heldAsOf=prior.heldAsOf??prior.checkedAt
+  }
+ }
+ const temp=latestPath+'.'+stamp+'.'+process.pid+'.tmp'
+ fs.writeFileSync(temp,JSON.stringify(report,null,2),{flag:'wx',flush:true})
+ fs.renameSync(temp,latestPath)
+}
+function readPrevious(){
+ try{return JSON.parse(fs.readFileSync(latestPath,'utf8').replace(/^\uFEFF/,''))??{}}
+ catch(error){if(error instanceof SyntaxError||error.code==='ENOENT')return {};throw error}
+}
 ;(async()=>{
  const config=loadSourceRefreshConfig(reportDirectory)
  const root=config.runtimeRoot
@@ -38,13 +56,13 @@ const latestPath=reportDirectory+(pendingOnly?'/pending-latest.json':'/latest.js
  const cases=rows.map(r=>({caseId:r.case_id,caseRelativePath:r.relative_path,targetCaseRoot:underRoot(targetRoot,r.relative_path),sourceCaseRoot:underRoot(config.sourceRoot,r.relative_path)}))
  const {findCasesNeedingAttestation,buildAttestationRecordsBatch,writeAttestationRecord}=await import(pathToFileURL(root+'/tools/pcloud-source-attestation.mjs'))
  const started=Date.now()
- fs.writeFileSync(latestPath,JSON.stringify({checkedAt:new Date().toISOString(),status:'RUNNING',stage:'SELECTING_CURRENT_REVISIONS',casesChecked:cases.length}))
+ writeLatest({checkedAt:new Date().toISOString(),status:'RUNNING',stage:'SELECTING_CURRENT_REVISIONS',casesChecked:cases.length})
  const directSourceRoot=path.resolve(targetRoot).toUpperCase()===path.resolve(config.sourceRoot).toUpperCase()?config.sourceRoot:undefined
  const selected=cases.length===0?{casesToRefresh:[],heldCases:[],checkedFiles:0}:await findCasesNeedingAttestation({cases,databasePath:process.env.HASARBOTU_AGENT_PCLOUD_DB_PATH,topLevelFolderName:process.env.HASARBOTU_AGENT_PCLOUD_TOP_LEVEL_FOLDER,attestationStoreDirectory:process.env.HASARBOTU_AGENT_ATTESTATION_STORE,directSourceRoot})
  const held=[...selected.heldCases]
  let refreshedCases=0,sourceFilesAttested=0
  const preview=process.env.HB_SOURCE_REFRESH_PLAN_ONLY==='1'
- function progress(){fs.writeFileSync(latestPath,JSON.stringify({checkedAt:new Date().toISOString(),status:'RUNNING',stage:'READING_SOURCE_BYTES',casesChecked:cases.length,casesRequiringNewSourceProof:selected.casesToRefresh.length,refreshedCases,sourceFilesAttested,heldCases:held.length,durationMs:Date.now()-started}))}
+ function progress(){writeLatest({checkedAt:new Date().toISOString(),status:'RUNNING',stage:'READING_SOURCE_BYTES',casesChecked:cases.length,casesRequiringNewSourceProof:selected.casesToRefresh.length,refreshedCases,sourceFilesAttested,heldCases:held.length,durationMs:Date.now()-started})}
  if(!preview)progress()
  async function refresh(group){
   const records=await buildAttestationRecordsBatch({cases:group,databasePath:process.env.HASARBOTU_AGENT_PCLOUD_DB_PATH,topLevelFolderName:process.env.HASARBOTU_AGENT_PCLOUD_TOP_LEVEL_FOLDER,attestedBy:'office-independent-source-refresh'})
@@ -61,11 +79,11 @@ const latestPath=reportDirectory+(pendingOnly?'/pending-latest.json':'/latest.js
  }
  const proof={checkedAt:new Date().toISOString(),status:preview?'PREVIEW':held.length?'PARTIAL':'PASS',pendingOnly,directSource:directSourceRoot!==undefined,casesChecked:cases.length,filesChecked:selected.checkedFiles,casesRequiringNewSourceProof:selected.casesToRefresh.length,refreshedCases,sourceFilesAttested,heldCases:held.length,held,durationMs:Date.now()-started,sourceReadOnly:true,targetReadOnly:true,gateBypassed:false}
  if(!pendingOnly||cases.length>0)fs.writeFileSync(reportDirectory+'/'+stamp+'.json',JSON.stringify(proof,null,2),{flag:'wx'})
- fs.writeFileSync(latestPath,JSON.stringify(proof,null,2))
+ writeLatest(proof)
  if(!pendingOnly&&config.statusFile)fs.writeFileSync(config.statusFile,'\uFEFF'+`Kaynak doğrulaması: ${proof.status}\r\nTarih: ${proof.checkedAt}\r\nKontrol edilen klasör: ${proof.casesChecked}\r\nYeni kaynak kanıtı gereken: ${proof.casesRequiringNewSourceProof}\r\nYenilenen: ${refreshedCases}\r\nBekleyen: ${held.length}\r\nEvraklara yazılmadı; dosya işlemlerinin güvenlik kontrolü devam ediyor.\r\n`)
 })().catch(e=>{
  const failure={checkedAt:new Date().toISOString(),status:'FAIL',stage:'SOURCE_REFRESH',pendingOnly,code:e.safeCode||e.code||e.message}
  fs.writeFileSync(reportDirectory+'/failure-'+stamp+'.json',JSON.stringify(failure))
- fs.writeFileSync(latestPath,JSON.stringify(failure))
+ writeLatest(failure)
  process.exitCode=1
 })

@@ -98,6 +98,7 @@ function safeError(error: unknown, hasOperation: boolean): string {
       : 'Dosya veya işlem bulunamadı.'
     case 'conflict': {
       if (error.code === 'version_conflict') return 'Dosya başka bir işlemle değişti. Güncel dosya bilgilerini yükleyin.'
+      if (error.code === 'file_operation_conflict') return 'Önceki klasör işlemi başarısız olduğu için dosya kilitli. Ofis Kontrol’de Plaka ve klasör bölümünden kaynak ve hedef klasörleri kontrol edin.'
       if (error.code === 'destination_conflict') return 'Hedef klasör başka bir dosya veya işlem tarafından kullanılıyor. Hedef konumu kontrol edin.'
       if (error.code === 'lifecycle_stale') return hasOperation
         ? 'Önizlemeden sonra dosya, evrak veya klasör bilgileri değişmiş. Güncel verilerle yeniden önizleme oluşturun.'

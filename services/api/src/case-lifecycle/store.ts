@@ -271,7 +271,12 @@ async function requirementSummary(
 
 type PlanOutcome =
   | { readonly kind: 'ok'; readonly operation: CaseLifecycleOperation }
-  | { readonly kind: 'not_found' | 'lifecycle_conflict' | 'location_required' | 'location_not_verified' | 'version_conflict' | 'destination_conflict' | 'active_file_operation' | 'manual_recovery_required' | 'invalid_location' | 'exception_forbidden' }
+  | { readonly kind: 'not_found' | 'lifecycle_conflict' | 'location_required' | 'location_not_verified' | 'version_conflict' | 'destination_conflict' | 'active_file_operation' | 'failed_file_operation' | 'manual_recovery_required' | 'invalid_location' | 'exception_forbidden' }
+
+function fileOperationConflict(status: string): PlanOutcome {
+  if (status === 'manual_recovery_required') return { kind: 'manual_recovery_required' }
+  return { kind: status === 'failed' ? 'failed_file_operation' : 'active_file_operation' }
+}
 
 type CommandOutcome =
   | { readonly kind: 'ok'; readonly operation: CaseLifecycleOperation }
@@ -363,10 +368,7 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
              WHERE old.organization_id=$1 AND old.case_id=$2 AND old.id=$3 AND old.linked_file_operation_id=case_file_operations.id)`,
           [actor.organizationId, caseId, input.replaceFailedOperationId ?? null],
         )
-        if (activeFile.rowCount !== 0) {
-          const status = (activeFile.rows[0] as { status: string }).status
-          return { kind: status === 'manual_recovery_required' ? 'manual_recovery_required' : 'active_file_operation' }
-        }
+        if (activeFile.rowCount !== 0) return fileOperationConflict(activeFile.rows[0].status)
         const activeProvisioning = await client.query(
           `SELECT 1 FROM case_workspace_provisionings WHERE organization_id=$1 AND case_id=$2
            AND status NOT IN ('ready','stale','cancelled')`, [actor.organizationId, caseId],
@@ -489,7 +491,7 @@ export function createCaseLifecycleStore(pool: pg.Pool) {
           `SELECT status FROM case_file_operations WHERE organization_id=$1 AND case_id=$2
            AND status NOT IN ('ready','stale','cancelled')`, [actor.organizationId, caseId],
         )
-        if (activeFile.rowCount !== 0) return { kind: (activeFile.rows[0] as { status: string }).status === 'manual_recovery_required' ? 'manual_recovery_required' : 'active_file_operation' }
+        if (activeFile.rowCount !== 0) return fileOperationConflict(activeFile.rows[0].status)
         const destinationConflict = await client.query(
           `SELECT 1 FROM case_locations WHERE organization_id=$1 AND storage_root_key=$2
            AND lower(relative_path)=lower($3) AND id<>$4`,

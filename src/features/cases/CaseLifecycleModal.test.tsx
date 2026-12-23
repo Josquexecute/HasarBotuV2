@@ -366,11 +366,16 @@ describe('CaseLifecycleModal', () => {
     expect(port.planClose).toHaveBeenLastCalledWith(item.caseId, { expectedCaseVersion: 2, expectedLocationVersion: 3, closeMode: 'with_missing_requirements', reason: portalConfirmation })
     expect(port.approve).toHaveBeenCalledExactlyOnceWith(item.caseId, planned)
   })
-  it('reports invalid workspace and occupied targets without claiming the case version changed',async () => {
-    const port: CaseLifecycleCommandPort = { cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),planClose: vi.fn().mockRejectedValue(new LifecycleCommandError('conflict','internal detail','lifecycle_stale')),planReopen: vi.fn(),approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),readOperation: vi.fn(),readCase: vi.fn() }
+  it.each([
+    ['lifecycle_stale', 'klasör yapısıyla uyumlu değil'],
+    ['file_operation_conflict', 'Önceki klasör işlemi başarısız'],
+  ])('explains %s without offering an ineffective status refresh', async (code, message) => {
+    const port: CaseLifecycleCommandPort = { cancel: vi.fn(), readLatestOperation: vi.fn().mockResolvedValue(null), readLocationVersion: vi.fn().mockResolvedValue(1),planClose: vi.fn().mockRejectedValue(new LifecycleCommandError('conflict','internal detail',code)),planReopen: vi.fn(),approve: vi.fn().mockResolvedValue({ ...planned, status: 'queued', canApprove: false }),readOperation: vi.fn(),readCase: vi.fn() }
     render(<CaseLifecycleModal item={item} port={port} onClose={vi.fn()} onUpdated={vi.fn()} onUnauthorized={vi.fn()} onReload={vi.fn()} />)
     await confirmClosure()
-    expect(await screen.findByRole('alert')).toHaveTextContent('klasör yapısıyla uyumlu değil')
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.queryByRole('button',{ name: 'Durumu yenile' })).not.toBeInTheDocument()
+    expect(port.approve).not.toHaveBeenCalled()
     expect(screen.queryByRole('button',{ name: 'Güncel Veriyi Yükle' })).not.toBeInTheDocument()
     expect(screen.queryByText(/başka bir işlemle değişti/)).not.toBeInTheDocument()
   })

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { LoadingState } from '../components/StateViews'
@@ -35,6 +35,7 @@ interface AppRoutesProps {
 }
 
 function AppRoutes(props: AppRoutesProps) {
+  const location = useLocation()
   return (
     <Routes>
       <Route path="/" element={<DashboardPage />} />
@@ -52,7 +53,7 @@ function AppRoutes(props: AppRoutesProps) {
       <Route path="/raporlar-ve-ucretler" element={<ReportsPage />} />
       <Route path="/mevzuat-ve-ai" element={<LegislationPage />} />
       <Route path="/bildirimler" element={<NotificationsPage />} />
-      <Route path="/yonetim" element={<ManagementPage />} />
+      <Route path="/yonetim" element={<ManagementPage key={location.key} />} />
       <Route path="/ayarlar" element={<SettingsPage theme={props.theme} collapsed={props.collapsed} onThemeChange={props.onThemeChange} onSidebarChange={props.onSidebarChange} />} />
       <Route path="*" element={<PlaceholderPage title="Sayfa Bulunamadı" description="İstenen sayfa bulunamadı." bullets={['Ana navigasyonu kullanın', 'Dosyalar ekranına dönebilirsiniz']} />} />
     </Routes>

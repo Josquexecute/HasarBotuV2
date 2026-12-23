@@ -95,6 +95,37 @@
   border-radius: 9px;
 }
 
+.folder-alerts { margin-bottom: 28px; }
+.folder-alerts .panel-heading { margin-bottom: 12px; }
+.folder-alerts ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.folder-alerts li {
+  display: grid;
+  grid-template-columns: minmax(112px, .26fr) 1fr 112px;
+  gap: 12px;
+  align-items: start;
+  padding: 15px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.folder-alerts li + li { border-top: 1px solid var(--border); }
+.folder-alerts strong { display: block; color: var(--text-primary); }
+.folder-alerts p, .folder-alerts li span { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.55; }
+.folder-alerts p + p { margin-top: 8px; }
+.folder-alerts [role='alert'], .folder-alerts [data-level='blocked'] strong { color: var(--danger); }
+.folder-alerts [role='alert'] { margin-bottom: 10px; }
+.folder-alerts a { color: var(--accent); font-weight: 600; font-size: 13px; }
+@container (max-width: 620px) {
+  .folder-alerts li { grid-template-columns: 1fr; gap: 7px; }
+}
 .folder-recovery__filters, .folder-recovery__actions, .folder-recovery__scan {
   display: flex;
   flex-wrap: wrap;

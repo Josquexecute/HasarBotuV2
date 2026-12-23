@@ -110,6 +110,7 @@ export function registerCaseLifecycleRoutes(app: FastifyInstance, options: CaseL
       if (outcome.kind === 'lifecycle_conflict') return reply.code(409).send(failureBody('lifecycle_conflict', 'Case lifecycle does not permit this operation.', requestId))
       if (outcome.kind === 'destination_conflict') return reply.code(409).send(failureBody('destination_conflict', 'Destination is already reserved or in use.', requestId))
       if (outcome.kind === 'manual_recovery_required') return reply.code(409).send(failureBody('manual_recovery_required', 'A file operation requires manual recovery.', requestId))
+      if (outcome.kind === 'failed_file_operation') return reply.code(409).send(failureBody('file_operation_conflict', 'A failed folder operation is blocking this case.', requestId))
       if (outcome.kind === 'active_file_operation') return reply.code(409).send(failureBody('lifecycle_conflict', 'Case has an active physical operation.', requestId))
       if (outcome.kind === 'location_required' || outcome.kind === 'location_not_verified' || outcome.kind === 'invalid_location') {
         return reply.code(409).send(failureBody('lifecycle_stale', 'A verified and date-consistent case workspace is required.', requestId))

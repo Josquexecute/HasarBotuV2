@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
+import { FolderAlertsContext } from '../../data/useFolderAlerts'
 import { Copy, Search } from 'lucide-react'
 import { folderCheckSchema, folderManagementResponseSchema, type FolderManagementResponse, type FolderManagementDecision } from '@hasarbotu/contracts'
 import { trackingRequest } from '../tracking/trackingApi'
@@ -28,6 +30,9 @@ const pause = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
 })
 
 export function FolderRecovery() {
+  const alerts = useContext(FolderAlertsContext)
+  const report = alerts?.data
+  const filters = useRef<HTMLFormElement>(null)
   const [search, setSearch] = useState('')
   const [data, setData] = useState<FolderManagementResponse | null>(null)
   const [includeRemoved, setIncludeRemoved] = useState(false)
@@ -59,6 +64,7 @@ export function FolderRecovery() {
       if (signal.aborted) return
       setData(response)
       if (response.latestCheck?.id === requested.id && response.latestCheck.completedAt) {
+        alerts?.reload()
         setNotice(scanResult(response, false, audit))
         return
       }
@@ -67,8 +73,7 @@ export function FolderRecovery() {
     setNotice('Ofis taraması beklemede. Sonucu Bul ile yenileyebilirsiniz.')
   }
 
-  async function run(check: boolean, audit = archiveAudit, after?: string) {
-    const plate = search.trim()
+  async function run(check: boolean, audit = archiveAudit, after?: string, plate = search.trim()) {
     if ((!audit && !plate) || controller.current) return
     const current = new AbortController()
     controller.current = current
@@ -79,6 +84,7 @@ export function FolderRecovery() {
         if (!current.signal.aborted) {
           const updated = after && data ? { ...response, items: [...data.items, ...response.items] } : response
           setArchiveAudit(audit); setData(updated); setNotice(scanResult(updated, true, audit))
+          if (plate !== search.trim()) filters.current?.scrollIntoView?.({ block: 'start' })
         }
       } else await scan(plate, audit, current.signal)
     } catch (cause) {
@@ -159,9 +165,37 @@ export function FolderRecovery() {
   }
 
   return <section className="office-table-panel folder-recovery">
-    <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Plakayla arayın, kayıtlı yolu görün ve gerekirse ofis taraması başlatın.</span></div></header>
-    <form className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false, false) }}>
-      <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setArchiveAudit(false); setData(null); setNotice(''); setError('') }} placeholder="Örn. 72ACJ327" /></label>
+    {alerts && <section className="folder-alerts" aria-label="Klasör uyarıları">
+      <header className="panel-heading">
+        <div><h2>Klasör uyarıları{report && ` (${report.items.length})`}</h2>
+          {report && <span>Son tam tarama {report.scannedAt ? new Date(report.scannedAt).toLocaleString('tr-TR') : 'bilinmiyor'}
+            {report.sourceCheckedAt && ` · Kaynak kontrolü ${new Date(report.sourceCheckedAt).toLocaleString('tr-TR')}`}</span>}
+        </div>
+        <button type="button" className="button button--secondary" onClick={alerts.reload}>Listeyi yenile</button>
+      </header>
+      {alerts.failed ? <p role="alert">Uyarılar güncellenemedi. {report && 'Önceki sonuçlar gösteriliyor. '}Bağlantıyı kontrol edip listeyi yenileyin.</p>
+        : !report && <p role="status">Klasör uyarıları yükleniyor…</p>}
+      {report?.notices.map(text => <p key={text} role="alert">{text}</p>)}
+      {report && !report.items.length && !alerts.failed && !report.notices.length && <p>Bekleyen klasör uyarısı yok.</p>}
+      {!!report?.items.length && <ul>{report.items.map((item, index) => <li key={item.caseId ?? index}>
+        <div><strong>{item.plate}</strong><span>{item.office ?? 'Kayıt eşleşmedi'}{item.archived && ' · Arşiv'}</span></div>
+        <div>{item.reasons.map(reason => <p key={reason.code} data-level={reason.level}>
+          <strong>{reason.title}</strong> {reason.step}
+        </p>)}</div>
+        <div className="folder-recovery__actions">
+          <button className="button button--secondary" type="button" disabled={busy} aria-label={`${item.office ?? item.plate} kaydını incele`} onClick={() => {
+            const query = item.office ?? item.plate
+            setSearch(query); setArchiveAudit(false); setData(null)
+            void run(false, false, undefined, query)
+            filters.current?.focus()
+          }}>İncele</button>
+          {item.caseId && !item.archived && <Link to={'/dosyalar/' + item.caseId}>Dosyayı aç</Link>}
+        </div>
+      </li>)}</ul>}
+    </section>}
+    <header className="panel-heading"><div><h2>Klasör Bağlantıları</h2><span>Plaka veya ofis numarasıyla arayın, kayıtlı yolu görün ve gerekirse ofis taraması başlatın.</span></div></header>
+    <form ref={filters} tabIndex={-1} aria-label="Klasör bağlantısı ara" className="folder-recovery__filters" onSubmit={event => { event.preventDefault(); void run(false, false) }}>
+      <label>Plaka<input value={search} maxLength={32} required disabled={busy} onChange={event => { setSearch(event.target.value); setArchiveAudit(false); setData(null); setNotice(''); setError('') }} placeholder="72ACJ327 veya 2026/863" /></label>
       <button className="button button--primary" type="submit" disabled={busy || !search.trim()}><Search size={16} aria-hidden="true" />{busy && !checking && !decision ? 'Aranıyor…' : 'Bul'}</button>
       <button className="button button--secondary" type="button" disabled={busy} onClick={() => { void run(false, true) }}>Yabancı plaka arşivini denetle</button>
       <label><input type="checkbox" checked={includeRemoved} disabled={busy} onChange={event => { setIncludeRemoved(event.target.checked); setData(null); setNotice(''); setError('') }} />Kaldırılanları da göster</label>

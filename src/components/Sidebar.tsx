@@ -5,13 +5,16 @@ import {
   ChevronsRight,
   Files,
   FolderArchive,
+  FolderClock,
   LayoutDashboard,
   Scale,
   Settings,
   ShieldCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { NavLink } from 'react-router'
+import { Link, NavLink } from 'react-router'
+import { useContext } from 'react'
+import { FolderAlertsContext } from '../data/useFolderAlerts'
 import { useSession } from '../app/sessionContext'
 import { canUsePermission } from '../app/permissions'
 import type { OperationalAlertDataPort } from '../data/operationalAlertPort'
@@ -53,6 +56,9 @@ const navigation: readonly {
 export function Sidebar({ collapsed, onToggle, onNavigate, operationalAlertPort, toggleLabel }: SidebarProps) {
   // Kimlik yalnız gerçek oturumdan gelir; mock modda prototip kimliği korunur.
   const { mode, user } = useSession()
+  const folders = useContext(FolderAlertsContext)
+  const count = folders?.data?.items.length
+  const incomplete = folders?.failed || !!folders?.data?.notices.length
   const displayName = user?.displayName ?? (mode === 'mock' ? 'Ömer Faruk Kaya' : 'Oturum bekleniyor')
 
   // Bildirimler rozeti: gerçek API sayısı dışında hiçbir şey göstermez --
@@ -97,6 +103,13 @@ export function Sidebar({ collapsed, onToggle, onNavigate, operationalAlertPort,
             </NavLink>
           )
         })}
+        {folders && <Link className="nav-item" onClick={onNavigate} to="/yonetim?bolum=klasorler"
+          aria-label={`Klasör uyarıları${count == null ? '' : ', ' + count + ' kayıt'}${incomplete ? ', kontrol eksik' : ''}`}
+          title={incomplete ? 'Klasör kontrolü eksik' : 'Klasör uyarıları'}>
+          <FolderClock size={18} aria-hidden="true" />
+          {!collapsed && <span className="nav-item__label">Klasör uyarıları</span>}
+          {(!!count || incomplete) && <span className="nav-item__badge">{count || ''}{incomplete && '!'}</span>}
+        </Link>}
       </nav>
 
       <div className="sidebar__footer">

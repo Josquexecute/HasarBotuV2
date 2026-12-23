@@ -117,10 +117,11 @@ describeDb('verified office folder inventory', () => {
     const replaced = await register('2026 OFİS/Ekim 2026/35TUV123')
     const id = (await pool.query('SELECT case_id FROM case_folder_registrations WHERE source_folder_id=$1', [manual.sourceFolderId])).rows[0].case_id
     await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [id])
-    await reconcile([manual, { ...replaced, sourceFolderId: '999999' }])
+    const result = await reconcile([manual, { ...replaced, sourceFolderId: '999999' }])
     expect((await pool.query('SELECT is_archived FROM cases WHERE id=$1', [id])).rows[0].is_archived).toBe(true)
     const replacement = (await pool.query('SELECT c.id,c.is_archived FROM cases c JOIN case_folder_registrations r ON r.case_id=c.id WHERE r.source_folder_id=$1', [replaced.sourceFolderId])).rows[0]
     expect(replacement.is_archived).toBe(false)
+    expect(result.inventoryIssues).toContainEqual({ caseId: replacement.id, code: 'folder_identity_mismatch', sourceFolderId: '999999' })
     expect((await pool.query("SELECT details->>'reason' AS reason FROM audit_events WHERE resource_id=$1 AND action='case.office_inventory_deferred'", [replacement.id])).rows)
       .toContainEqual({ reason: 'folder_identity_mismatch' })
   })

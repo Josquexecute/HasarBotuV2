@@ -59,18 +59,34 @@ export async function readTrackedFolderIdentity(db: Queryable, organizationId: s
 }
 
 /** UUID-marked workspaces also prove ownership; verify every recorded file, including after earlier moves. */
-export async function readWorkspaceFolderIdentity(db: pg.Pool | pg.PoolClient, organizationId: string, caseId: string, storageRootKey: string, previousPath: string, firstBinding = false, correctionId?: string) {
-  const recorded = (await db.query<{ case_id: string; storage_root_key: string; relative_path: string; current_hash: string; created_at: Date }>(`SELECT f.case_id,f.storage_root_key,f.relative_path,f.current_hash,o.observed_at AS created_at
+export async function readWorkspaceFolderIdentity(db: pg.Pool | pg.PoolClient, organizationId: string, caseId: string, storageRootKey: string, previousPath: string, firstBinding = false, correctionId?: string, destinationPath?: string) {
+  // A new cloud ID at the exact, verified rename destination must still prove every
+  // live file. Only absences recorded before that operation may be historical.
+  const recorded = (await db.query<{ case_id: string; storage_root_key: string; relative_path: string; current_hash: string; created_at: Date }>(`WITH cutoff AS (
+      SELECT occurred_at FROM audit_events WHERE organization_id=$1 AND resource_id=$2::uuid::text
+        AND id=$3 AND action='case.folder_management_changed'
+      UNION ALL
+      SELECT lo.created_at FROM cases c JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
+      JOIN case_lifecycle_operations lo ON lo.organization_id=c.organization_id AND lo.case_id=c.id
+      JOIN case_file_operations fo ON fo.organization_id=c.organization_id AND fo.case_id=c.id AND fo.id=lo.linked_file_operation_id
+      JOIN jobs j ON j.organization_id=c.organization_id AND j.id=fo.active_job_id AND j.target_id=fo.id AND j.target_type='file_operation'
+      WHERE $6 AND c.organization_id=$1 AND c.id=$2::uuid AND NOT c.is_archived AND lo.approved_at IS NOT NULL
+        AND lo.status IN ('closed','reopened') AND lo.target_lifecycle_status=c.lifecycle_status AND lo.expected_case_version+1=c.version
+        AND l.verification_status='verified' AND l.storage_root_key=$4 AND l.relative_path=$5
+        AND fo.status='ready' AND fo.strategy='atomic_rename' AND fo.finalized_at IS NOT NULL AND fo.manifest_hash IS NOT NULL
+        AND fo.expected_location_id=l.id AND fo.expected_location_version+1=l.version AND fo.source_storage_root_key=$4
+        AND fo.destination_storage_root_key=$4 AND fo.destination_relative_path=l.relative_path AND j.status='succeeded'
+    ) SELECT f.case_id,f.storage_root_key,f.relative_path,f.current_hash,o.observed_at AS created_at
     FROM tracked_files f LEFT JOIN document_observations o ON o.file_id=f.id AND o.revision=f.revision
-    WHERE f.organization_id=$1 AND f.case_id=$2
-      AND (f.available OR $3::uuid IS NULL OR NOT EXISTS (
-        SELECT 1 FROM audit_events missing JOIN audit_events request
-          ON request.id=$3 AND request.organization_id=missing.organization_id AND request.resource_id=missing.resource_id
+    WHERE f.organization_id=$1 AND f.case_id=$2::uuid
+      AND (f.available OR NOT EXISTS (
+        SELECT 1 FROM audit_events missing CROSS JOIN cutoff request
         WHERE missing.organization_id=f.organization_id AND missing.resource_id=f.case_id::text
-          AND missing.action='tracking.document_missing' AND request.action='case.folder_management_changed'
+          AND missing.action='tracking.document_missing'
           AND missing.occurred_at BETWEEN o.observed_at AND request.occurred_at
           AND missing.details->>'fileName'=regexp_replace(f.relative_path,'^.*/','')
-      )) ORDER BY f.relative_path FOR SHARE OF f`, [organizationId, caseId, correctionId ?? null])).rows
+      )) ORDER BY f.relative_path FOR SHARE OF f`, [organizationId, caseId, correctionId ?? null, storageRootKey, previousPath,
+        !firstBinding && !correctionId && destinationPath === previousPath])).rows
   if (recorded.some(row => !(row.created_at instanceof Date))) fail('folder_relocation_content_identity_required')
   const rows = await resolveFileLocations(db, organizationId, recorded)
   const prefix = previousPath + '/'
@@ -143,7 +159,7 @@ export async function planSourceFolderRelocation(db: pg.Pool | pg.PoolClient, or
       if (!(await db.query(`SELECT 1 FROM case_workspace_provisionings WHERE organization_id=$1 AND case_id=$2
         AND id=$3 AND storage_root_key=$4 AND status='ready' AND ($5::text IS NULL OR relative_path=$5) FOR SHARE`,
       [organizationId, binding.caseId, identity.workspaceId, manifest.storageRootKey, firstBinding ? previous.relativePath : null])).rowCount) fail('folder_relocation_workspace_identity_required')
-      const content = await readWorkspaceFolderIdentity(db, organizationId, binding.caseId, manifest.storageRootKey, previous.relativePath, firstBinding, binding.plateCorrectionRequestId)
+      const content = await readWorkspaceFolderIdentity(db, organizationId, binding.caseId, manifest.storageRootKey, previous.relativePath, firstBinding, binding.plateCorrectionRequestId, binding.relativePath)
       if (content.manifestHash !== identity.manifestHash) fail('folder_relocation_content_changed')
       if ((await db.query(`SELECT 1 FROM case_file_operations WHERE organization_id=$1 AND case_id=$2 AND status NOT IN ('ready','failed','stale','cancelled')
         UNION ALL SELECT 1 FROM case_lifecycle_operations WHERE organization_id=$1 AND case_id=$2 AND status NOT IN ('blocked','closed','reopened','failed','stale','cancelled')

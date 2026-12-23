@@ -46,6 +46,11 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   const previous = new Map()
   const previousMoves = new Map()
   let lastLogStatus
+  let lastComplete
+  try {
+    const previous = JSON.parse(await readFile(config.statusFile, 'utf8')).folderAlerts
+    if (previous?.organizationId === policy.organizationId && previous.storageRootKey === policy.storageRootKey) lastComplete = previous
+  } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error }
   let previousInventoryHash
   let lastIntegrityCheck = 0, visibilityIntegrity
   const SETTLE_MS = 1000
@@ -55,9 +60,13 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
   const discoveryOptions = { ...(config.officeInventoryOnly ? { officeOnly: true } : {}), yearFolder: config.yearFolder }
   const inventoryHash = (folders, ids) => createHash('sha256').update(JSON.stringify(folders.map(folder =>
     [folder.relativePath, String(ids.get(folder.relativePath))]).sort((a, b) => a[0].localeCompare(b[0])))).digest('hex')
-  async function saveStatus(status) {
-    const temporary = config.statusFile + '.' + process.pid + '.tmp'
-    await writeFile(temporary, JSON.stringify({ ...status, checkedAt: new Date().toISOString() }, null, 2), { flag: 'wx' })
+  async function saveStatus(status, alerts, settlingPending = false) {
+    const checkedAt = new Date().toISOString()
+    const temporary = config.statusFile + '.' + process.pid + '.' + Date.now() + '.tmp'
+    const snapshot = alerts && { organizationId: policy.organizationId, storageRootKey: policy.storageRootKey, checkedAt, items: alerts }
+    if (snapshot && !settlingPending) lastComplete = snapshot
+    await writeFile(temporary, JSON.stringify({ ...status, checkedAt, folderAlerts: lastComplete,
+      partialAlerts: settlingPending ? snapshot : undefined }, null, 2), { flag: 'wx' })
     await rename(temporary, config.statusFile)
     // Paths, names and credentials stay in the administrator-owned configuration.
     const log = JSON.stringify({ status: status.status, ...(status.code === undefined ? {} : { code: status.code }), created: status.created ?? 0, deferred: status.deferred ?? 0, relocated: status.relocated ?? 0, relocationDeferred: status.relocationDeferred ?? 0,
@@ -119,9 +128,10 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
     const evidence = (await pool.query(`SELECT to_jsonb(c) AS record,to_jsonb(l) AS location,to_jsonb(r) AS registration,m.details AS request
       FROM cases c JOIN case_locations l ON l.organization_id=c.organization_id AND l.case_id=c.id
       JOIN case_folder_registrations r ON r.organization_id=c.organization_id AND r.case_id=c.id
-      ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2 AND m.id=$3 AND ${pendingPlateCorrection}
+      ${folderManagementJoin} WHERE c.organization_id=$1 AND c.id=$2 AND (
+        (m.id=$3 AND ${pendingPlateCorrection}) OR ($3 IS NULL AND l.relative_path=$6 AND l.verification_status='verified'))
       AND NOT EXISTS(SELECT 1 FROM case_folder_registrations x WHERE x.organization_id=c.organization_id AND x.storage_root_key=$4 AND x.source_folder_id=$5)`,
-    [policy.organizationId,row.case_id,row.plate_correction_request_id,policy.storageRootKey,sourceFolderId])).rows[0]
+    [policy.organizationId,row.case_id,row.plate_correction_request_id,policy.storageRootKey,sourceFolderId,folder.relativePath])).rows[0]
     if (!evidence || evidence.registration.source_folder_id !== row.source_folder_id || evidence.location.version !== row.location_version) {
       throw new Error('folder_relocation_plate_correction_stale')
     }
@@ -266,6 +276,15 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
       return marker.workspaceId.toLowerCase()
     } catch (error) { if (error.code !== 'ENOENT') throw error }
   }
+  async function verifyStandaloneMove(move) {
+    if (signal?.aborted || !parseRelativePath(move.standalone_source).ok || !move.identity) return false
+    try {
+      if (!await oldPathAbsent(move.standalone_source)) return false
+      await safeDirectory(move.relative_path)
+      if (move.identity.kind === 'pcloud') return move.identity.sourceFolderId === move.source_folder_id
+      return await readWorkspaceMarker({ relativePath: move.relative_path }) === move.identity.workspaceId
+    } catch { return false }
+  }
   async function reconcileMoves(discovered, ids, registered, markers, duplicateMarkers, recoveredRequests) {
     const result = { relocated: 0, relocationDeferred: 0, relocationSettling: 0, relocationIssues: [] }
     if (!config.trackRegisteredMoves) return result
@@ -327,7 +346,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
         if (pathKey(row.relative_path) !== pathKey(folder.relativePath) && !await oldPathAbsent(row.relative_path)) throw new Error('source_previous_path_exists')
         const sourceFolderId = String(id)
         if (workspaceIdentity) {
-          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path, workspaceIdentity.previousSourceFolderId === null, row.plate_correction_request_id)
+          contentIdentity = await readWorkspaceFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path, workspaceIdentity.previousSourceFolderId === null, row.plate_correction_request_id, folder.relativePath)
         } else if (!registered.has(sourceFolderId)) {
           contentIdentity = await readTrackedFolderIdentity(pool, policy.organizationId, row.case_id, policy.storageRootKey, row.relative_path)
           contentIdentity.continuity = await trackedContinuity(folder, contentIdentity, row.relative_path)
@@ -342,7 +361,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           recoveredRequests.set(row.plate_correction_request_id, { folder, sourceFolderId, workspaceId, content: contentIdentity })
           continue
         }
-        if (workspaceIdentity?.previousSourceFolderId && row.plate_correction_request_id) {
+        if (workspaceIdentity?.previousSourceFolderId && (row.plate_correction_request_id || row.relative_path === folder.relativePath)) {
           if (!request || localProfile) throw new Error('folder_relocation_workspace_identity_required')
           await backupRecreatedFolder(request, folder, contentIdentity, sourceFolderId, folder.relativePath)
         }
@@ -386,7 +405,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           : error?.code === 'ENOENT' ? 'source_changed' : error.message
         if (!expected.has(code)) throw error
         result.relocationDeferred++
-        result.relocationIssues.push({ sourceFolderId: String(id), code })
+        result.relocationIssues.push({ sourceFolderId: String(id), caseId: row.case_id, code })
       }
     }
     for (const id of previousMoves.keys()) if (!seen.has(id)) previousMoves.delete(id)
@@ -506,11 +525,12 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
               const current = await discoverPlateFolders(config.sourceRoot, discoveryOptions)
               const currentIds = await resolveIds(current)
               if (inventoryHash(current, currentIds) !== currentHash) throw new Error('source_changed')
-            })
+            }, verifyStandaloneMove)
           } else inventory = { inventorySettling: true }
           previousInventoryHash = currentHash
         }
-        let plateFoldersRenamed = 0, plateCorrectionsDeferred = 0
+        let plateFoldersRenamed = 0
+        const correctionIssues = []
         if (config.officeInventoryOnly && moveInventory.length && cloudIds.length === moveInventory.length) {
           const foldersById = new Map(moveInventory.map(folder => [String(ids.get(folder.relativePath)), folder]))
           const issues = new Map(moves.relocationIssues.map(issue => [issue.sourceFolderId, issue.code]))
@@ -539,7 +559,7 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
               }
             }
             if (!reason) continue
-            plateCorrectionsDeferred++
+            correctionIssues.push({ caseId: row.case_id, code: reason })
             if (reason !== row.plate_correction_issue) await audit.record(pool, {
               organizationId: policy.organizationId, actorUserId: policy.actorUserId,
               action: 'case.plate_correction_deferred', entityType: 'case', entityId: row.case_id,
@@ -552,14 +572,36 @@ export async function startAutomaticFolderDiscovery(configFile, { once = false, 
           visibilityIntegrity = await inspectCaseListIntegrity(pool, policy.organizationId)
           lastIntegrityCheck = Date.now()
         }
-        if (!settlingPending) await completeFolderChecks(pool, policy, scanStartedAt, {
-          repaired: moves.relocated + (inventory.restored ?? 0),
-          remaining: summary.deferred + moves.relocationDeferred + waitingForCloudIdentity + (inventory.inventoryDeferred ?? 0) + plateCorrectionsDeferred,
+        // A replacement can fail registration, relocation and inventory in the same scan.
+        // Associate by verified record or observed folder, never by plate alone.
+        const issues = [...(inventory.inventoryIssues ?? []), ...moves.relocationIssues, ...summary.issues, ...correctionIssues]
+        const owners = new Map([...registered].map(([id, row]) => [id, row.case_id]))
+        for (const issue of issues) if (issue.caseId && issue.sourceFolderId && !owners.has(issue.sourceFolderId)) {
+          owners.set(issue.sourceFolderId, issue.caseId)
+        }
+        const folders = new Map()
+        for (const folder of discovered) {
+          const id = ids.get(folder.relativePath)
+          const sourceFolderId = id == null ? 'waiting-' + createHash('sha256').update(folder.relativePath).digest('hex') : String(id)
+          folders.set(sourceFolderId, folder.parsedName.plate)
+          if (id == null) issues.push({ sourceFolderId, code: 'folder_relocation_cloud_identity_missing' })
+        }
+        const alerts = new Map()
+        for (const { sourceFolderId, caseId = owners.get(sourceFolderId), code } of issues) {
+          const key = caseId ?? sourceFolderId
+          if (!alerts.has(key)) alerts.set(key, { caseId, sourceFolderId, plate: folders.get(sourceFolderId), codes: [] })
+          const item = alerts.get(key)
+          if (!item.codes.includes(code)) item.codes.push(code)
+        }
+        if (!settlingPending && !signal?.aborted) await completeFolderChecks(pool, policy, scanStartedAt, {
+          repaired: moves.relocated + (inventory.restored ?? 0) + (inventory.releasedMoves ?? 0),
+          remaining: alerts.size,
         })
-        await saveStatus({ status: summary.deferred || moves.relocationDeferred || waitingForCloudIdentity || inventory.inventoryDeferred || plateCorrectionsDeferred || visibilityIntegrity?.status !== 'PASS' ? 'ATTENTION' : 'PASS', ...summary, ...moves, ...inventory, visibilityIntegrity,
+        if (signal?.aborted) break
+        await saveStatus({ status: alerts.size || visibilityIntegrity?.status !== 'PASS' ? 'ATTENTION' : 'PASS', ...summary, ...moves, ...inventory, visibilityIntegrity,
           scanDurationMs: Date.now() - Date.parse(scanStartedAt),
           discovered: discovered.length, registeredMoveScanFolders: config.trackRegisteredMoves ? moveInventory.length : 0,
-          waitingForCloudIdentity, settling, plateFoldersRenamed, watching: !!watcher, ...(watchErrorCode ? { watchErrorCode } : {}), sourceReadOnly: plateFoldersRenamed === 0, defaultCaseType: null })
+          waitingForCloudIdentity, settling, plateFoldersRenamed, watching: !!watcher, ...(watchErrorCode ? { watchErrorCode } : {}), sourceReadOnly: plateFoldersRenamed === 0, defaultCaseType: null }, [...alerts.values()], settlingPending)
       } catch (error) {
         previousInventoryHash = undefined
         // Inventory verifiers raise these expected source races as Error(message).

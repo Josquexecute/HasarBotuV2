@@ -131,6 +131,12 @@ switch ($inputData.op) {
       }
     }
   }
+  'sourceCheck' {
+    $task = Get-ScheduledTask -TaskName 'HasarBotu-Office-Source-Attestations' -TaskPath '\'
+    $launcher = Join-Path $env:ProgramData 'HasarBotu\office-management\source-refresh\run-office-source-refresh.exe'
+    if ($task.State -ne 'Ready' -or $task.Actions.Count -ne 1 -or $task.Actions[0].Execute -ne $launcher -or $task.Actions[0].Arguments -ne 'all') {throw 'sourceCheck'}
+    Start-ScheduledTask -InputObject $task
+  }
   'backup' {
     if ((Get-ScheduledTask -TaskName $daily -TaskPath '\').State -ne 'Ready') {throw 'backup'}
     Start-ScheduledTask -TaskName $daily -TaskPath '\'
