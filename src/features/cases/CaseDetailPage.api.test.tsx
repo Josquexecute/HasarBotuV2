@@ -245,8 +245,10 @@ describe('CaseDetailPage gercek API dogruluk siniri', () => {
     window.sessionStorage.setItem('hasarbotu-active-case-tab', 'Geçmiş')
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input)
-      const body = url.endsWith('/api/v1/cases/case-closed-38?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true')
-        ? { case: CLOSED_CASE }
+      const body = url.endsWith('/api/v1/cases/case-closed-38?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true&includeNumberHistory=true')
+        ? { case: { ...CLOSED_CASE, officeCaseNumber: '2027/2', numberHistory: [{
+          changedAt: '2027-01-03T10:12:00.000Z', previousInsurer: 'Ada Sigorta', previousNumber: '2027/1', newInsurer: 'Güven Sigorta', newNumber: '2027/2',
+        }] } }
         : url.endsWith('/operations') ? { caseId: CLOSED_CASE.id, asOfDate: '2026-09-22', notes: [], tasks: [], followUpHistory: [], permissions: { canWrite: false, canCompleteTasks: false } }
         : { items: [], pageInfo: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 } }
       return { ok: true, status: 200, json: async () => body } as Response
@@ -265,9 +267,10 @@ describe('CaseDetailPage gercek API dogruluk siniri', () => {
     await waitFor(() => expect(screen.getByText('34 API 380')).toBeInTheDocument(), { timeout: 15_000 })
     expect(await screen.findByText('Henüz not veya görüşme kaydı yok.')).toBeInTheDocument()
     expect(screen.getByText('Kapalı dosya salt okunurdur.')).toBeInTheDocument()
+    expect(screen.getByText('Ada Sigorta · 2027/1 → Güven Sigorta · 2027/2')).toBeVisible()
     expect(screen.queryByText('Dosya Asistanı')).not.toBeInTheDocument()
     expect(screen.queryByText('Servis görüşmesi notu eklendi')).not.toBeInTheDocument()
-    expect(fetchSpy).toHaveBeenCalledWith('/api/v1/cases/case-closed-38?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true', expect.anything())
+    expect(fetchSpy).toHaveBeenCalledWith('/api/v1/cases/case-closed-38?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true&includeNumberHistory=true', expect.anything())
   })
 
   it('yerel case override, dosya sunucuda yeniden yüklenip sürüm değiştiğinde mutabakatla geri gelmez', async () => {
@@ -310,7 +313,7 @@ describe('CaseDetailPage gercek API dogruluk siniri', () => {
       if (method === 'PATCH' && url.endsWith(`/api/v1/cases/${CASE_ID}`)) {
         return { ok: true, status: 200, json: async () => ({ case: patchedDto }) } as Response
       }
-      if (url.endsWith(`/api/v1/cases/${CASE_ID}?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true`)) {
+      if (url.endsWith(`/api/v1/cases/${CASE_ID}?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true&includeNumberHistory=true`)) {
         getCallCount += 1
         const body = {
           ...(getCallCount === 1 ? initialDto : refreshedDto),

@@ -204,7 +204,7 @@ export function createHttpCaseLifecycleCommandAdapter(options: AdapterOptions = 
         || operation.status === 'stale' && operation.linkedFileOperation?.status === 'failed') ?? null
     },
     async readCase(caseId) {
-      const response = await request(`/api/v1/cases/${encodeURIComponent(caseId)}?includeLegacyReferences=true&includeEksist=true`, { headers: { accept: 'application/json', ...headers } })
+      const response = await request(`/api/v1/cases/${encodeURIComponent(caseId)}?includeLegacyReferences=true&includeEksist=true&includeNumberHistory=true`, { headers: { accept: 'application/json', ...headers } })
       const body = await jsonOf(response)
       if (!response.ok) throw errorFor(response.status, body)
       const { caseDetailWithLegacyReferencesResponseSchema } = await import('@hasarbotu/contracts')

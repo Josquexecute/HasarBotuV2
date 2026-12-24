@@ -113,7 +113,8 @@ export function matchEksistReference(value: string, options: readonly { id: stri
   if (!value) return null
   const normalize = (name: string) => {
     const plain = name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/ı/g, 'i').toLowerCase()
-    return eksistKey(company ? plain.replace(/\s+(?:anonim\s+sirketi|a\.?\s*s\.?)$/, '') : plain)
+    return eksistKey(company ? plain.trim().replace(/\s+anonim\s+turk\s+sigorta\s+sirketi$/, ' sigorta')
+      .replace(/\s+(?:anonim\s+sirketi|a\.?\s*s\.?)$/, '') : plain)
   }
   const matches = options.filter(option => normalize(option.name) === normalize(value))
   return matches.length === 1 ? matches[0]!.id : null

@@ -2,7 +2,7 @@ import { SearchableSelect } from '../../components/SearchableSelect'
 import type { CaseReferenceDataPort } from '../../data/ports'
 import { useCaseReferences } from '../../data/useCaseReferences'
 /**
- * API modunda sorumlu ve servis filtreleri (Paket 53).
+ * API modunda sigorta şirketi, sorumlu ve servis filtreleri.
  *
  * Sunucu bu filtreleri KİMLİKLE uygular, bu yüzden seçenekler gerçek referans
  * uçlarından gelir. Sayfalanmış listeden türetilemez: bir sayfadaki adlar tüm
@@ -10,6 +10,8 @@ import { useCaseReferences } from '../../data/useCaseReferences'
  * için mock modda referans çağrısı yapılmaz.
  */
 export function CaseReferenceFilters({
+  insurerId,
+  onInsurerChange,
   responsibleUserId,
   serviceId,
   onResponsibleChange,
@@ -17,6 +19,8 @@ export function CaseReferenceFilters({
   port,
   referenceData,
 }: {
+  readonly insurerId: string
+  onInsurerChange: (value: string) => void
   readonly responsibleUserId: string
   readonly serviceId: string
   onResponsibleChange: (value: string) => void
@@ -24,7 +28,7 @@ export function CaseReferenceFilters({
   readonly port?: CaseReferenceDataPort
   readonly referenceData?: ReturnType<typeof useCaseReferences>
 }) {
-  const loaded = useCaseReferences(port, { includeUnlinkedNames: true }, referenceData === undefined)
+  const loaded = useCaseReferences(port, { includeUnlinkedNames: true, includeUsedInsurers: true }, referenceData === undefined)
   const { references, status, reload } = referenceData ?? loaded
   const users = (references?.users ?? []).filter((user) => user.roles?.includes('case_manager'))
   const services = references?.services ?? []
@@ -32,6 +36,9 @@ export function CaseReferenceFilters({
 
   return (
     <>
+      <SearchableSelect label="Sigorta şirketi" value={insurerId} disabled={disabled} onChange={onInsurerChange}
+        options={[{ value: 'Tümü', label: 'Tüm sigorta şirketleri' }, { value: 'unassigned', label: 'Şirketi belirtilmemiş' },
+          ...(references?.insurers ?? []).map(insurer => ({ value: insurer.id, label: insurer.name }))]} />
       <SearchableSelect label="Dosya sorumlusu" value={responsibleUserId} disabled={disabled} onChange={onResponsibleChange}
         options={[{ value: 'Tümü', label: 'Tüm sorumlular' }, ...users.map(user => ({ value: user.id, label: user.displayName }))]} />
       <SearchableSelect label="Dosya servisi" value={serviceId} disabled={disabled} onChange={onServiceChange}

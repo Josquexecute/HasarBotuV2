@@ -2,7 +2,9 @@ import { afterAll,beforeAll,describe,expect,it,vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
 import { assertTestDatabaseUrl,createDatabasePool,runMigrations,uuidv7 } from '@hasarbotu/database'
-import { managedServicesSchema,managedDocumentRulesSchema,rolePolicySchema,documentRequirementsResponseSchema } from '@hasarbotu/contracts'
+import { managedServicesSchema,managedDocumentRulesSchema,rolePolicySchema,documentRequirementsResponseSchema,localDateSchema,insurersReferenceResponseSchema } from '@hasarbotu/contracts'
+import { matchSourceFolderInsurer,matchEksistReference } from '@hasarbotu/domain'
+import * as numbering from '../src/cases/office-number.js'
 import { buildApp,hashPassword } from '../src/index.js'
 
 const url = process.env.TEST_DATABASE_URL
@@ -119,5 +121,26 @@ describeDb('office administration runtime effects (isolated PostgreSQL)',() => {
     expect((await get('administration/permissions',foreignCookie)).json().version).toBe(0)
     expect((await get('audit-events',operatorCookie)).statusCode).toBe(403)
     expect((await get('audit-events')).json().items.some((item: { action: string;actorUserId: string }) => item.action === 'permissions.updated' && item.actorUserId === manager)).toBe(true)
+  })
+  it('starts the entire official catalogue and newly added insurers at 1 independently',async () => {
+    const date = vi.spyOn(numbering,'officeDate').mockResolvedValue(localDateSchema.parse('2027-01-01'))
+    try {
+      const added = await post('administration/insurers',{ name: 'Yeni Ufuklar Sigorta A.Ş.',isActive: true },foreignCookie)
+      expect(added.statusCode).toBe(201)
+      const { items } = insurersReferenceResponseSchema.parse((await get('references/insurers',foreignCookie)).json())
+      expect(items).toHaveLength(46)
+      for (const [index,insurer] of items.entries()) {
+        const plate = `34 YEN ${100 + index}`
+        expect(matchSourceFolderInsurer(`${plate}-${insurer.name}`,items)?.id).toBe(insurer.id)
+        expect(matchEksistReference(insurer.name,items,true)).toBe(insurer.id)
+        const result = await app.inject({ method: 'POST',url: '/api/v1/cases',headers: { cookie: foreignCookie,'idempotency-key': uuidv7() },
+          payload: { caseType: 'traffic',plate,insurerId: insurer.id } })
+        expect(result.statusCode).toBe(201)
+        expect(result.json().case).toMatchObject({ insurerId: insurer.id,officeCaseNumber: '2027/1' })
+      }
+      const query = `cases?search=2027%2F1&insurerId=${added.json().item.id}`
+      expect((await get(query,foreignCookie)).json().pageInfo.totalItems).toBe(1)
+      expect((await get(query)).json().pageInfo.totalItems).toBe(0)
+    } finally { date.mockRestore() }
   })
 })

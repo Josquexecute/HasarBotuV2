@@ -22,6 +22,7 @@ function state(overrides: Partial<CasesFilterState> = {}): CasesFilterState {
     stageFilter: 'Tümü',
     statusFilter: 'Tümü',
     responsibleUserId: 'Tümü',
+    insurerId: 'Tümü',
     serviceId: 'Tümü',
     followUpFilter: 'Tümü',
     sortKey: 'lastAction',
@@ -56,11 +57,12 @@ describe('buildCasesPageQuery', () => {
     })
   })
 
-  it('arama, tür, aşama, sorumlu ve servis filtrelerini sunucuya taşır', () => {
+  it('arama, tür, aşama, şirket, sorumlu ve servis filtrelerini sunucuya taşır', () => {
     const query = buildCasesPageQuery(state({
       query: '  34 mpa 764  ',
       typeFilter: 'Kasko',
       stageFilter: 'Onarımda',
+      insurerId: 'insurer-1',
       responsibleUserId: 'user-1',
       serviceId: 'service-1',
     }), TODAY)
@@ -68,9 +70,15 @@ describe('buildCasesPageQuery', () => {
       search: '34 mpa 764',
       caseType: 'casco',
       stage: 'under_repair',
+      insurerId: 'insurer-1',
       responsibleUserId: 'user-1',
       serviceId: 'service-1',
     })
+  })
+
+  it('şirket değiştiğinde sayfalamayı sıfırlar ve şirketi olmayan dosyaları ayırır', () => {
+    expect(filterIdentity(state())).not.toBe(filterIdentity(state({ insurerId: 'insurer-1' })))
+    expect(buildCasesPageQuery(state({ insurerId: 'unassigned' }), TODAY).insurerId).toBe('unassigned')
   })
 
   it('kapalı durum closed, gecikmiş ise açık + geçmiş takip olarak eşlenir', () => {

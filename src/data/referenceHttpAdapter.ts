@@ -105,7 +105,7 @@ export function createHttpReferenceDataAdapter(options: ReferenceAdapterOptions 
       serviceQuery.set('dateSource', query.dateSource ?? 'loss_date')
       serviceQuery.set('operation', query.operation ?? 'closure_documents')
       const [insurers, services, users, experts, contactNames] = await Promise.all([
-        fetchList(fetchImpl, `${baseUrl}/api/v1/references/insurers`, headers),
+        fetchList(fetchImpl, `${baseUrl}/api/v1/references/insurers${query.includeUsedInsurers ? '?includeUsed=true' : ''}`, headers),
         fetchList(fetchImpl, `${baseUrl}/api/v1/references/services?${serviceQuery.toString()}`, headers),
         fetchList(fetchImpl, `${baseUrl}/api/v1/references/users?includeRoles=true`, headers),
         fetchList(fetchImpl, `${baseUrl}/api/v1/references/experts`, headers),

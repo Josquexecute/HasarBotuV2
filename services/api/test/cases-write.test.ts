@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
 import {
@@ -9,7 +9,10 @@ import {
   DASHBOARD_STAGE_SET_VERSION,
   IDEMPOTENCY_KEY_HEADER,
   caseDetailResponseSchema,
+  caseListResponseSchema,
+  localDateSchema,
 } from '@hasarbotu/contracts'
+import * as numbering from '../src/cases/office-number.js'
 import {
   assertTestDatabaseUrl,
   closeDatabasePool,
@@ -220,8 +223,10 @@ describeDb('Cases yazma uclari (gercek veritabani)', () => {
     expect(new Set(numbers).size).toBe(5)
     const total = await pool.query('SELECT count(*)::int AS n FROM cases WHERE organization_id = $1', [orgId])
     expect((total.rows[0] as { n: number }).n).toBe((startCount.rows[0] as { n: number }).n + 5)
-    const max = await pool.query('SELECT last_sequence FROM office_counters WHERE organization_id = $1 AND office_year = $2', [orgId, YEAR])
-    expect((max.rows[0] as { last_sequence: number }).last_sequence).toBe((total.rows[0] as { n: number }).n)
+    const max = await pool.query(`SELECT sum(last_sequence)::int AS last_sequence FROM (
+      SELECT last_sequence FROM office_counters WHERE organization_id=$1 AND office_year=$2 UNION ALL
+      SELECT last_sequence FROM insurer_office_counters WHERE organization_id=$1 AND office_year=$2) counters`, [orgId, YEAR])
+    expect(max.rows[0].last_sequence).toBe(total.rows[0].n)
   })
 
   it('gecersiz referans 400 doner ve ofis numarasi TUKETILMEZ (transaction rollback)', async () => {
@@ -543,5 +548,106 @@ describeDb('Cases yazma uclari (gercek veritabani)', () => {
       expect(saved).toMatchObject({ office_year: officeYear, office_number: created.body.case!.officeCaseNumber, follow_up_date: officeDate })
       expect((await pool.query('SELECT 1 FROM office_counters WHERE organization_id=$1 AND office_year=$2', [orgId, officeYear - 1])).rowCount).toBe(0)
     } finally { vi.useRealTimers() }
+  })
+
+  describe('yıllık sigorta şirketi numaraları', () => {
+    afterEach(() => { vi.restoreAllMocks() })
+    async function insurer(name: string) {
+      const id = uuidv7()
+      await pool.query('INSERT INTO insurers(id,organization_id,name) VALUES($1,$2,$3)', [id, orgId, name])
+      return id
+    }
+    async function open(plate: string, insurerId?: string, key = uuidv7()) {
+      const result = await app.inject({ method: 'POST', url: CASES_ROUTE, headers: { cookie, [IDEMPOTENCY_KEY_HEADER]: key },
+        payload: { ...createPayload(plate), insurerId, insurerClaimNumber: 'EXTERNAL-1' } })
+      expect(result.statusCode).toBe(201)
+      return caseDetailResponseSchema.parse(result.json()).case
+    }
+    const change = (id: string, expectedVersion: number, insurerId: string | null) => app.inject({
+      method: 'PATCH', url: `${CASES_ROUTE}/${id}`, headers: { cookie }, payload: { expectedVersion, insurerId },
+    })
+    async function list(query: string) {
+      const response = await app.inject({ url: `${CASES_ROUTE}?${query}`, headers: { cookie } })
+      expect(response.statusCode).toBe(200)
+      return caseListResponseSchema.parse(response.json())
+    }
+
+    it('shares the 2026 series, starts each insurer at 1 in January, handles races, retries and the next year', async () => {
+      const date = vi.spyOn(numbering, 'officeDate').mockResolvedValue(localDateSchema.parse('2026-12-31'))
+      const a = await insurer('Deniz Sigorta'), b = await insurer('Göl Sigorta')
+      const oldA = await open('34 YIL 101', a), oldB = await open('34 YIL 102', b)
+      expect(Number(oldB.officeCaseNumber.split('/')[1])).toBe(Number(oldA.officeCaseNumber.split('/')[1]) + 1)
+      date.mockResolvedValue(localDateSchema.parse('2027-01-01'))
+      expect((await change(oldA.id, 1, b)).json().case.officeCaseNumber).toBe(oldA.officeCaseNumber)
+      const key = uuidv7()
+      const [first, retry, other] = await Promise.all([open('34 YIL 103', a, key), open('34 YIL 103', a, key), open('34 YIL 104', b)])
+      expect(first).toEqual(retry)
+      expect([first.officeCaseNumber, other.officeCaseNumber]).toEqual(['2027/1', '2027/1'])
+      const concurrent = await Promise.all(Array.from({ length: 10 }, (_, i) => open(`34 YIL ${200 + i}`, a)))
+      expect(concurrent.map(row => Number(row.officeCaseNumber.split('/')[1])).sort((x,y) => x-y)).toEqual([2,3,4,5,6,7,8,9,10,11])
+      const exact = await list(`insurerId=${a}&search=2027%2F1&caseType=casco&status=open`)
+      expect(exact.items.map(row => row.id)).toEqual([first.id])
+      expect((await list('search=2027%2F1')).items.map(row => row.id)).toEqual(expect.arrayContaining([first.id, other.id]))
+      expect((await list(`insurerId=${a}&pageSize=5&page=2&sortBy=officeCaseNumber&sortDirection=asc`)).pageInfo)
+        .toMatchObject({ totalItems: 11, totalPages: 3, page: 2 })
+      expect((await list('insurerId=unknown')).items).toEqual([])
+      date.mockResolvedValue(localDateSchema.parse('2028-01-01'))
+      expect((await open('34 YIL 105', a)).officeCaseNumber).toBe('2028/1')
+      expect((await open('34 YIL 106', b)).officeCaseNumber).toBe('2028/1')
+    })
+
+    it('renumbers only the corrected case in its opening year, keeps every previous assignment and never recycles it', async () => {
+      const date = vi.spyOn(numbering, 'officeDate').mockResolvedValue(localDateSchema.parse('2027-05-07'))
+      const a = await insurer('Kuzey Sigorta'), b = await insurer('Güney Sigorta'), c = await insurer('Yeni Sigorta')
+      const first = await open('34 YON 101', a)
+      const other = await open('34 YON 102', b)
+      const same = await change(first.id, 1, a)
+      expect(same.json().case.officeCaseNumber).toBe('2027/1')
+      date.mockResolvedValue(localDateSchema.parse('2028-03-12'))
+      const races = await Promise.all([change(first.id, 2, b), change(first.id, 2, b)])
+      expect(races.map(r => r.statusCode).sort()).toEqual([200,409])
+      expect(races.find(r => r.statusCode === 200)!.json().case)
+        .toMatchObject({ id: first.id, officeCaseNumber: '2027/2', insurerId: b, insurerClaimNumber: 'EXTERNAL-1', version: 3 })
+      expect((await change(first.id, 3, a)).json().case.officeCaseNumber).toBe('2027/2')
+      expect((await change(first.id, 4, c)).json().case.officeCaseNumber).toBe('2027/1')
+      const detail = async (query = '') => (await app.inject({ url: `${CASES_ROUTE}/${first.id}${query}`, headers: { cookie } })).json().case
+      expect(await detail()).not.toHaveProperty('numberHistory')
+      expect((await detail('?includeNumberHistory=true')).numberHistory).toEqual([
+        expect.objectContaining({ previousNumber: '2027/2', previousInsurer: 'Kuzey Sigorta', newNumber: '2027/1', newInsurer: 'Yeni Sigorta' }),
+        expect.objectContaining({ previousNumber: '2027/2', previousInsurer: 'Güney Sigorta', newNumber: '2027/2', newInsurer: 'Kuzey Sigorta' }),
+        expect.objectContaining({ previousNumber: '2027/1', previousInsurer: 'Kuzey Sigorta', newNumber: '2027/2', newInsurer: 'Güney Sigorta' }),
+      ])
+      expect((await list('search=2027%2F2')).items.map(row => row.id)).toContain(first.id)
+      expect((await list(`search=2027%2F2&insurerId=${c}`)).items).toEqual([])
+      expect((await list(`insurerId=${b}`)).items).toEqual([expect.objectContaining({ id: other.id, officeCaseNumber: '2027/1' })])
+      date.mockResolvedValue(localDateSchema.parse('2027-12-31'))
+      expect((await open('34 YON 103', a)).officeCaseNumber).toBe('2027/3')
+      expect((await open('34 YON 104', b)).officeCaseNumber).toBe('2027/3')
+      const second = await open('34 YON 105', c)
+      expect(second.officeCaseNumber).toBe('2027/2')
+      expect((await list(`search=2027%2F2&insurerId=${c}`)).items.map(row => row.id)).toEqual([second.id])
+    })
+
+    it('keeps unassigned and archived cases separate, including late assignments and inactive companies', async () => {
+      vi.spyOn(numbering, 'officeDate').mockResolvedValue(localDateSchema.parse('2027-05-07'))
+      const company = await insurer('Arşiv Sigorta')
+      const unassigned = await open('34 BOS 101')
+      expect((await list('insurerId=unassigned&search=34BOS101')).items.map(row => row.id)).toEqual([unassigned.id])
+      expect((await change(unassigned.id, 1, company)).json().case.officeCaseNumber).toBe('2027/1')
+      const cleared = (await change(unassigned.id, 2, null)).json().case
+      expect(cleared.insurerId).toBeNull()
+      expect(cleared.officeCaseNumber).not.toBe(unassigned.officeCaseNumber)
+      const archived = await open('34 BOS 102', company)
+      expect(archived.officeCaseNumber).toBe('2027/2')
+      await pool.query('UPDATE cases SET is_archived=true WHERE id=$1', [archived.id])
+      const last = await open('34 BOS 103', company)
+      expect(last.officeCaseNumber).toBe('2027/3')
+      await pool.query('UPDATE insurers SET is_active=false WHERE id=$1', [company])
+      expect((await list(`insurerId=${company}`)).items.map(row => row.id)).toEqual([last.id])
+      const references = async (query = '') => (await app.inject({ url: `/api/v1/references/insurers${query}`, headers: { cookie } })).json().items
+      expect(await references()).not.toContainEqual({ id: company, name: 'Arşiv Sigorta' })
+      expect(await references('?includeUsed=true')).toContainEqual({ id: company, name: 'Arşiv Sigorta' })
+      expect((await change(unassigned.id, 3, company)).statusCode).toBe(400)
+    })
   })
 })

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type pg from 'pg'
+import { officeDate, reserveOfficeNumber } from '../cases/office-number.js'
 import {
   buildV1SourceIdentityMaterial,
   buildV1StableItemIdentityMaterial,
@@ -1508,13 +1509,8 @@ export async function applyV1Remediation(
       const actionable = isActionableEntry(entry)
       let caseId = entry.targetCaseId
       if (actionable && entry.targetState === 'create') {
-        const counter = await client.query(
-          `INSERT INTO office_counters (organization_id,office_year,last_sequence) VALUES ($1,$2,1)
-           ON CONFLICT (organization_id,office_year) DO UPDATE SET last_sequence=office_counters.last_sequence+1
-           RETURNING last_sequence`, [actor.organizationId, new Date().getFullYear()],
-        )
-        const year = new Date().getFullYear()
-        const sequence = Number((counter.rows[0] as { last_sequence: number }).last_sequence)
+        const year = Number((await officeDate(client)).slice(0, 4))
+        const { sequence, officeNumber } = await reserveOfficeNumber(client, actor.organizationId, year, null)
         caseId = uuidv7()
         const followUp = safeDate(entry.rawSnapshot.assignment?.takipTarihi ?? '') ?? safeDate(entry.rawSnapshot.assignment?.sonIslemTarihi ?? '')
         await client.query(
@@ -1522,7 +1518,7 @@ export async function applyV1Remediation(
             (id,organization_id,office_year,office_sequence,office_number,case_type,workflow_stage,notification_form_number,
              insurer_claim_number,plate,plate_normalized,responsible_user_id,expert_user_id,service_center_id,follow_up_date)
            VALUES ($1,$2,$3,$4,$5,$6,'new_notification',$7,$8,$9,$10,$11,$12,$13,$14)`,
-          [caseId, actor.organizationId, year, sequence, `${year}/${sequence}`, entry.caseType,
+          [caseId, actor.organizationId, year, sequence, officeNumber, entry.caseType,
             entry.rawSnapshot.caseIdentity?.claimNoticeNo?.trim() || null, entry.rawSnapshot.caseIdentity?.dosyaNo?.trim() || null,
             entry.folder.parsedName?.plate, plateSearchKey(entry.folder.parsedName!.plate), entry.responsible.targetId,
             entry.expert.targetId, entry.service.targetId, followUp],

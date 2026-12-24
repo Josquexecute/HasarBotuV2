@@ -3,6 +3,7 @@ import { parseFailure, parseSuccess, type ParseResult } from './parse-result.js'
 
 export const MIN_OFFICE_CASE_YEAR = 2000
 export const MAX_OFFICE_CASE_YEAR = 9999
+export const INSURER_NUMBERING_YEAR = 2027
 
 export interface OfficeCaseNumber {
   readonly year: number

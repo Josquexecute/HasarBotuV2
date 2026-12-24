@@ -228,6 +228,20 @@ export function CaseOperationsApiModule({
         </div>
       )}
 
+      {historyOnly && !!item.numberHistory?.length && (
+        <details className="info-panel case-operations__follow-up" open>
+          <summary>Ofis dosya numarası geçmişi ({item.numberHistory.length})</summary>
+          <div className="case-follow-up-history">
+            {item.numberHistory.map(change => (
+              <article key={`${change.changedAt}-${change.previousInsurer}-${change.previousNumber}`}>
+                <span>{formatDateTime(change.changedAt)}</span>
+                <strong>{change.previousInsurer ?? 'Şirketi belirtilmemiş'} · {change.previousNumber} → {change.newInsurer ?? 'Şirketi belirtilmemiş'} · {change.newNumber}</strong>
+                <small>Eski numara ayrıldı</small>
+              </article>
+            ))}
+          </div>
+        </details>
+      )}
       <div className="case-operations__grid">
         <section className="info-panel">
           <header><h2><NotebookPen size={16} /> Notlar ve Görüşmeler</h2><span className="case-operations__count">{workspace.data.notes.length} kayıt</span></header>

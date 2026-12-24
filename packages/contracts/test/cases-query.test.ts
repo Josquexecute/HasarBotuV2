@@ -20,6 +20,7 @@ describe('Cases sorgu sozlesmesi', () => {
       status: 'open',
       stage: 'inspection_pending',
       responsibleUserId: 'usr-2',
+      insurerId: 'insurer-3',
       serviceId: 'service-1',
       followUpFrom: '2026-07-01',
       followUpTo: '2026-07-31',
@@ -29,6 +30,11 @@ describe('Cases sorgu sozlesmesi', () => {
       pageSize: 50,
     })
     expect(result.success).toBe(true)
+  })
+
+  it('şirket filtresinde tek bir güvenli kimlik veya atanmamış seçeneğini kabul eder', () => {
+    expect(casesQuerySchema.parse({ insurerId: 'unassigned' }).insurerId).toBe('unassigned')
+    for (const insurerId of ['', 'a/b', ['a', 'b'], null]) expect(casesQuerySchema.safeParse({ insurerId }).success).toBe(false)
   })
 
   it('bos/bosluk arama acikca reddedilir; uzunluk sinirlanir', () => {

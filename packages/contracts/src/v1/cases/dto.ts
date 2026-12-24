@@ -59,13 +59,16 @@ const caseDtoShape = {
 export const caseListItemSchema = z.strictObject(caseDtoShape)
 export type CaseListItem = z.infer<typeof caseListItemSchema>
 
-/**
- * `GET /api/v1/cases/:caseId` detay DTO'su.
- * Read-only Paket 03 kapsaminda yalniz CaseCore seviyesindeki temel alanlari tasir;
- * notes/tasks/documents/photos/labor/parts/value-loss/heavy-damage/email/audit
- * gecmisi henuz eklenmez.
- */
-export const caseDetailSchema = z.strictObject(caseDtoShape)
+/** Office number corrections are included only on explicit detail requests. */
+export const caseDetailSchema = caseListItemSchema.extend({
+  numberHistory: z.array(z.strictObject({
+    changedAt: utcDateTimeSchema,
+    previousNumber: officeCaseNumberSchema,
+    previousInsurer: z.string().nullable(),
+    newNumber: officeCaseNumberSchema,
+    newInsurer: z.string().nullable(),
+  })).optional(),
+})
 export type CaseDetail = z.infer<typeof caseDetailSchema>
 
 const legacyReferenceNameSchema = z.string().trim().min(1).max(160)
@@ -92,6 +95,7 @@ export const caseDetailWithLegacyReferencesSchema = caseDetailSchema.extend({
 export type CaseDetailWithLegacyReferences = z.infer<typeof caseDetailWithLegacyReferencesSchema>
 
 export const caseDetailQuerySchema = z.strictObject({
+  includeNumberHistory: z.literal('true').optional(),
   includeServiceDetails: z.literal('true').optional(),
   includeLegacyReferences: z.literal('true').optional(),
   includeEksist: z.literal('true').optional(),

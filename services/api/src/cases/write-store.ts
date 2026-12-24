@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { summarizeChange } from '../audit/redact.js'
 import type pg from 'pg'
 import type { CaseCreateRequest, CaseUpdateRequest, CaseListItem } from '@hasarbotu/contracts'
-import { parsePlateNumber, plateSearchKey, eksistKey } from '@hasarbotu/domain'
-import { eksistCaseDataSchema, localDateSchema } from '@hasarbotu/contracts'
+import { parsePlateNumber, plateSearchKey, eksistKey, INSURER_NUMBERING_YEAR } from '@hasarbotu/domain'
+import { eksistCaseDataSchema } from '@hasarbotu/contracts'
 import { uuidv7 } from '@hasarbotu/database'
 import { rowToDto, SELECT_FIELDS, toLocalDateString, type CaseRow } from './store.js'
 import { createAuditService } from '../audit/service.js'
@@ -12,12 +12,13 @@ import { requireCaseType } from './classification.js'
 import { hasPendingPlateCorrection, lockPlateTarget } from './folder-management-store.js'
 import { saveServiceContact, selectServiceContact, withServiceContacts } from './service-contact.js'
 import { createCaseVehicleProfileStore } from '../case-vehicle-profile/store.js'
+import { officeDate, reserveOfficeNumber } from './office-number.js'
 
 /**
  * Cases yazma katmani (Paket 09) — kritik islem modeli:
  * dogrula -> tek transaction icinde uygula (ofis numarasi + kayit + audit +
- * idempotency) -> dogrulanmis DTO dondur. Ofis numarasi firma+yil sayacindan
- * atanir ve ASLA yeniden dagitilmaz; basarisiz transaction sayaci tuketmez.
+ * idempotency) -> dogrulanmis DTO dondur. 2027 itibariyla yillik sayac
+ * sigorta sirketine ozgudur. Basarisiz transaction sayaci tuketmez.
  */
 
 export class ReferenceCheckError extends Error {
@@ -122,8 +123,11 @@ export function createCasesWriteStore(pool: pg.Pool) {
       actor: ActorContext,
       input: CaseCreateRequest,
       idempotency: { scope: string; key: string; requestHash: string; buildResponse: (item: CaseListItem) => unknown },
-      onCreated?: (client: pg.PoolClient, caseId: string) => Promise<void>,
-      workspaceRootKey?: string,
+      workspace?: {
+        rootKey: string
+        prepareSource(client: pg.PoolClient): Promise<Pick<CaseCreateRequest, 'insurerId' | 'expertUserId' | 'serviceId' | 'notificationFormNumber'>>
+        onCreated(client: pg.PoolClient, caseId: string): Promise<void>
+      },
     ): Promise<CaseListItem | null> {
       const plateResult = parsePlateNumber(input.plate)
       if (!plateResult.ok) throw new ReferenceCheckError('plate')
@@ -136,28 +140,18 @@ export function createCasesWriteStore(pool: pg.Pool) {
       try {
         await client.query('BEGIN')
         // Workspace creation and automatic registration acquire root ownership before the shared office counter.
-        if (workspaceRootKey) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`folder-registration:${actor.organizationId}:${workspaceRootKey}`])
+        if (workspace) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`folder-registration:${actor.organizationId}:${workspace.rootKey}`])
         await lockPlateTarget(client, actor.organizationId, normalized)
         if (await hasPendingPlateCorrection(client, actor.organizationId, normalized)) {
           throw new ReferenceCheckError('plate', 'plate_correction_pending')
         }
-        const today = await client.query<{ today: string }>("SELECT to_char(transaction_timestamp() AT TIME ZONE 'Europe/Istanbul','YYYY-MM-DD') AS today")
-        const officeDate = localDateSchema.parse(today.rows[0]!.today)
-        const year = Number(officeDate.slice(0, 4))
-        input = { ...input, followUpDate: officeDate }
+        const today = await officeDate(client)
+        const year = Number(today.slice(0, 4))
+        input = { ...input, ...await workspace?.prepareSource(client), followUpDate: today }
         if (input.serviceDetails) input = { ...input, serviceId: (await selectServiceContact(client, actor.organizationId, input.serviceDetails, input.serviceId)) ?? undefined }
         await assertReferences(client, actor.organizationId, input)
 
-        const counter = await client.query(
-          `INSERT INTO office_counters (organization_id, office_year, last_sequence)
-           VALUES ($1, $2, 1)
-           ON CONFLICT (organization_id, office_year)
-           DO UPDATE SET last_sequence = office_counters.last_sequence + 1
-           RETURNING last_sequence`,
-          [actor.organizationId, year],
-        )
-        const sequence = (counter.rows[0] as { last_sequence: number }).last_sequence
-        const officeNumber = `${year}/${sequence}`
+        const { sequence, officeNumber } = await reserveOfficeNumber(client, actor.organizationId, year, input.insurerId ?? null)
 
         await client.query(
           `INSERT INTO cases (id, organization_id, office_year, office_sequence, office_number,
@@ -218,6 +212,7 @@ export function createCasesWriteStore(pool: pg.Pool) {
           entityId: caseId,
           details: {
             officeCaseNumber: officeNumber,
+            insurerId: createdRow.insurer_id,
             transmission: input.transmission ?? 'unknown',
             caseType: input.caseType,
             serviceDetailsPresent: input.serviceDetails !== undefined,
@@ -249,7 +244,7 @@ export function createCasesWriteStore(pool: pg.Pool) {
             caseId,
           ],
         )
-        await onCreated?.(client, caseId)
+        await workspace?.onCreated(client, caseId)
         await client.query('COMMIT')
         return item
       } catch (error) {
@@ -354,6 +349,23 @@ export function createCasesWriteStore(pool: pg.Pool) {
           sets.push(`${column} = $${params.length}`)
           changedFields.push(field)
         }
+        let numberChange
+        if (existing.office_year >= INSURER_NUMBERING_YEAR && input.insurerId !== undefined && input.insurerId !== existing.insurer_id) {
+          const { sequence, officeNumber } = await reserveOfficeNumber(client, actor.organizationId, existing.office_year, input.insurerId)
+          params.push(sequence, officeNumber)
+          sets.push(`office_sequence = $${params.length - 1}`, `office_number = $${params.length}`)
+          changedFields.push('officeCaseNumber')
+          const insurers = await client.query<{ id: string; name: string }>(
+            'SELECT id, name FROM insurers WHERE organization_id=$1 AND id IN ($2, $3)',
+            [actor.organizationId, existing.insurer_id, input.insurerId],
+          )
+          numberChange = {
+            previousNumber: existing.office_number,
+            previousInsurer: insurers.rows.find(row => row.id === existing.insurer_id)?.name ?? null,
+            newNumber: officeNumber,
+            newInsurer: insurers.rows.find(row => row.id === input.insurerId)?.name ?? null,
+          }
+        }
         params.push(caseId, actor.organizationId)
         const updated = await client.query(
           `UPDATE cases SET ${sets.join(', ')}, version = version + 1, updated_at = now()
@@ -395,6 +407,7 @@ export function createCasesWriteStore(pool: pg.Pool) {
           entityId: item.id,
           details: {
             changedFields,
+            numberChange,
             ...(() => {
               // Only operational metadata is retained; contact details, notes and document content stay out of audit.
               const safeFields = ['caseType', 'workflowStage', 'followUpDate', 'responsibleUserId', 'expertUserId', 'serviceId', 'insurerId', 'lossDate', 'notificationDate', 'transmission']

@@ -50,11 +50,16 @@ export function matchSourceFolderInsurer<T extends { readonly id: string; readon
   const suffix = parseSourcePlateFolderName(folderName)?.suffix
   if (!suffix) return null
   const normalize = (value: string) => value.toLocaleLowerCase('tr-TR').replace(/ı/gu, 'i').normalize('NFD').replace(/\p{M}/gu, '')
-    .replace(/[^a-z0-9]+/gu, ' ').replace(/\b(?:sigorta|sigortasi|anonim|sirketi)\b/gu, '').replace(/\s+/gu, ' ').trim()
-  const annotation = ` ${normalize(suffix)} `
+    .replace(/[^a-z0-9]+/gu, ' ').trim().replace(/\s+a ?s$/u, '')
+    .replace(/\b(?:anonim turk sigorta sirketi|sigorta|sigortasi|anonim|sirketi)\b/gu, '').replace(/\s+/gu, ' ').trim()
+  const label = normalize(suffix)
+  const annotation = ` ${label} `
   const matches = insurers.filter(insurer => {
     const name = normalize(insurer.name)
     return name.length > 1 && annotation.includes(` ${name} `)
   })
-  return matches.length === 1 ? matches[0]! : null
+  if (matches.length <= 1) return matches[0] ?? null
+  // A complete title can contain another company's shorter name.
+  const exact = matches.filter(insurer => normalize(insurer.name) === label)
+  return exact.length === 1 ? exact[0]! : null
 }

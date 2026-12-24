@@ -22,6 +22,14 @@ Ofis envanteri eski konumu bulamazken aynı plaka başka bir sahipsiz ofis konum
 
 ## Kapsam
 
+### 2027 itibarıyla ofis dosya numaraları
+
+Önce `0084_insurer_office_numbers` geçişini ve güncel API ile klasör kayıt süreçlerini, ardından masaüstü istemcisini dağıtın. Şirkete ait numara verildikten sonra otomatik geri dönüş engellenir. Eski yazıcıları bu veritabanıyla çalıştırmayın.
+
+İstanbul saatine göre açılış yılı 2027 veya sonrası olan dosyalarda her ofis ve sigorta şirketi kimliği için sıra her yıl 1’den başlar. Şirketi belirtilmeyen dosyalar ayrı bir sıra kullanır. Şirket düzeltilirse aynı açılış yılında yeni şirketin sıradaki numarası verilir. Önceki numara yeniden verilmez. 2026 ve öncesi numaralar sabittir.
+
+`GET /api/v1/cases` için `insurerId` şirket kimliğini veya `unassigned` değerini kabul eder. Şirket filtresi olmadan tam numara araması önceki numaraları da bulur. Dosya ayrıntısında `includeNumberHistory=true` değişiklik geçmişini döndürür.
+
 0.1.94 için `0077_case_value_loss_calculations` migration'ı gerekir. Başarılı `POST /api/v1/cases/:caseId/traffic-value-loss/calculate`, sunucuda hesaplanan tutarı ve girdileri kuruma/dosyaya özel kaydeder; aynı adrese `GET` son başarılı hesabı döndürür. Eksik veya hatalı hesap önceki kaydı değiştirmez. Kayıt ve audit atomiktir; resmî değerlendirme/onay/rapor oluşturulmaz. Touch tutarı bu kayıttan okur. API ve migration, yeni masaüstü paketi ofis feed'ine yayımlanmadan önce dağıtılmalıdır.
 
 Evrak izleme, tamamlanmış fiziksel taşıma zincirini listeleme, kontrol ve tarama uzlaştırmasında izler.

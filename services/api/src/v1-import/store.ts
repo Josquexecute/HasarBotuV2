@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import type pg from 'pg'
+import { officeDate, reserveOfficeNumber } from '../cases/office-number.js'
 import {
   classifyV1ClaimTypeEvidenceFilename,
   decideV1FieldBackfill,
@@ -835,15 +836,8 @@ async function applyFolderEntry(
       }
     }
     const newCaseId = uuidv7()
-    const year = new Date().getFullYear()
-    const counter = await client.query(
-      `INSERT INTO office_counters (organization_id, office_year, last_sequence)
-       VALUES ($1, $2, 1)
-       ON CONFLICT (organization_id, office_year) DO UPDATE SET last_sequence = office_counters.last_sequence + 1
-       RETURNING last_sequence`,
-      [actor.organizationId, year],
-    )
-    const sequence = Number((counter.rows[0] as { last_sequence: number }).last_sequence)
+    const year = Number((await officeDate(client)).slice(0, 4))
+    const { sequence, officeNumber } = await reserveOfficeNumber(client, actor.organizationId, year, null)
     const notificationFormNumber = entry.rawSnapshot?.caseIdentity?.claimNoticeNo ?? ''
     await client.query(
       `INSERT INTO cases (id, organization_id, office_year, office_sequence, office_number,
@@ -851,7 +845,7 @@ async function applyFolderEntry(
          responsible_user_id, expert_user_id, follow_up_date)
        VALUES ($1,$2,$3,$4,$5,$6,'new_notification',$7,$8,$9,$10,$11,$12)`,
       [
-        newCaseId, actor.organizationId, year, sequence, `${year}/${sequence}`,
+        newCaseId, actor.organizationId, year, sequence, officeNumber,
         entry.claimType, notificationFormNumber.trim().length > 0 ? notificationFormNumber.trim() : null,
         entry.folder.parsedName?.plate, entry.plateSearchKey,
         entry.responsibleAssignment?.resolvedUserId ?? null, entry.expertAssignment?.resolvedUserId ?? null,
@@ -861,7 +855,7 @@ async function applyFolderEntry(
     await audit.record(client, {
       organizationId: actor.organizationId, actorUserId: actor.actorUserId, requestId: actor.requestId,
       action: 'case.created', entityType: 'case', entityId: newCaseId,
-      details: { source: 'v1_import', sourceRelativePath: entry.folder.relativePath, officeCaseNumber: `${year}/${sequence}`, caseType: entry.claimType },
+      details: { source: 'v1_import', sourceRelativePath: entry.folder.relativePath, officeCaseNumber: officeNumber, caseType: entry.claimType },
     })
     await recordProvenance(client, actor, entry, 'case', 'case', 'case', newCaseId, 'created', newCaseId, null)
     caseId = newCaseId

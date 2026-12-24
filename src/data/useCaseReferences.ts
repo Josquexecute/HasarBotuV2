@@ -22,7 +22,8 @@ export function useCaseReferences(port?: CaseReferenceDataPort, query: ServiceRe
   const dateSource = query.dateSource ?? 'loss_date'
   const operation = query.operation ?? 'closure_documents'
   const includeUnlinkedNames = query.includeUnlinkedNames
-  const requestKey = JSON.stringify([insurerId, evaluationDate, dateSource, operation, includeUnlinkedNames, token])
+  const includeUsedInsurers = query.includeUsedInsurers
+  const requestKey = JSON.stringify([insurerId, evaluationDate, dateSource, operation, includeUnlinkedNames, includeUsedInsurers, token])
   const [loaded, setLoaded] = useState<{ adapter: CaseReferenceDataPort; key: string; references: CaseReferenceWorkspace | null; status: CaseReferencesStatus }>(() => ({ adapter, key: requestKey, references: null, status: 'loading' }))
   const current = loaded.adapter === adapter && loaded.key === requestKey ? loaded : { references: null, status: 'loading' as const }
   const reload = useCallback(() => setToken((value) => value + 1), [])
@@ -43,6 +44,7 @@ export function useCaseReferences(port?: CaseReferenceDataPort, query: ServiceRe
       dateSource,
       operation,
       ...(includeUnlinkedNames ? { includeUnlinkedNames: true } : {}),
+      ...(includeUsedInsurers ? { includeUsedInsurers: true } : {}),
     }).then((result) => {
       if (cancelled) return
       setLoaded({ adapter, key: requestKey, references: result, status: 'ok' })
@@ -51,7 +53,7 @@ export function useCaseReferences(port?: CaseReferenceDataPort, query: ServiceRe
       setLoaded({ adapter, key: requestKey, references: null, status: error instanceof ReferenceDataError ? error.kind : 'unavailable' })
     })
     return () => { cancelled = true }
-  }, [adapter, requestKey, insurerId, evaluationDate, dateSource, operation, includeUnlinkedNames, enabled])
+  }, [adapter, requestKey, insurerId, evaluationDate, dateSource, operation, includeUnlinkedNames, includeUsedInsurers, enabled])
 
   return { references: enabled ? current.references : null, status: enabled ? current.status : 'loading', reload }
 }

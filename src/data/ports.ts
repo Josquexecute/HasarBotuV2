@@ -13,6 +13,7 @@ export interface CasePageQuery {
   readonly caseType?: 'traffic' | 'casco' | 'unclassified'
   readonly stage?: string
   readonly responsibleUserId?: string
+  readonly insurerId?: string
   readonly serviceId?: string
   readonly serviceName?: string
   readonly followUpFrom?: string
@@ -88,6 +89,7 @@ export interface CaseReferenceDataPort {
 
 export interface ServiceReferenceQuery {
   readonly includeUnlinkedNames?: boolean
+  readonly includeUsedInsurers?: boolean
   readonly insurerId?: string
   readonly evaluationDate?: string
   readonly dateSource?: 'loss_date' | 'policy_date'

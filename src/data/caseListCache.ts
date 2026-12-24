@@ -9,6 +9,7 @@ export interface CaseListView {
   readonly stageFilter: string
   readonly statusFilter: string
   readonly assigneeFilter: string
+  readonly insurerFilter: string
   readonly serviceFilter: string
   readonly sortKey: SortKey
   readonly direction: 'asc' | 'desc'

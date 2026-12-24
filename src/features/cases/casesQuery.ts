@@ -31,6 +31,7 @@ export interface CasesFilterState {
   readonly stageFilter: 'Tümü' | CaseStage
   readonly statusFilter: CaseStatusFilter
   readonly responsibleUserId: 'Tümü' | string
+  readonly insurerId: string
   readonly serviceId: 'Tümü' | string
   readonly followUpFilter: FollowUpFilter
   readonly sortKey: CaseSortKey
@@ -107,6 +108,7 @@ export function buildCasesPageQuery(
     ...(state.typeFilter === 'Tümü' ? {} : { caseType: CASE_TYPE_CODES[state.typeFilter] }),
     ...(state.stageFilter === 'Tümü' ? {} : { stage: STAGE_CODES[state.stageFilter] }),
     ...(state.responsibleUserId === 'Tümü' ? {} : { responsibleUserId: state.responsibleUserId }),
+    ...(state.insurerId === 'Tümü' ? {} : { insurerId: state.insurerId }),
     ...(state.serviceId === 'Tümü' ? {} : state.serviceId.startsWith('name:') ? { serviceName: state.serviceId.slice(5) } : { serviceId: state.serviceId }),
     ...(from === undefined ? {} : { followUpFrom: from }),
     ...(to === undefined ? {} : { followUpTo: to }),
@@ -135,6 +137,7 @@ export function filterIdentity(state: CasesFilterState): string {
     state.stageFilter,
     state.statusFilter,
     state.responsibleUserId,
+    state.insurerId,
     state.serviceId,
     state.followUpFilter,
     state.sortKey,

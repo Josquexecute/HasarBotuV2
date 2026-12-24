@@ -7,6 +7,7 @@ import { uuidv7 } from '@hasarbotu/database'
 import { createAuditService } from '../audit/service.js'
 import { enqueueVerifyJob } from '../agent/enqueue.js'
 import { hasPendingPlateCorrection } from './folder-management-store.js'
+import { officeDate, reserveOfficeNumber } from './office-number.js'
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 export const folderRegistrationManifestSchema = z.strictObject({
@@ -120,17 +121,21 @@ export async function applyFolderRegistration(pool: pg.Pool, actor: Actor, plan:
     const fresh = await planFolderRegistration(client, actor.organizationId, plan.manifest)
     if (fresh.planHash !== approvedHash) fail('folder_plan_stale')
     const audit = createAuditService()
-    const year = Number((await client.query("SELECT to_char(now() AT TIME ZONE 'Europe/Istanbul','YYYY') AS office_year")).rows[0].office_year)
+    const year = Number((await officeDate(client)).slice(0, 4))
+    // Batches on different roots could otherwise take multiple insurer counters in opposite orders.
+    if (fresh.entries.length > 1) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`folder-numbering:${actor.organizationId}:${year}`])
+    }
     const caseIds: string[] = []
     for (const [index, folder] of fresh.manifest.folders.entries()) {
       if (fresh.entries[index]!.caseId !== null) continue
       const caseId = uuidv7(), locationId = uuidv7()
-      const sequence = (await client.query(`INSERT INTO office_counters(organization_id,office_year,last_sequence) VALUES($1,$2,1)
-        ON CONFLICT(organization_id,office_year) DO UPDATE SET last_sequence=office_counters.last_sequence+1 RETURNING last_sequence`, [actor.organizationId, year])).rows[0].last_sequence
+      const { plate, insurerId } = fresh.entries[index]!
+      const { sequence, officeNumber } = await reserveOfficeNumber(client, actor.organizationId, year, insurerId)
       await client.query(`INSERT INTO cases(id,organization_id,office_year,office_sequence,office_number,case_type,plate,plate_normalized,
         lifecycle_status,workflow_stage,responsible_user_id,expert_user_id,insurer_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [caseId, actor.organizationId, year, sequence, `${year}/${sequence}`, folder.caseType,
-        fresh.entries[index]!.plate, plateSearchKey(fresh.entries[index]!.plate), folder.physicallyClosed ? 'closed' : 'open', folder.physicallyClosed ? 'closed' : 'new_notification', fresh.manifest.responsibleUserId, fresh.manifest.expertUserId, fresh.entries[index]!.insurerId])
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [caseId, actor.organizationId, year, sequence, officeNumber, folder.caseType,
+        plate, plateSearchKey(plate), folder.physicallyClosed ? 'closed' : 'open', folder.physicallyClosed ? 'closed' : 'new_notification', fresh.manifest.responsibleUserId, fresh.manifest.expertUserId, insurerId])
       await client.query(`INSERT INTO case_locations(id,organization_id,case_id,storage_root_key,relative_path,verification_status,source)
         VALUES($1,$2,$3,$4,$5,'pending','imported')`, [locationId, actor.organizationId, caseId, fresh.manifest.storageRootKey, folder.relativePath])
       await client.query(`INSERT INTO case_location_history(id,organization_id,case_id,storage_root_key,relative_path,verification_status,source,changed_by_user_id,request_id)
@@ -142,7 +147,7 @@ export async function applyFolderRegistration(pool: pg.Pool, actor: Actor, plan:
       await enqueueVerifyJob(client, { organizationId: actor.organizationId, type: 'verify_case_location', targetType: 'case_location', targetId: locationId, targetVersion: 1,
         payload: { storageRootKey: fresh.manifest.storageRootKey, relativePath: folder.relativePath, kind: 'directory', declaredHash: null, declaredSize: null } })
       await audit.record(client, { ...actor, action: 'case.created', entityType: 'case', entityId: caseId,
-        details: { source: 'folder_registration', sourceFolderId: folder.sourceFolderId, planDigest: approvedHash,
+        details: { source: 'folder_registration', sourceFolderId: folder.sourceFolderId, planDigest: approvedHash, officeCaseNumber: officeNumber, insurerId,
           historicalPayloadAvailable: folder.historicalPayloadAvailable ?? false, observedLifecycleStatus: folder.physicallyClosed ? 'closed' : 'open' } })
       await audit.record(client, { ...actor, action: 'case.location_assigned', entityType: 'case', entityId: caseId,
         details: { storageRootKey: fresh.manifest.storageRootKey, relativePath: folder.relativePath, verificationStatus: 'pending', source: 'imported', toVersion: 1 } })

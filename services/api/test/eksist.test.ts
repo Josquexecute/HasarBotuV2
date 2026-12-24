@@ -2,13 +2,15 @@ import { access, mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import type pg from 'pg'
 import {
   AGENTS_ROUTE,
   AUTH_LOGIN_ROUTE,
+  localDateSchema,
 } from '@hasarbotu/contracts'
+import * as numbering from '../src/cases/office-number.js'
 import {
   assertTestDatabaseUrl,
   closeDatabasePool,
@@ -369,6 +371,32 @@ describeDb('case workspace provisioning (gerçek PostgreSQL + sentetik geçici f
     expect(processed).toBe(true)
     for (const directory of provisioning.requiredSubdirectories) await access(join(root, provisioning.relativePath, directory))
     expect((await app.inject({ url: '/api/v1/cases?search=BAB1234', headers: { cookie: cookieA } })).body).toContain(item.id)
+  })
+
+  it('numbers an Eksist case from its verified insurer before insertion and rolls back failed provisioning', async () => {
+    const date = vi.spyOn(numbering, 'officeDate').mockResolvedValue(localDateSchema.parse('2027-01-02'))
+    try {
+      const src = await source('Talep İşlem Ref No: AUTO27\nPlaka: 034 - NR2711\nSigorta Şirketi: Doğa Test Sigorta')
+      const input = { ...manual, case: { ...manual.case, plate: '34 NR 2711', insurerId: uuidv7() }, source: { id: src.id, reference: 'AUTO27' } }
+      const before = async () => (await pool.query('SELECT last_sequence FROM office_counters WHERE organization_id=$1 AND office_year=2027', [orgA])).rows
+      const unassigned = await before()
+      expect((await quick({ ...input, storageRootKey: 'missing-root' })).statusCode).toBe(400)
+      const key = uuidv7()
+      const [created, replay] = await Promise.all([quick(input, key), quick(input, key)])
+      expect(created.statusCode).toBe(202)
+      const item = created.json().case
+      expect([created.json().duplicate, replay.json().duplicate]).toEqual([false, false])
+      expect(replay.json().case.id).toBe(item.id)
+      expect(item).toMatchObject({ officeCaseNumber: '2027/1', eksist: { insurerName: 'Doğa Test Sigorta' } })
+      expect(item.insurerId).not.toBe(input.case.insurerId)
+      expect((await quick(input, key)).json().case.id).toBe(item.id)
+      expect((await quick(input)).json().duplicate).toBe(true)
+      const stored = await pool.query("SELECT response_body->'case' AS item FROM idempotency_keys WHERE case_id=$1 AND scope='cases.quick-create'", [item.id])
+      expect(stored.rows[0].item).toMatchObject({ insurerId: item.insurerId, officeCaseNumber: '2027/1' })
+      expect(await before()).toEqual(unassigned)
+      const second = await quick({ ...manual, case: { ...manual.case, plate: '34 NR 2712', insurerId: item.insurerId } })
+      expect(second.json().case).toMatchObject({ insurerId: item.insurerId, officeCaseNumber: '2027/2' })
+    } finally { date.mockRestore() }
   })
 
 })

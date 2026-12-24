@@ -12,13 +12,15 @@ import {
 } from '@hasarbotu/contracts'
 import { loadServiceProfiles } from '../service-agreements/service.js'
 
-/** Organization-kapsamli, yalniz aktif katalog sorgulari. */
+/** Organization-scoped catalog. Only case filters include former insurers. */
 export function createReferenceStore(pool: pg.Pool) {
   return {
-    async insurers(organizationId: string): Promise<InsurersReferenceResponse> {
+    async insurers(organizationId: string, includeUsed = false): Promise<InsurersReferenceResponse> {
       const result = await pool.query(
-        'SELECT id, name FROM insurers WHERE organization_id = $1 AND is_active = true ORDER BY name, id',
-        [organizationId],
+        `SELECT id, name FROM insurers i WHERE organization_id=$1 AND (is_active OR ($2 AND EXISTS (
+          SELECT 1 FROM cases c WHERE c.organization_id=i.organization_id AND c.insurer_id=i.id AND NOT c.is_archived
+        ))) ORDER BY name, id`,
+        [organizationId, includeUsed],
       )
       return insurersReferenceResponseSchema.parse({ items: result.rows })
     },

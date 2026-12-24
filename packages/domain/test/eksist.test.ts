@@ -34,6 +34,7 @@ describe('Eksist shared mapping', () => {
   })
   it('matches canonical names only when unique', () => {
     expect(matchEksistReference('ALLİANZ SİGORTA ANONİM ŞİRKETİ', [{ id: '1', name: 'Allianz Sigorta A.Ş.' }], true)).toBe('1')
+    expect(matchEksistReference('ANADOLU SİGORTA', [{ id: '2', name: 'Anadolu Anonim Türk Sigorta Şirketi' }], true)).toBe('2')
     expect(matchEksistReference('Ali Taş', [{ id: '1', name: 'Ali T' }])).toBeNull()
     expect(matchEksistReference('Ali', [{ id: '1', name: 'Ali' }, { id: '2', name: 'ALİ' }])).toBeNull()
     expect(matchEksistReference('Ali Veli', [{ id: '1', name: 'Ali' }])).toBeNull()

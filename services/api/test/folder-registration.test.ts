@@ -4,7 +4,8 @@ import { assertTestDatabaseUrl, closeDatabasePool, createDatabasePool, runMigrat
 import { applyFolderRegistration, planFolderRegistration, type FolderRegistrationManifest } from '../src/cases/folder-registration.js'
 import { createCasesStore } from '../src/cases/store.js'
 import { createCasesWriteStore } from '../src/cases/write-store.js'
-import { casesQuerySchema } from '@hasarbotu/contracts'
+import { casesQuerySchema, localDateSchema } from '@hasarbotu/contracts'
+import * as numbering from '../src/cases/office-number.js'
 import { evaluateCaseDocumentRequirements } from '../src/document-requirements/evaluation.js'
 import { planFolderLocationReconciliation, applyFolderLocationReconciliation, type FolderLocationReconciliation } from '../src/cases/folder-location-reconciliation.js'
 import { planSourceFolderRelocation, applySourceFolderRelocation, readTrackedFolderIdentity, type SourceFolderRelocation } from '../src/cases/source-folder-relocation.js'
@@ -101,6 +102,25 @@ describeDb('sidecarless physical folder registration', () => {
     expect(await registerAutomaticFolders(pool, policy, [{ ...folder, sourceFolderId: '90000' }], verify)).toMatchObject({ created: 0, existing: 0, deferred: 1,
       issues: [{ code: 'folder_location_identity_unproven' }] })
     expect(await counts()).toEqual(registered)
+  })
+  it('assigns separate office numbers to matched insurers within one approved folder batch', async () => {
+    const a = uuidv7(), b = uuidv7()
+    await pool.query("INSERT INTO insurers(id,organization_id,name) VALUES($1,$3,'Mercan Sigorta A.Ş.'),($2,$3,'Sedef Sigorta A.Ş.')", [a,b,org])
+    const batch = manifest()
+    batch.folders = ['MERCAN', 'SEDEF', 'MERCAN', ''].map((name, i) => ({ ...manifest().folders[0]!,
+      relativePath: `2027/OCAK 2027/34SRA27${i}${name ? '-' + name : ''}` }))
+    const date = vi.spyOn(numbering, 'officeDate').mockResolvedValue(localDateSchema.parse('2027-01-03'))
+    try {
+      const plan = await planFolderRegistration(pool, org, batch)
+      const applied = await applyFolderRegistration(pool, actor(), plan, plan.planHash, async () => {})
+      expect(applied.created).toBe(4)
+      const rows = (await pool.query('SELECT insurer_id,office_number FROM cases WHERE id=ANY($1::uuid[]) ORDER BY plate_normalized', [applied.caseIds])).rows
+      expect(rows).toEqual([
+        { insurer_id: a, office_number: '2027/1' }, { insurer_id: b, office_number: '2027/1' },
+        { insurer_id: a, office_number: '2027/2' }, { insurer_id: null, office_number: expect.stringMatching(/^2027\//) },
+      ])
+      expect((await applyFolderRegistration(pool, actor(), plan, plan.planHash, async () => {})).alreadyApplied).toBe(true)
+    } finally { date.mockRestore() }
   })
   it('uses source identity rather than plate and serializes concurrent automatic retries', async () => {
     const first = observation(), policy = automaticPolicy()

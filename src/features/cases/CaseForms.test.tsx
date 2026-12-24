@@ -316,8 +316,18 @@ describe('CaseEditModal optimistic locking akışı', () => {
     await screen.findByRole('option',{ name: 'Güven Sigorta' })
     await user.selectOptions(screen.getByLabelText('Dosya türü'),'casco')
     await user.selectOptions(screen.getByLabelText('Sigorta şirketi'),'insurer-1')
+    expect(screen.queryByText(/geçmişte kalacak/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button',{ name: 'Değişiklikleri Kaydet' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith('case-created',{ expectedVersion: 1,caseType: 'casco',insurerId: 'insurer-1' }))
+  })
+  it('shows the change of series only while a different insurer is selected from 2027 onwards', async () => {
+    renderEdit(commandPort(), { item: record({ officeNumber: '2027/4' }) })
+    const user = userEvent.setup()
+    await screen.findByRole('option', { name: 'Güven Sigorta' })
+    await user.selectOptions(screen.getByLabelText('Sigorta şirketi'), 'insurer-1')
+    expect(screen.getByText(/geçmişte kalacak/)).toHaveTextContent('2027/4 geçmişte kalacak ve tekrar kullanılmayacak')
+    await user.selectOptions(screen.getByLabelText('Sigorta şirketi'), '')
+    expect(screen.queryByText(/geçmişte kalacak/)).not.toBeInTheDocument()
   })
 
   it('stale expectedVersion 409 çatışmasını açıklar ve yeniden yükleme sunar', async () => {

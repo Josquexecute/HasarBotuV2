@@ -8,13 +8,20 @@ describe('physical plate folder annotations', () => {
     expect(parseSourcePlateFolderName(name)?.plate).toBe('34 ABC 123')
   })
   it('matches the insurer annotation without merging cases by plate', () => {
-    const insurers = [{ id: 'axa', name: 'AXA Sigorta' }, { id: 'allianz', name: 'Allianz Sigorta' }]
+    const insurers = [{ id: 'axa', name: 'AXA Sigorta A.Ş.' }, { id: 'allianz', name: 'Allianz Sigorta AŞ' }]
     expect(matchSourceFolderInsurer('34ABC123-AXA SİGORTA', insurers)?.id).toBe('axa')
     expect(matchSourceFolderInsurer('34ABC123 ALLIANZ', insurers)?.id).toBe('allianz')
     expect(matchSourceFolderInsurer('34ABC123 AXA ALLIANZ', insurers)).toBeNull()
     expect(matchSourceFolderInsurer('34ABC123 MAKSAT', insurers)).toBeNull()
     expect(matchSourceFolderInsurer('AXA SİGORTA - 123456 - 34ABC123 GİRİŞ YAPILDI', insurers)?.id).toBe('axa')
     expect(matchSourceFolderInsurer('AXA SİGORTA ALLIANZ - 123456 - 34ABC123', insurers)).toBeNull()
+    expect(matchSourceFolderInsurer('34ABC123-AXA', [...insurers, { id: 'another', name: 'AXA Sigorta' }])).toBeNull()
+    const overlapping = [{ id: 'base', name: 'HDI Sigorta A.Ş.' }, { id: 'other', name: 'HDI Katılım Sigorta A.Ş.' }]
+    expect(matchSourceFolderInsurer('34ABC123-HDI KATILIM', overlapping)?.id).toBe('other')
+    expect(matchSourceFolderInsurer('34ABC123-HDI', overlapping)?.id).toBe('base')
+    expect(matchSourceFolderInsurer('ANADOLU SİGORTA - 123456 - 34ABC123', [
+      { id: 'anadolu', name: 'Anadolu Anonim Türk Sigorta Şirketi' },
+    ])?.id).toBe('anadolu')
   })
   it.each([
     'ANADOLU SİGORTA - 123456-1 - 34 ABC 123 GİRİŞ YAPILDI',

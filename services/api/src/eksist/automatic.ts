@@ -1,25 +1,47 @@
 import type pg from 'pg'
-import { eksistCaseDataSchema, type CaseListItem, type EksistCaseData } from '@hasarbotu/contracts'
+import { eksistCaseDataSchema, type CaseListItem, type EksistCaseData, type QuickCaseCreate } from '@hasarbotu/contracts'
 import { eksistKey, getEksistFieldValues, matchEksistReference, parseEksist } from '@hasarbotu/domain'
 import { uuidv7 } from '@hasarbotu/database'
 import { ReferenceCheckError } from '../cases/write-store.js'
-import { saveServiceContact, selectServiceContact } from '../cases/service-contact.js'
+import { selectServiceContact } from '../cases/service-contact.js'
+
+export class ExistingSource extends Error {
+  constructor(readonly caseId: string) { super('existing_source') }
+}
 
 /** Reparse the stored original, never trust browser-supplied names or vehicle fields. */
-export async function applyEksistSource(client: pg.PoolClient, organizationId: string, caseId: string, sourceId: string, text: string, actorUserId: string, serviceRevision?: { name: string }, review?: { method: string; expertReview?: { name: string; confirmed: true }; insurerReview?: { name: string; confirmed: true } }): Promise<EksistCaseData> {
+export async function prepareEksistSource(client: pg.PoolClient, organizationId: string, source: NonNullable<QuickCaseCreate['source']>): Promise<{
+  snapshot: EksistCaseData
+  text: string
+  extracted: ReturnType<typeof parseEksist>
+  fields: { insurerId: string; expertUserId: string | undefined; serviceId: string | undefined; notificationFormNumber: string }
+}> {
+  const { id: sourceId, serviceRevision } = source
+  const reference = source.reference.toUpperCase()
+  // Lock both identities before issuing a number, including when the same source is uploaded again.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`eksist:${organizationId}:${reference}`])
+  const selected = await client.query<{ case_id: string | null; source_hash: string; raw_text: string; extraction_method: string }>(
+    'SELECT case_id,source_hash,raw_text,extraction_method FROM eksist_sources WHERE organization_id=$1 AND id::text=$2 FOR UPDATE', [organizationId, sourceId])
+  const row = selected.rows[0]
+  if (!row) throw new ReferenceCheckError('source.id')
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`eksist-hash:${organizationId}:${row.source_hash}`])
+  const previous = await client.query<{ case_id: string }>('SELECT case_id FROM eksist_sources WHERE organization_id=$1 AND (request_reference=$2 OR source_hash=$3) AND case_id IS NOT NULL', [organizationId, reference, row.source_hash])
+  const existing = row.case_id ?? previous.rows[0]?.case_id
+  if (existing) throw new ExistingSource(existing)
+  const text = row.raw_text
   const data = parseEksist(text)
-  if (review?.insurerReview) {
-    const selected = getEksistFieldValues(text, 'Sigorta Şirketi').find(name => name === review.insurerReview!.name)
-    if (!selected || !review.insurerReview.confirmed) throw new ReferenceCheckError('insurerId', 'eksist_source_conflict')
-    data.insurer = selected
+  if (source.insurerReview) {
+    const name = getEksistFieldValues(text, 'Sigorta Şirketi').find(name => name === source.insurerReview!.name)
+    if (!name || !source.insurerReview.confirmed) throw new ReferenceCheckError('insurerId', 'eksist_source_conflict')
+    data.insurer = name
     data.conflicts = data.conflicts.filter(field => field !== 'sigortasirketi')
   }
   // Turkish I/İ cannot be inferred from OCR text. Keep the original as evidence
   // and require a source-checked name; never silently replace identity letters.
-  if (review?.method === 'ocr') {
-    if (!review.expertReview?.confirmed) throw new ReferenceCheckError('expertUserId', 'eksist_expert_review_required')
-    data.expert = review.expertReview.name
-  } else if (review?.expertReview) throw new ReferenceCheckError('expertUserId', 'eksist_expert_review_not_allowed')
+  if (row.extraction_method === 'ocr') {
+    if (!source.expertReview?.confirmed) throw new ReferenceCheckError('expertUserId', 'eksist_expert_review_required')
+    data.expert = source.expertReview.name
+  } else if (source.expertReview) throw new ReferenceCheckError('expertUserId', 'eksist_expert_review_not_allowed')
   for (const [field, value] of Object.entries({ insurerId: data.insurer, expertUserId: data.expert, notificationFormNumber: data.assignmentDate })) {
     if (!value) throw new ReferenceCheckError(field, 'eksist_source_required')
   }
@@ -45,9 +67,15 @@ export async function applyEksistSource(client: pg.PoolClient, organizationId: s
   const experts = await client.query<{ id: string; name: string }>(`SELECT u.id,u.display_name AS name FROM users u WHERE u.organization_id=$1 AND u.status='active' AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.code='expert')`, [organizationId])
   const nameKey = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR')
   const matchedExperts = experts.rows.filter(expert => nameKey(expert.name) === nameKey(data.expert))
-  await client.query('UPDATE cases SET notification_form_number=$3,insurer_id=$4,expert_user_id=$5,service_center_id=$6 WHERE organization_id=$1 AND id=$2', [organizationId, caseId, snapshot.assignmentDateText, insurerId, matchedExperts.length === 1 ? matchedExperts[0]!.id : null, snapshot.serviceName ? await selectServiceContact(client, organizationId, { name: snapshot.serviceName }) : null])
-  await saveServiceContact(client, organizationId, caseId, actorUserId, undefined, { text, name: snapshot.serviceName, revised: snapshot.serviceRevised })
-  return snapshot
+  const serviceId = snapshot.serviceName ? await selectServiceContact(client, organizationId, { name: snapshot.serviceName }) : null
+  return {
+    snapshot, text, extracted: data,
+    fields: {
+      notificationFormNumber: snapshot.assignmentDateText, insurerId,
+      expertUserId: matchedExperts.length === 1 ? matchedExperts[0]!.id : undefined,
+      serviceId: serviceId ?? undefined,
+    },
+  }
 }
 
 /** Batched opt-in enrichment keeps existing strict read clients compatible. */

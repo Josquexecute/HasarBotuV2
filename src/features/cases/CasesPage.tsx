@@ -204,7 +204,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
 } = {}) {
   // API modunda bütün liste ÇEKİLMEZ; yalnız mock prototipi bu hook'u kullanır.
   const { cases, source } = useCases({ enabled: getConfiguredDataSource() !== 'api' })
-  const referenceData = useCaseReferences(referencePort, { includeUnlinkedNames: true }, source === 'api')
+  const referenceData = useCaseReferences(referencePort, { includeUnlinkedNames: true, includeUsedInsurers: true }, source === 'api')
   const session = useSession()
   const location = useLocation()
   const openCase = useOpenListedCase()
@@ -233,6 +233,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
   const [stageFilter, setStageFilter] = useState(saved?.view?.stageFilter ?? 'Tümü')
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') === 'closed' ? 'Kapalı' : saved?.view?.statusFilter ?? 'Açık')
   const [assigneeFilter, setAssigneeFilter] = useState(saved?.view?.assigneeFilter ?? 'Tümü')
+  const [insurerFilter, setInsurerFilter] = useState(saved?.view?.insurerFilter ?? 'Tümü')
   const [serviceFilter, setServiceFilter] = useState(saved?.view?.serviceFilter ?? 'Tümü')
   const followUpFilter = 'Tümü'
   const [sortKey, setSortKey] = useState<SortKey>(saved?.view?.sortKey ?? 'lastAction')
@@ -255,6 +256,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
     stageFilter: stageFilter as CasesFilterState['stageFilter'],
     statusFilter: statusFilter as CasesFilterState['statusFilter'],
     responsibleUserId: assigneeFilter,
+    insurerId: insurerFilter,
     serviceId: serviceFilter,
     followUpFilter: followUpFilter as CasesFilterState['followUpFilter'],
     // Sunucuda sıralanamayan sütunlar API modunda tıklanabilir değildir;
@@ -262,7 +264,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
     sortKey: isServerSortKey(sortKey) ? sortKey : 'lastAction',
     direction,
     page: 1,
-  }), [assigneeFilter, direction, followUpFilter, query, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
+  }), [assigneeFilter, direction, followUpFilter, insurerFilter, query, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
   const serverQuery = useMemo(
     () => buildCasesPageQuery(filterState, today),
     [filterState, today],
@@ -298,10 +300,10 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
   }, [hasMore, loadMore, moreStatus, pageStatus, source])
   useEffect(() => {
     cache.write({ scope, port: casesPort, queryKey: list.queryKey, query: serverQuery, pages: list.pages, view: {
-      queryParam, query, typeFilter, stageFilter, statusFilter, assigneeFilter, serviceFilter, sortKey, direction,
+      queryParam, query, typeFilter, stageFilter, statusFilter, assigneeFilter, insurerFilter, serviceFilter, sortKey, direction,
       filtersOpen, detailOpen, selectedId, scrollTop: scrollArea.current?.scrollTop ?? 0, scrollLeft: scrollArea.current?.scrollLeft ?? 0,
     } })
-  }, [assigneeFilter, cache, casesPort, detailOpen, direction, filtersOpen, list.pages, list.queryKey, query, queryParam, scope, selectedId, serverQuery, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
+  }, [assigneeFilter, cache, casesPort, detailOpen, direction, filtersOpen, insurerFilter, list.pages, list.queryKey, query, queryParam, scope, selectedId, serverQuery, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
 
   const mockFilteredCases = useMemo(() => {
     const result = cases.filter((item) => {
@@ -325,9 +327,10 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
       const matchesStage = stageFilter === 'Tümü' || item.stage === stageFilter
       const matchesStatus = statusFilter === 'Kapalı' ? item.status === 'Kapalı' : item.status !== 'Kapalı'
       const matchesAssignee = assigneeFilter === 'Tümü' || item.assignee === assigneeFilter
+      const matchesInsurer = insurerFilter === 'Tümü' || item.company === insurerFilter
       const matchesService = serviceFilter === 'Tümü' || item.service === serviceFilter
       const matchesFollowUp = followUpFilter === 'Tümü' || item.followUpTone === followUpFilter
-      return matchesQuery && matchesType && matchesStage && matchesStatus && matchesAssignee && matchesService && matchesFollowUp
+      return matchesQuery && matchesType && matchesStage && matchesStatus && matchesAssignee && matchesInsurer && matchesService && matchesFollowUp
     })
 
     return [...result].sort((a, b) => {
@@ -338,7 +341,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
         : String(aValue).localeCompare(String(bValue), 'tr')
       return direction === 'asc' ? comparison : -comparison
     })
-  }, [assigneeFilter, cases, direction, followUpFilter, query, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
+  }, [assigneeFilter, cases, direction, followUpFilter, insurerFilter, query, serviceFilter, sortKey, stageFilter, statusFilter, typeFilter])
 
   /** Loaded batches stay visible while the next one is being fetched. */
   const visibleCases = useMemo(
@@ -353,7 +356,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
 
   const selectedCase = visibleCases.find((item) => item.caseId === selectedId) ?? visibleCases[0]
   const activateCase = useActiveCase(selectedCase, source)
-  const hasFilters = query !== '' || typeFilter !== 'Tümü' || stageFilter !== 'Tümü' || statusFilter !== 'Açık' || assigneeFilter !== 'Tümü' || serviceFilter !== 'Tümü'
+  const hasFilters = query !== '' || typeFilter !== 'Tümü' || stageFilter !== 'Tümü' || statusFilter !== 'Açık' || assigneeFilter !== 'Tümü' || insurerFilter !== 'Tümü' || serviceFilter !== 'Tümü'
 
   // The alert hook splits the loaded IDs into API-sized groups.
   const alertCaseIds = useMemo(
@@ -374,6 +377,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
     setStageFilter('Tümü')
     setStatusFilter('Açık')
     setAssigneeFilter('Tümü')
+    setInsurerFilter('Tümü')
     setServiceFilter('Tümü')
     setSearchParams({})
   }
@@ -439,6 +443,8 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
           <label className="select-field"><span className="select-field__label">Durum</span><select aria-label="Dosya durumu" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>Açık</option><option>Kapalı</option></select><ChevronDown size={14} /></label>
           {source === 'api' ? (
             <CaseReferenceFilters
+              insurerId={insurerFilter}
+              onInsurerChange={setInsurerFilter}
               responsibleUserId={assigneeFilter}
               serviceId={serviceFilter}
               onResponsibleChange={setAssigneeFilter}
@@ -448,6 +454,7 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
             />
           ) : (
             <>
+              <label className="select-field"><span className="select-field__label">Şirket</span><select aria-label="Sigorta şirketi" value={insurerFilter} onChange={(event) => setInsurerFilter(event.target.value)}><option>Tümü</option>{Array.from(new Set(cases.map(item => item.company))).sort((a,b) => a.localeCompare(b, 'tr')).map(company => <option key={company} value={company}>{company === '—' ? 'Şirketi belirtilmemiş' : company}</option>)}</select><ChevronDown size={14} /></label>
               <label className="select-field"><span className="select-field__label">Sorumlu</span><select aria-label="Dosya sorumlusu" value={assigneeFilter} onChange={(event) => setAssigneeFilter(event.target.value)}><option>Tümü</option>{Array.from(new Set(cases.map((item) => item.assignee))).map((assignee) => <option key={assignee}>{assignee}</option>)}</select><ChevronDown size={14} /></label>
               <label className="select-field"><span className="select-field__label">Servis</span><select aria-label="Dosya servisi" value={serviceFilter} onChange={(event) => setServiceFilter(event.target.value)}><option>Tümü</option>{Array.from(new Set(cases.map((item) => item.service))).map((service) => <option key={service}>{service}</option>)}</select><ChevronDown size={14} /></label>
             </>

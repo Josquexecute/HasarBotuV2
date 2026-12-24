@@ -240,7 +240,7 @@ function CaseDetail() {
     status: dataStatus,
     reload: reloadCase,
   } = useCase(caseId ?? '')
-  const referenceData = useCaseReferences(undefined, {}, source === 'api')
+  const referenceData = useCaseReferences(undefined, { includeUsedInsurers: true }, source === 'api')
   const navigate = useNavigate()
   const location = useLocation()
   const session = useSession()
@@ -362,7 +362,7 @@ function CaseDetail() {
       {creationResult?.caseId === item.caseId && (
         <div className="case-created-banner" role="status">
           <CheckCircle2 size={17} />
-          <span><strong>Dosya oluşturuldu.</strong> {creationResult.officeNumber}</span>
+          <span><strong>Dosya oluşturuldu.</strong> {item.officeNumber}</span>
         </div>
       )}
 
@@ -518,9 +518,14 @@ function CaseDetail() {
             setPrototypeNotice('Çakışma sonrası güncel veri sunucudan yükleniyor.')
           }}
           onUpdated={(updated) => {
-            setCaseOverride(updated)
             setEditModalOpen(false)
-            setPrototypeNotice(`Değişiklik kaydedildi · yeni sürüm ${updated.version ?? '—'}`)
+            if (updated.insurerId !== item.insurerId) {
+              reloadCase()
+              setPrototypeNotice(`Şirket güncellendi · Ofis dosya numarası ${updated.officeNumber}`)
+            } else {
+              setCaseOverride({ ...updated, numberHistory: item.numberHistory })
+              setPrototypeNotice(`Değişiklik kaydedildi · yeni sürüm ${updated.version ?? '—'}`)
+            }
           }}
         />
       )}

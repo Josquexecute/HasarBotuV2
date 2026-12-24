@@ -1,4 +1,4 @@
-import type { CaseListItem, CaseLegacyReferences } from '@hasarbotu/contracts'
+import type { CaseDetail, CaseLegacyReferences } from '@hasarbotu/contracts'
 import { CASE_STAGE_LABELS as STAGE_LABELS } from './caseStages'
 import { toOfficeDate } from '@hasarbotu/domain'
 import type { CaseRecord, CaseStatus, CaseType } from '../types/case'
@@ -40,7 +40,7 @@ export function deriveStatus(
 }
 
 export function mapCaseDtoToRecord(
-  dto: CaseListItem & { readonly legacyReferences?: CaseLegacyReferences },
+  dto: CaseDetail & { readonly legacyReferences?: CaseLegacyReferences },
   today: Date = new Date(),
 ): CaseRecord {
   const { followUp, followUpTone } = deriveFollowUp(dto.followUpDate, today)
@@ -50,6 +50,7 @@ export function mapCaseDtoToRecord(
     plate: dto.plate,
     transmission: dto.transmission ?? 'unknown',
     officeNumber: dto.officeCaseNumber,
+    ...(dto.numberHistory === undefined ? {} : { numberHistory: dto.numberHistory }),
     noticeNumber: dto.notificationFormNumber ?? '—',
     claimNumber: dto.insurerClaimNumber ?? '—',
     company: dto.eksist?.insurerName ?? '—',
@@ -168,6 +169,7 @@ export function createHttpCasesAdapter(options: HttpCasesAdapterOptions = {}): C
       if (query.caseType !== undefined) search.set('caseType', query.caseType)
       if (query.stage !== undefined) search.set('stage', query.stage)
       if (query.responsibleUserId !== undefined) search.set('responsibleUserId', query.responsibleUserId)
+      if (query.insurerId !== undefined) search.set('insurerId', query.insurerId)
       if (query.serviceId !== undefined) search.set('serviceId', query.serviceId)
       if (query.serviceName !== undefined) search.set('serviceName', query.serviceName)
       if (query.followUpFrom !== undefined) search.set('followUpFrom', query.followUpFrom)
@@ -195,7 +197,7 @@ export function createHttpCasesAdapter(options: HttpCasesAdapterOptions = {}): C
     async getCase(caseId: string): Promise<CaseRecord> {
       const { caseDetailWithLegacyReferencesResponseSchema } = await import('@hasarbotu/contracts')
       const parsed = caseDetailWithLegacyReferencesResponseSchema.safeParse(
-        await requestJson(`/api/v1/cases/${encodeURIComponent(caseId)}?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true`),
+        await requestJson(`/api/v1/cases/${encodeURIComponent(caseId)}?includeLegacyReferences=true&includeEksist=true&includeServiceDetails=true&includeNumberHistory=true`),
       )
       if (!parsed.success) throw new HttpCasesError('unavailable', 'case detail response is invalid')
       return mapCaseDtoToRecord(parsed.data.case)

@@ -79,6 +79,7 @@ export {
   MAX_REFERENCE_NUMBER_LENGTH,
   MIN_OFFICE_CASE_YEAR,
   createOfficeCaseNumber,
+  INSURER_NUMBERING_YEAR,
   formatOfficeCaseNumber,
   parseInsurerClaimNumber,
   parseNotificationFormNumber,

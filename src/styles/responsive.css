@@ -125,6 +125,8 @@ select, input, textarea { accent-color: var(--accent); }
 }
 
 @media (max-width: 600px) {
+  .cases-page .filterbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cases-page .filterbar__search, .cases-page .filterbar__status { grid-column: 1 / -1; }
   .page-heading { flex-wrap: wrap; gap: 8px; padding: 12px; }
   .page-heading h1 { font-size: 19px; }
   .page-heading p { margin-block: 4px; }

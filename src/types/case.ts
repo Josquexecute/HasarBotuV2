@@ -26,6 +26,7 @@ export interface CaseRecord {
   caseId: string
   plate: string
   officeNumber: string
+  numberHistory?: import('@hasarbotu/contracts').CaseDetail['numberHistory']
   noticeNumber: string
   claimNumber: string
   company: string

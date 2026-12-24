@@ -92,6 +92,9 @@ export function registerCasesRoutes(app: FastifyInstance, options: CasesRoutesOp
     }
     if (parsedQuery.data.includeEksist === 'true') detail = (await withEksistData(options.pool, session.user.organizationId, [detail]))[0]!
     if (parsedQuery.data.includeServiceDetails === 'true') detail = (await withServiceContacts(options.pool, session.user.organizationId, [detail]))[0]!
+    if (parsedQuery.data.includeNumberHistory === 'true') {
+      detail.numberHistory = await casesStore.findNumberHistory(session.user.organizationId, detail.id)
+    }
     if (parsedQuery.data.includeLegacyReferences === 'true') {
       const legacyReferences = await casesStore.findLegacyReferences(session.user.organizationId, parsed.data.caseId)
       return caseDetailWithLegacyReferencesResponseSchema.parse({ case: { ...detail, legacyReferences } })

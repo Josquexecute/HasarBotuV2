@@ -3,13 +3,14 @@ import {
   caseLegacyReferencesSchema,
   caseDetailSchema,
   caseListItemSchema,
+  utcDateTimeSchema,
   type CaseLegacyReferences,
   type CaseDetail,
   type CaseListItem,
   type CasesQuery,
   type ServiceReference,
 } from '@hasarbotu/contracts'
-import { getSearchTokens, LEGACY_CASE_STAGES, normalizeV1ResolutionName, parsePlateNumber, plateSearchKey } from '@hasarbotu/domain'
+import { getSearchTokens, INSURER_NUMBERING_YEAR, LEGACY_CASE_STAGES, normalizeV1ResolutionName, parseOfficeCaseNumber, parsePlateNumber, plateSearchKey } from '@hasarbotu/domain'
 import { loadServiceProfiles } from '../service-agreements/service.js'
 
 /**
@@ -21,6 +22,7 @@ import { loadServiceProfiles } from '../service-agreements/service.js'
 export interface CaseRow {
   id: string
   case_type: 'traffic' | 'casco' | null
+  office_year: number
   office_number: string
   notification_form_number: string | null
   insurer_claim_number: string | null
@@ -84,7 +86,7 @@ const SORT_COLUMNS: Record<CasesQuery['sortBy'], string> = {
 }
 
 export const SELECT_FIELDS = `
-  id, case_type, office_number, notification_form_number, insurer_claim_number,
+  id, case_type, office_year, office_number, notification_form_number, insurer_claim_number,
   plate, transmission, lifecycle_status, workflow_stage, responsible_user_id, expert_user_id, service_center_id,
   insurer_id, follow_up_date, loss_date, notification_date, last_intervention_at, created_at, updated_at, version
 `
@@ -202,13 +204,26 @@ export function createCasesStore(pool: pg.Pool) {
       if (query.stage !== undefined) add('workflow_stage = ANY(?::text[])',
         query.stage === 'under_repair' ? ['under_repair', ...LEGACY_CASE_STAGES] : [query.stage])
       if (query.responsibleUserId !== undefined) add('responsible_user_id = ?', query.responsibleUserId)
+      if (query.insurerId === 'unassigned') where.push('insurer_id IS NULL')
+      else if (query.insurerId !== undefined) add('insurer_id = (SELECT id FROM insurers WHERE organization_id=$1 AND id::text=?)', query.insurerId)
       if (query.serviceId !== undefined) add('service_center_id = ?', query.serviceId)
       if (query.serviceName !== undefined) add(`service_center_id IS NULL AND EXISTS(SELECT 1 FROM case_service_contacts sc
         WHERE sc.organization_id=cases.organization_id AND sc.case_id=cases.id AND sc.service_center_id IS NULL AND sc.name=?)`, query.serviceName)
       if (query.followUpFrom !== undefined) add('follow_up_date >= ?', query.followUpFrom)
       if (query.followUpTo !== undefined) add('follow_up_date <= ?', query.followUpTo)
 
-      if (query.search !== undefined) {
+      const office = parseOfficeCaseNumber(query.search)
+      if (office.ok && office.value.year >= INSURER_NUMBERING_YEAR) {
+        // A complete number is an exact lookup. Keep external claim and notice numbers searchable too.
+        params.push(query.search!.trim())
+        const number = `$${params.length}`
+        const matches = [`office_number=${number}`, `insurer_claim_number=${number}`, `notification_form_number=${number}`]
+        // Old numbers belong to a different insurer's series. Only use them in a cross-company search.
+        if (query.insurerId === undefined) matches.push(`EXISTS (SELECT 1 FROM audit_events a WHERE a.organization_id=cases.organization_id
+          AND a.resource_type='case' AND a.resource_id=cases.id::text AND a.action='case.updated'
+          AND a.details #>> '{numberChange,previousNumber}'=${number})`)
+        where.push(`(${matches.join(' OR ')})`)
+      } else if (query.search !== undefined) {
         const plate = parsePlateNumber(query.search)
         const searchConditions: string[] = []
         const normalized = (expression: string) => `regexp_replace(translate(lower(normalize(coalesce(${expression},''),NFD)),'ı','i'),'[^a-z0-9]','','g')`
@@ -286,6 +301,16 @@ export function createCasesStore(pool: pg.Pool) {
         operation: 'closure_documents',
       }]).then((items) => items.get(row.id) ?? null)
       return caseDetailSchema.parse(rowToDto(row, profile))
+    },
+
+    async findNumberHistory(organizationId: string, caseId: string): Promise<NonNullable<CaseDetail['numberHistory']>> {
+      const result = await pool.query<{
+        occurred_at: Date
+        change: Omit<NonNullable<CaseDetail['numberHistory']>[number], 'changedAt'>
+      }>(`SELECT occurred_at, details->'numberChange' AS change FROM audit_events
+          WHERE organization_id=$1 AND resource_type='case' AND resource_id=$2 AND action='case.updated'
+            AND details ? 'numberChange' ORDER BY occurred_at DESC, id DESC`, [organizationId, caseId])
+      return result.rows.map(row => ({ ...row.change, changedAt: utcDateTimeSchema.parse(row.occurred_at.toISOString()) }))
     },
 
     async findLegacyReferences(organizationId: string, caseId: string): Promise<CaseLegacyReferences> {

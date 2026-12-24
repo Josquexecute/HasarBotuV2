@@ -25,7 +25,13 @@ export function registerReferenceRoutes(app: FastifyInstance, options: { readonl
       return loader(session.user.organizationId)
     }
 
-  app.get(INSURERS_REFERENCE_ROUTE, withSession((organizationId) => references.insurers(organizationId)))
+  app.get(INSURERS_REFERENCE_ROUTE, async (request, reply) => {
+    const session = await requireSession(authStore, request, reply)
+    if (!session) return
+    const query = z.strictObject({ includeUsed: z.literal('true').optional() }).safeParse(request.query)
+    if (!query.success) return reply.code(400).send(failureBody('validation_error', 'Geçersiz referans sorgusu.', String(request.id)))
+    return references.insurers(session.user.organizationId, query.data.includeUsed === 'true')
+  })
   // Legacy case contacts stay filterable without rewriting production assignments.
   app.get('/api/v1/references/service-contact-names', withSession(async organizationId => {
     const result = await options.pool.query(`SELECT DISTINCT sc.name FROM case_service_contacts sc JOIN cases c

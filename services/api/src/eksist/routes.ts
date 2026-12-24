@@ -14,13 +14,12 @@ import { createAuditService } from '../audit/service.js'
 import { failureBody } from '../errors/failure.js'
 import { extractEksist } from './extract.js'
 import { withTransaction } from '../db/executor.js'
-import { applyEksistSource, withEksistData } from './automatic.js'
+import { ExistingSource, prepareEksistSource, withEksistData } from './automatic.js'
 import { saveServiceContact, withServiceContacts } from '../cases/service-contact.js'
 
 const WRITE_ROLES = ['admin', 'expert', 'case_manager'] as const
 const SCOPE = 'cases.quick-create'
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
-class ExistingSource extends Error { constructor(readonly caseId: string) { super('existing_source') } }
 
 export function registerEksistRoutes(app: FastifyInstance, { pool }: { pool: pg.Pool }): void {
   const auth = createAuthStore(pool), cases = createCasesWriteStore(pool), workspace = createWorkspaceStore(pool), audit = createAuditService()
@@ -80,52 +79,51 @@ export function registerEksistRoutes(app: FastifyInstance, { pool }: { pool: pg.
     } else {
       try {
         const caseInput = { ...input.case }
-        if (input.source) {
-          delete caseInput.insurerId; delete caseInput.expertUserId; delete caseInput.serviceId; delete caseInput.notificationFormNumber
-          delete caseInput.serviceDetails
-        }
-        const item = await cases.createCase(actor, caseInput, { scope: SCOPE, key: key.data, requestHash, buildResponse: item => caseDetailResponseSchema.parse({ case: item }) }, async (client, createdId) => {
-          let vehicle = input.vehicle
-          if (input.source) {
-            // Locks the source and reference independently: re-upload and concurrent requests cannot fork a case.
-            await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`eksist:${organizationId}:${input.source.reference.toUpperCase()}`])
-            const selected = await client.query('SELECT case_id,source_hash,raw_text,extraction_method FROM eksist_sources WHERE organization_id=$1 AND id::text=$2 FOR UPDATE', [organizationId, input.source.id])
-            if (!selected.rowCount) throw new ReferenceCheckError('source.id')
-            const sourceHash = (selected.rows[0] as { source_hash: string }).source_hash
-            await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`eksist-hash:${organizationId}:${sourceHash}`])
-            const previous = await client.query('SELECT case_id FROM eksist_sources WHERE organization_id=$1 AND (request_reference=$2 OR source_hash=$3) AND case_id IS NOT NULL', [organizationId, input.source.reference.toUpperCase(), sourceHash])
-            const existing = (selected.rows[0] as { case_id: string | null }).case_id ?? (previous.rows[0] as { case_id: string } | undefined)?.case_id
-            if (existing) throw new ExistingSource(existing)
-            const automatic = await applyEksistSource(client, organizationId, createdId, input.source.id, String(selected.rows[0].raw_text), session.user.id, input.source.serviceRevision, { method: String(selected.rows[0].extraction_method), ...(input.source.expertReview ? { expertReview: input.source.expertReview } : {}), ...(input.source.insurerReview ? { insurerReview: input.source.insurerReview } : {}) })
-            const extracted = parseEksist(String(selected.rows[0].raw_text))
-            const profile = caseVehicleProfileFieldsSchema.safeParse({ brand: extracted.brand, model: extracted.model, modelYear: Number(extracted.modelYear), vehicleClass: extracted.vehicleClass, evidenceSource: 'insurer_record', evidenceReference: `Eksist ${input.source.reference}` })
-            vehicle = profile.success ? profile.data : undefined
-            await client.query('UPDATE eksist_sources SET case_id=$3,request_reference=$4,reviewed_fields=$5::jsonb WHERE organization_id=$1 AND id::text=$2', [organizationId, input.source.id, createdId, input.source.reference.toUpperCase(), JSON.stringify({ automatic, vehicleDraft: input.source.vehicleDraft ?? null, ...(input.source.insurerReview ? { insurerReview: { ...input.source.insurerReview, reviewedByUserId: session.user.id } } : {}), ...(input.source.expertReview ? { expertReview: { ...input.source.expertReview, reviewedByUserId: session.user.id } } : {}) })])
-            if (input.case.serviceDetails) {
-              if (eksistKey(input.case.serviceDetails.name) !== eksistKey(automatic.serviceName)) throw new ReferenceCheckError('serviceDetails.name', 'service_identity_mismatch')
-              await saveServiceContact(client, organizationId, createdId, session.user.id, input.case.serviceDetails)
+        if (input.source) delete caseInput.serviceDetails
+        let prepared: Awaited<ReturnType<typeof prepareEksistSource>> | undefined
+        const item = await cases.createCase(actor, caseInput, { scope: SCOPE, key: key.data, requestHash, buildResponse: item => caseDetailResponseSchema.parse({ case: item }) }, {
+          rootKey: input.storageRootKey,
+          async prepareSource(client) {
+            if (!input.source) return {}
+            prepared = await prepareEksistSource(client, organizationId, input.source)
+            return prepared.fields
+          },
+          async onCreated(client, createdId) {
+            let vehicle = input.vehicle
+            if (input.source && prepared) {
+              const { snapshot: automatic, text, extracted } = prepared
+              const profile = caseVehicleProfileFieldsSchema.safeParse({ brand: extracted.brand, model: extracted.model, modelYear: Number(extracted.modelYear), vehicleClass: extracted.vehicleClass, evidenceSource: 'insurer_record', evidenceReference: `Eksist ${input.source.reference}` })
+              vehicle = profile.success ? profile.data : undefined
+              await client.query('UPDATE eksist_sources SET case_id=$3,request_reference=$4,reviewed_fields=$5::jsonb WHERE organization_id=$1 AND id::text=$2', [organizationId, input.source.id, createdId, input.source.reference.toUpperCase(), JSON.stringify({ automatic, vehicleDraft: input.source.vehicleDraft ?? null, ...(input.source.insurerReview ? { insurerReview: { ...input.source.insurerReview, reviewedByUserId: session.user.id } } : {}), ...(input.source.expertReview ? { expertReview: { ...input.source.expertReview, reviewedByUserId: session.user.id } } : {}) })])
+              if (input.case.serviceDetails && eksistKey(input.case.serviceDetails.name) !== eksistKey(automatic.serviceName)) throw new ReferenceCheckError('serviceDetails.name', 'service_identity_mismatch')
+              await saveServiceContact(client, organizationId, createdId, session.user.id, input.case.serviceDetails, { text, name: automatic.serviceName, revised: automatic.serviceRevised })
+              await audit.record(client, { ...actor, action: 'eksist.source_linked', entityType: 'case', entityId: createdId, details: { sourceId: input.source.id } })
             }
-            await audit.record(client, { ...actor, action: 'eksist.source_linked', entityType: 'case', entityId: createdId, details: { sourceId: input.source.id } })
-          }
-          if (vehicle) {
-            await createCaseVehicleProfileStore(pool).save({ organizationId, userId: session.user.id }, createdId, { fields: vehicle, expectedVersion: null, reason: null }, client)
-            await audit.record(client, { ...actor, action: 'case.vehicle_profile_created', entityType: 'case', entityId: createdId, details: { source: input.source ? 'eksist' : 'manual' } })
-          }
-          const plan = await workspace.createPlan(actor, createdId, { storageRootKey: input.storageRootKey }, { key: uuidv7(), requestHash }, client)
-          if (plan.kind !== 'ok') throw new ReferenceCheckError(plan.kind === 'notification_date_required' ? 'case.notificationDate' : 'storageRootKey', plan.kind)
-          const approved = await workspace.approvePlan(actor, createdId, plan.provisioning.id, { key: uuidv7(), requestHash }, client)
-          if (approved.kind !== 'ok') throw new Error('workspace_queue_failed')
-        }, input.storageRootKey)
-        if (item) caseId = item.id
-        else {
-          const raced = await cases.findIdempotent(organizationId, SCOPE, key.data)
-          if (raced?.requestHash === requestHash) caseId = caseDetailResponseSchema.parse(raced.responseBody).case.id
-          else return reply.code(409).send(failureBody('idempotency_conflict', 'Creation already submitted.', String(request.id)))
-        }
+            if (vehicle) {
+              await createCaseVehicleProfileStore(pool).save({ organizationId, userId: session.user.id }, createdId, { fields: vehicle, expectedVersion: null, reason: null }, client)
+              await audit.record(client, { ...actor, action: 'case.vehicle_profile_created', entityType: 'case', entityId: createdId, details: { source: input.source ? 'eksist' : 'manual' } })
+            }
+            const plan = await workspace.createPlan(actor, createdId, { storageRootKey: input.storageRootKey }, { key: uuidv7(), requestHash }, client)
+            if (plan.kind !== 'ok') throw new ReferenceCheckError(plan.kind === 'notification_date_required' ? 'case.notificationDate' : 'storageRootKey', plan.kind)
+            const approved = await workspace.approvePlan(actor, createdId, plan.provisioning.id, { key: uuidv7(), requestHash }, client)
+            if (approved.kind !== 'ok') throw new Error('workspace_queue_failed')
+          },
+        })
+        caseId = item?.id
       } catch (error) {
         if (error instanceof ExistingSource) { caseId = error.caseId; duplicate = true }
         else if (error instanceof ReferenceCheckError) return reply.code(400).send({ ok: false, error: { code: 'validation_error', message: 'Check the indicated field.', requestId: String(request.id), fieldErrors: [{ path: error.field, code: error.code, message: 'Invalid value.' }] } })
         else throw error
+      }
+      // The same-key winner may have linked the source while this request waited for the root lock.
+      if (!caseId || duplicate) {
+        const raced = await cases.findIdempotent(organizationId, SCOPE, key.data)
+        if (raced?.requestHash === requestHash) {
+          caseId = caseDetailResponseSchema.parse(raced.responseBody).case.id
+          duplicate = false
+        } else if (raced || !caseId) {
+          return reply.code(409).send(failureBody('idempotency_conflict', 'Creation already submitted.', String(request.id)))
+        }
       }
     }
     const detail = await createCasesStore(pool).findById(organizationId, caseId!)

@@ -97,7 +97,7 @@ const referencePort = {
     users: [{ id: 'user-1', displayName: 'Sentetik Sorumlu' }],
     experts: [],
     services: [{ id: 'service-1', name: 'Sentetik Servis' }],
-    insurers: [],
+    insurers: [{ id: 'insurer-7', name: 'Ada Sigorta' }],
   }),
 } as unknown as CaseReferenceDataPort
 
@@ -395,6 +395,9 @@ describe('Dosyalar sonsuz kaydırma', () => {
     const cache = createCaseListCache()
     renderPage(port, stubAlertPort().port, cache, '/dosyalar?q=PG')
     await findRow('34 PG 1')
+    await userEvent.click(screen.getByLabelText('Sigorta şirketi'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Ada Sigorta' }))
+    await findRow('34 PG 1')
     await userEvent.selectOptions(screen.getByLabelText('Dosya türü'), 'Kasko')
     await findRow('34 PG 1')
     await userEvent.click(screen.getByRole('button', { name: 'Daha fazla dosya yükle' }))
@@ -415,6 +418,13 @@ describe('Dosyalar sonsuz kaydırma', () => {
     expect(screen.getByLabelText('Dosya listesi').scrollLeft).toBe(240)
     expect(queries.slice(-2).map(query => query.page)).toEqual([1, 2])
     expect(queries.at(-1)?.search).toBe('PG')
+    expect(screen.getByLabelText('Sigorta şirketi')).toHaveValue('Ada Sigorta')
+    expect(queries.slice(-2).map(query => query.insurerId)).toEqual(['insurer-7', 'insurer-7'])
+    await userEvent.click(screen.getByRole('button', { name: 'Temizle' }))
+    await findRow('34 PG 1')
+    expect(queries.at(-1)).not.toHaveProperty('insurerId')
+    expect(queries.at(-1)?.page).toBe(1)
+    expect(screen.getByLabelText('Sigorta şirketi')).toHaveValue('Tüm sigorta şirketleri')
   })
 
   it('takes a fresh global search from the URL instead of restoring a locally edited old query', async () => {
