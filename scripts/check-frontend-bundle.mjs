@@ -8,6 +8,7 @@ const REQUIRED_LAZY_CHUNKS = [
   'ManagementPage-',
   'SettingsPage-',
   'CaseDetailPage-',
+  'CaseCreateModal-',
   'DocumentPhotoApiModule-',
   'PolicyPdfTextApiModule-',
   'PolicyOcrApiModule-',

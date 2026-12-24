@@ -4,7 +4,7 @@ import { useCaseReferences } from '../../data/useCaseReferences'
 import { resolveCaseReferenceNames } from '../../data/caseReferenceNames'
 import { deriveFollowUp, deriveStatus } from '../../data/httpAdapter'
 import { useActiveCase, QUICK_NOTE_EVENT } from '../../app/activeCase'
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -45,11 +45,12 @@ import {
 import { useSession } from '../../app/sessionContext'
 import type { CaseRecord, CaseType, SortKey } from '../../types/case'
 import { matchesSearchQuery } from '../../utils/search'
-import { CaseCreateModal } from './CaseCreateModal'
 import { OpenCaseFolderButton } from '../../components/OpenCaseFolderButton'
 import { NoticeSheetButton } from './NoticeSheetButton'
 import { CASE_STAGE_OPTIONS } from './caseForm'
 import { WindowedCaseRows } from './WindowedCaseRows'
+
+const CaseCreateModal = lazy(async () => ({ default: (await import('./CaseCreateModal')).CaseCreateModal }))
 
 type SortDirection = 'asc' | 'desc'
 
@@ -588,11 +589,13 @@ export function CasesPage({ alertPort, casesPort, referencePort }: {
 
       {showNewModal && source === 'mock' && <MockNewNoticeModal onClose={closeNewModal} />}
       {showNewModal && source === 'api' && session.user !== null && canUsePermission(session.user,'case_write',['admin','expert','case_manager','secretary','accounting']) && (
-        <CaseCreateModal
-          currentUser={session.user}
-          onClose={closeNewModal}
-          onUnauthorized={session.reportUnauthorized}
-        />
+        <Suspense fallback={<span className="prototype-toast" role="status">Yeni dosya formu açılıyor…</span>}>
+          <CaseCreateModal
+            currentUser={session.user}
+            onClose={closeNewModal}
+            onUnauthorized={session.reportUnauthorized}
+          />
+        </Suspense>
       )}
       {prototypeNotice && <button className="prototype-toast" type="button" onClick={() => setPrototypeNotice('')} aria-live="polite"><Check size={15} />{prototypeNotice}<X size={14} /></button>}
     </main>
